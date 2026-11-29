@@ -8122,6 +8122,18 @@ esac
         self.assertEqual(self.state()['dispatch']['brief'], str(landing))
         self.assertEqual(self.master_events('rotate-due'), [])
 
+    def test_the_unit_count_does_not_hold_back_a_queued_landing_brief(self):
+        self.env['KITCHEN_MASTER_ROTATE_UNITS'] = '1'
+        self.three_units()
+        self.run_sh('verify', str(self.store), '001')
+        unit = self.brief('004', 'u4', ['docs/**'])
+        out = self.run_sh('queue', str(self.store), str(unit), code=9)
+        self.assertIn('rotate before dispatching', out)
+        # The gate lets the landing brief through to the pair's own refusal: the sidekick is idle, so it is dispatched, not queued.
+        self.brief('005', 'land', ['src/**'], playbook='opening-a-pr')
+        out = self.run_sh('queue', str(self.store), 'briefs/005-land.md', code=5)
+        self.assertNotIn('rotate before dispatching', out)
+
     def test_a_deferred_rotation_sends_that_one_unit_and_logs_the_reason(self):
         self.landed()
         b = self.brief('005', 'u5', ['docs/**'])
@@ -14177,8 +14189,11 @@ esac
         self.write('.github/ci.yml', 'on: push\n')
         self.write(
             '.agents/skills/formal-links/SKILL.md',
-            '---\nname: formal-links\n---\nCovers [util](../../../src/util.py) and `.github/ci.yml`. See ../.. and notes.md.\n',
+            '---\nname: formal-links\n---\nCovers [util](../../../src/util.py) and `.github/ci.yml`. See ../.., notes.md and README.md.\n',
         )
+        # A sibling README is the skill's own, not the repo's.
+        self.write('.agents/skills/formal-links/README.md', '# Notes\n')
+        self.write('README.md', '# Repo\n')
         (self.repo / '.agents/skills/formal-links/notes.md').mkdir()
         self.commit('formal-links')
         due = '  .agents/skills/formal-links: maintain-formal-verification-skill\n'
@@ -14191,8 +14206,9 @@ esac
             self.run_sh('retro', str(self.store)).endswith(self.MAINTAIN + due)
         )
         # It names its covered paths, so a change elsewhere is none of its business.
-        self.stepped('001-u1', 'docs/guide.md', '# Guide 3\n')
-        self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
+        for path in ('docs/guide.md', 'README.md'):
+            self.stepped('001-u1', path, '# Changed\n')
+            self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
 
     def test_a_step_that_changed_a_path_git_would_quote_still_counts(self):
         self.write('src/café.py', 'X = 1\n')
