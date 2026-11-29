@@ -44,6 +44,7 @@ from .landing import is_landing, land_check_problems
 from .master import (
     ROTATE_DUE_EXIT,
     deferrable,
+    master_context,
     master_rotate_reason,
     note_rotate_due,
     rotate_line,
@@ -63,8 +64,12 @@ DISPATCH_SPEC = Spec(valued=(*NUMBER_FLAGS, DEFER_FLAG), unknown='collect')
 
 
 def remind_landed(store):
-    """Advisory only: once a clean landing verdict has been seen, every dispatch and discuss says to rotate until rotate-master clears it."""
-    if get(store, 'master.landed_since_handoff') is True:
+    """Advisory only, where the master's context is read: once a clean landing verdict has been seen, every dispatch and discuss says to rotate
+    until rotate-master clears it. Where the context cannot be read the gate has already spoken for the landing (rotate_gate)."""
+    if (
+        get(store, 'master.landed_since_handoff') is True
+        and master_context(store) is not None
+    ):
         sys.stdout.write(
             f'master: a landing was verified since your last handoff; rotate before the next issue: kitchen.sh new-handoff {store}, fill it, '
             f'kitchen.sh rotate-master {store}\n'
@@ -273,7 +278,9 @@ def queue(ctx, args):
 
 def discuss(ctx, args):
     if len(args) < 2:
-        raise Die('usage: kitchen.sh discuss <store> <plan-path> [--timeout MS]')
+        raise Die(
+            'usage: kitchen.sh discuss <store> <plan-path> [--timeout MS] [--defer-rotation WHY]'
+        )
     store, plan = args[0], args[1]
     tail, defer = split_defer(args[2:])
     args = [store, plan, *tail]

@@ -8115,7 +8115,7 @@ esac
         self.assertIn(
             'master: rotation deferred (landed): u5 fixes the review of u3\n', out
         )
-        self.assertNotIn('rotate before dispatching', out)
+        self.assertNotIn('rotate before', out)
         self.assertIn('report: missing', out)
         self.assertEqual(self.state()['dispatch']['brief'], str(b))
         self.assertEqual(
@@ -8166,6 +8166,7 @@ esac
         b = self.brief('005', 'u5', ['docs/**'])
         out = self.dispatch(b)
         self.assertIn(self.LANDED_LINE, out)
+        self.assertNotIn('rotate before the next issue', out)
         self.assertEqual(self.state()['dispatch']['brief'], str(b))
 
     def test_rotate_master_clears_the_landing_rotation_advice(self):
@@ -14154,6 +14155,42 @@ esac
                 + '  .agents/skills/formal-docs: maintain-formal-verification-skill\n'
             ),
             out,
+        )
+
+    def test_a_formal_skill_covers_the_paths_its_documents_link_from_their_own_directory(
+        self,
+    ):
+        self.write('.github/ci.yml', 'on: push\n')
+        self.write(
+            '.agents/skills/formal-links/SKILL.md',
+            '---\nname: formal-links\n---\nCovers [util](../../../src/util.py) and `.github/ci.yml`. See ../.. and notes.md.\n',
+        )
+        (self.repo / '.agents/skills/formal-links/notes.md').mkdir()
+        self.commit('formal-links')
+        due = '  .agents/skills/formal-links: maintain-formal-verification-skill\n'
+        self.stepped('001-u1', 'src/util.py', 'X = 31\n')
+        self.assertTrue(
+            self.run_sh('retro', str(self.store)).endswith(self.MAINTAIN + due)
+        )
+        self.stepped('001-u1', '.github/ci.yml', 'on: pull_request\n')
+        self.assertTrue(
+            self.run_sh('retro', str(self.store)).endswith(self.MAINTAIN + due)
+        )
+        # It names its covered paths, so a change elsewhere is none of its business.
+        self.stepped('001-u1', 'docs/guide.md', '# Guide 3\n')
+        self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
+
+    def test_a_step_that_changed_a_path_git_would_quote_still_counts(self):
+        self.write('src/café.py', 'X = 1\n')
+        self.write(
+            '.agents/skills/formal-cafe/SKILL.md',
+            '---\nname: formal-cafe\n---\nCovers src/app.py and src/café.py.\n',
+        )
+        self.commit('formal-cafe')
+        self.stepped('001-u1', 'src/café.py', 'X = 2\n')
+        self.assertIn(
+            '  .agents/skills/formal-cafe: maintain-formal-verification-skill\n',
+            self.run_sh('retro', str(self.store)),
         )
 
     def test_a_step_inside_a_verification_skill_is_no_maintenance_of_it(self):

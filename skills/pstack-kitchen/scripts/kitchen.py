@@ -4447,18 +4447,23 @@ def under(path: str, tree: str) -> bool:
 
 
 def cited_paths(root: Path, skill: str) -> list[str]:
-    """The repo paths outside the skill that its documents name: the code a formal verification says it covers."""
+    """The repo paths outside the skill that its documents name: the code a formal verification says it covers. A path is read from the repo's
+    root and, as a document's own link is written, from the document's directory."""
     found = set()
     for doc in sorted((root / skill).rglob('*.md')):
+        if not doc.is_file():
+            continue
         for token in re.findall(r'[\w./-]+', doc.read_text(errors='replace')):
-            token = token.removeprefix('./').rstrip('.,:')
-            if (
-                ('/' in token or '.' in token)
-                and not token.startswith(('/', '.'))
-                and not under(token, skill)
-                and (root / token).exists()
-            ):
-                found.add(token)
+            token = token.rstrip('.,:')
+            if token.startswith('/') or not ('/' in token or '.' in token.strip('.')):
+                continue
+            for base in (root, doc.parent):
+                path = Path(os.path.normpath(base / token))
+                if not path.is_relative_to(root) or path == root or not path.exists():
+                    continue
+                cited = str(path.relative_to(root))
+                if not under(cited, skill) and not under(skill, cited):
+                    found.add(cited)
     return sorted(found)
 
 

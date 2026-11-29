@@ -13108,7 +13108,7 @@ class CoreTests(unittest.TestCase):
             ),
             'too few arguments': (
                 1,
-                'usage: kitchen.sh discuss <store> <plan-path> [--timeout MS]',
+                'usage: kitchen.sh discuss <store> <plan-path> [--timeout MS] [--defer-rotation WHY]',
             ),
             'an escalated plan with no consultant': (
                 5,

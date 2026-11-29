@@ -54,12 +54,14 @@ def run_changed(store, root):
                 'diff-tree',
                 '--no-commit-id',
                 '--name-only',
+                '--root',
                 '-r',
+                '-z',
                 step.sha,
                 quiet=True,
             )
             if shown.returncode == 0:
-                changed.update(shown.stdout.split('\n'))
+                changed.update(shown.stdout.split('\0'))
     return sorted(changed - {''})
 
 
@@ -184,19 +186,15 @@ def retro(ctx, args):
         out.write(row + '\n')
     out.write(HINT)
     out.flush()
+    # one try: a kitchen that cannot be opened is said once
+    root = read(store, 'git_root')
     try:
         sys.stdout.write(
             kpy.kitchen_py.lessons_text(
-                kpy.kitchen_py.lessons_overview(
-                    kpy.kitchen_py.Invocation(read(store, 'git_root'))
-                )
+                kpy.kitchen_py.lessons_overview(kpy.kitchen_py.Invocation(root))
             )
             + '\n'
         )
-    except kpy.KitchenError as e:
-        kpy.explain(e)
-    root = read(store, 'git_root')
-    try:
         due = kpy.kitchen_py.maintenance(
             kpy.kitchen_py.Invocation(root), run_changed(store, root)
         )
