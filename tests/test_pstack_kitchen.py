@@ -14093,6 +14093,80 @@ esac
         )
         self.assertEqual(counters['verified_units'], 3)
 
+    MAINTAIN = "maintenance (this run's steps touched the code these cover; ask the human once, then each pass is a brief scoped to the skill's directory):\n"
+
+    def verification_skills(self):
+        """An app driver whose features the app profile names, one no profile names, a formal model of src/util.py and one of docs/."""
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'behavioral = ["true"]',
+                'behavioral = ["true"]\nfeatures = [".agents/skills/verify-demo/features/login.md"]',
+            )
+        )
+        self.write('.agents/skills/verify-demo/features/login.md', '# Login\n')
+        for name, body in {
+            'verify-demo': 'Drives src/app.py.',
+            'verify-loose': 'Drives the app.',
+            'formal-queue': 'Covers `src/util.py`, function push.',
+            'formal-docs': 'Covers docs/guide.md.',
+            'other': 'Covers src/util.py.',
+        }.items():
+            self.write(
+                f'.agents/skills/{name}/SKILL.md', f'---\nname: {name}\n---\n{body}\n'
+            )
+        self.commit('verification skills')
+
+    def stepped(self, unit, path, text):
+        self.write(path, text)
+        sha = self.commit(unit)
+        steps = self.store / 'steps'
+        steps.mkdir(exist_ok=True)
+        (steps / f'{unit}.tsv').write_text(f'1\t{sha}\t0\t\t{unit}\n')
+
+    def test_retro_names_the_maintain_pass_of_each_verification_skill_whose_code_the_run_touched(
+        self,
+    ):
+        self.verification_skills()
+        # A run with no step touched nothing.
+        self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
+        self.stepped('001-u1', 'src/util.py', 'X = 31\n')
+        out = self.run_sh('retro', str(self.store))
+        self.assertTrue(
+            out.endswith(
+                self.MAINTAIN
+                + '  .agents/skills/verify-demo: maintain-verification-skill\n'
+                + '  .agents/skills/verify-loose: maintain-verification-skill\n'
+                + '  .agents/skills/formal-queue: maintain-formal-verification-skill\n'
+            ),
+            out,
+        )
+
+    def test_retro_leaves_out_a_skill_whose_covered_code_the_run_did_not_touch(self):
+        self.verification_skills()
+        self.stepped('001-u1', 'docs/guide.md', '# Guide 2\n')
+        out = self.run_sh('retro', str(self.store))
+        # docs is not the app profile's, so verify-demo is not due; verify-loose names no profile, so any change is.
+        self.assertTrue(
+            out.endswith(
+                self.MAINTAIN
+                + '  .agents/skills/verify-loose: maintain-verification-skill\n'
+                + '  .agents/skills/formal-docs: maintain-formal-verification-skill\n'
+            ),
+            out,
+        )
+
+    def test_a_step_inside_a_verification_skill_is_no_maintenance_of_it(self):
+        self.verification_skills()
+        self.stepped('001-u1', '.agents/skills/verify-loose/SKILL.md', 'fixed\n')
+        self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
+
+    def test_a_step_whose_commit_is_gone_adds_no_maintenance(self):
+        self.verification_skills()
+        (self.store / 'steps').mkdir(exist_ok=True)
+        (self.store / 'steps/001-u1.tsv').write_text(f'1\t{"0" * 40}\t0\t\tgone\n')
+        self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
+
     def test_retro_counts_the_run_and_repeats_across_runs(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.dispatch(b)

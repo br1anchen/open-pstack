@@ -207,6 +207,21 @@ pausing, approval dialogs, Devin sessions, waits, and recovery.
    prints, so it lands with the run and no sidekick commit sweeps it up.
    Other runs see it once it lands.
 
+   `retro` ends with a `maintenance` section when the run's recorded steps
+   touched code that a `.agents/skills/verify-*` or `formal-*` skill covers.
+   A `verify-*` skill covers the paths of the profiles whose `features` lie
+   in it; a `formal-*` skill covers the repo paths its documents name; a
+   skill that names neither covers any change outside its own directory.
+   Each line names the skill and the pass that keeps it in step with the code
+   ([maintain-verification-skill](../../maintain-verification-skill/SKILL.md)
+   for an app driver and its feature map,
+   [maintain-formal-verification-skill](../../maintain-formal-verification-skill/SKILL.md)
+   for a formal model). Ask the human once, with those lines, whether to run
+   them. On yes each pass is a brief like any other: the sidekick loads the
+   named skill, Scope is that skill's directory, and the corrections are the
+   unit's steps, not a pull request of their own. A product bug the pass
+   finds is a finding for the human, never a fix in that unit.
+
    Under Amp threads, when more than one sidekick model was in play (a
    roster with `[[sidekick.alternate]]`, or a failover that changed it), add
    one row per sidekick model to the "Run log" table of the

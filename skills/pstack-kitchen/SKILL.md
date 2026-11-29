@@ -673,6 +673,10 @@ its children may do beyond these shared rules.
 7. **Learn.** `kitchen.sh retro` shows where the master was needed and what
    repeated; each repeated class becomes a rule, a lint, a profile command, or
    a standing order. A gap in the kitchen itself goes to `kitchen.sh feedback`.
+   Retro also names the maintain pass of each `.agents/skills/verify-*` and
+   `formal-*` skill whose covered code the run's steps touched
+   (`maintain-verification-skill`, `maintain-formal-verification-skill`); the
+   master asks the human once and each pass is a brief.
    Trouble of one kind in one area across runs becomes a lesson:
    - **Propose:** retro lists the strongest candidates from the ledger,
      grouped by what failed (gate check, policy rule, steer kind); the master

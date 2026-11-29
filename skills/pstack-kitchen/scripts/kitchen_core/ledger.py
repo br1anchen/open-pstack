@@ -5,8 +5,9 @@ import re
 import sys
 from pathlib import Path
 
-from pstack_core import mux
+from pstack_core import git, mux
 from pstack_core.errors import Die, Exit, ToolFailed
+from pstack_core.steplog import StepLog
 from pstack_core.store import event, load, now, pair_file, read, read_text, who
 
 from . import kpy
@@ -38,6 +39,28 @@ def state_ledger(store, abort=False):
             raise ToolFailed(e.code) from None
         state = ''
     return state + '/ledger.tsv'
+
+
+MAINTAIN = "maintenance (this run's steps touched the code these cover; ask the human once, then each pass is a brief scoped to the skill's directory):\n"
+
+
+def run_changed(store, root):
+    """The paths the run's recorded steps changed; a step whose commit is gone adds none."""
+    changed = set()
+    for log in StepLog.all(store):
+        for step in log.rows():
+            shown = git.run(
+                root,
+                'diff-tree',
+                '--no-commit-id',
+                '--name-only',
+                '-r',
+                step.sha,
+                quiet=True,
+            )
+            if shown.returncode == 0:
+                changed.update(shown.stdout.split('\n'))
+    return sorted(changed - {''})
 
 
 def catch(ctx, args):
@@ -172,4 +195,16 @@ def retro(ctx, args):
         )
     except kpy.KitchenError as e:
         kpy.explain(e)
+    root = read(store, 'git_root')
+    try:
+        due = kpy.kitchen_py.maintenance(
+            kpy.kitchen_py.Invocation(root), run_changed(store, root)
+        )
+    except kpy.KitchenError as e:
+        kpy.explain(e)
+        due = []
+    if due:
+        out.write(MAINTAIN)
+        for skill, maintainer in due:
+            out.write(f'  {skill}: {maintainer}\n')
     return 0

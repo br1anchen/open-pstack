@@ -40,7 +40,9 @@ the repo's.
   with its proposal: add the check it names, and prove it fails on the
   lesson's evidence commit before it passes on HEAD. A repo with a
   `formal-<property>` skill also runs `maintain-formal-verification-skill`
-  here, so the model still describes the code the profiles gate.
+  here, so the model still describes the code the profiles gate. A repo with a
+  `verify-*` skill runs `maintain-verification-skill` here too, so the
+  feature map the profiles' `features` name still describes the app.
 - Context: `kitchen.py context inventory` is read-only and may run in any
   maintain pass. Split only a document of independently owned rules for
   different readers; index a coherent or small document in place. Never split

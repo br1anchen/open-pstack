@@ -4436,6 +4436,65 @@ def statedir(inv: Invocation) -> str:
     return str(state_dir(repo_root(inv.root)))
 
 
+MAINTAINERS = (
+    ('verify-*', 'maintain-verification-skill'),
+    ('formal-*', 'maintain-formal-verification-skill'),
+)
+
+
+def under(path: str, tree: str) -> bool:
+    return path == tree or path.startswith(tree.rstrip('/') + '/')
+
+
+def cited_paths(root: Path, skill: str) -> list[str]:
+    """The repo paths outside the skill that its documents name: the code a formal verification says it covers."""
+    found = set()
+    for doc in sorted((root / skill).rglob('*.md')):
+        for token in re.findall(r'[\w./-]+', doc.read_text(errors='replace')):
+            token = token.removeprefix('./').rstrip('.,:')
+            if (
+                ('/' in token or '.' in token)
+                and not token.startswith(('/', '.'))
+                and not under(token, skill)
+                and (root / token).exists()
+            ):
+                found.add(token)
+    return sorted(found)
+
+
+def maintenance(inv: Invocation, changed: list[str]) -> list[tuple[str, str]]:
+    """(the repo's verification skill, the skill that keeps it in step with the code) for each `.agents/skills/verify-*` and `formal-*` whose
+    covered code is among the changed paths. A verify-* skill covers the paths of the profiles whose `features` lie in it; a formal-* skill covers
+    the repo paths its documents name. A skill that names neither covers any change outside its own directory."""
+    root, kitchen, _ = open_kitchen(inv)
+    due = []
+    for pattern, maintainer in MAINTAINERS:
+        for s in sorted(root.glob(f'.agents/skills/{pattern}/SKILL.md')):
+            skill = str(s.parent.relative_to(root))
+            outside = [f for f in changed if not under(f, skill)]
+            if pattern == 'verify-*':
+                profiles = [
+                    p
+                    for p in kitchen.profiles.values()
+                    if any(under(f, skill) for f in p.features)
+                ]
+                touched = (
+                    any(matches(f, p.path_res) for f in outside for p in profiles)
+                    if profiles
+                    else bool(outside)
+                )
+            else:
+                cited = cited_paths(root, skill)
+                touched = (
+                    any(under(f, c) for f in outside for c in cited)
+                    if cited
+                    else bool(outside)
+                )
+            if touched:
+                due.append((skill, maintainer))
+    return due
+
+
 def lessons_overview(inv: Invocation) -> dict:
     """The repo's lessons with their counters, and candidates from the ledger."""
     root, _, source = open_kitchen(inv)
