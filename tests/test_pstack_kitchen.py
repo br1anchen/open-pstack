@@ -8108,6 +8108,20 @@ esac
         )
         self.assertEqual(self.master_events('rotate-due'), ['units:2'])
 
+    def test_the_unit_count_does_not_hold_back_the_landing_brief(self):
+        self.env['KITCHEN_MASTER_ROTATE_UNITS'] = '2'
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        self.three_units()
+        self.run_sh('verify', str(self.store), '001')
+        self.run_sh('verify', str(self.store), '002', '003')
+        self.assertEqual(self.state()['master']['units_since_handoff'], 2)
+        landing = self.brief('004', 'land', ['src/**'], playbook='opening-a-pr')
+        out = self.dispatch(landing)
+        self.assertNotIn('rotate before dispatching', out)
+        self.assertEqual(self.state()['dispatch']['brief'], str(landing))
+        self.assertEqual(self.master_events('rotate-due'), [])
+
     def test_a_deferred_rotation_sends_that_one_unit_and_logs_the_reason(self):
         self.landed()
         b = self.brief('005', 'u5', ['docs/**'])

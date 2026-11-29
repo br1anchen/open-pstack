@@ -82,14 +82,15 @@ def split_defer(args):
     return opts.stripped(DEFER_FLAG), opts.last(DEFER_FLAG)
 
 
-def rotate_gate(store, defer=None):
+def rotate_gate(store, defer=None, landing=False):
     """The master's rotation gate in front of every unit it hands out: a master that is due (master_rotate_reason, the counted reasons included) is
     told to rotate and refused with ROTATE_DUE_EXIT, or, with KITCHEN_MASTER_CONTEXT_GATE=warn, told and let through. A counted reason lets one
-    command through with `--defer-rotation "<why>"`, which logs a rotate-deferred event (a blank why defers nothing); a full or compacted thread is never deferred. 0 goes on."""
+    command through with `--defer-rotation "<why>"`, which logs a rotate-deferred event (a blank why defers nothing); a full or compacted thread is
+    never deferred. The unit count never holds back a landing brief: the master that verified an issue's units lands it. 0 goes on."""
     if not has_pair(store):
         return 0
     reason = master_rotate_reason(store, counted=True)
-    if not reason:
+    if not reason or (landing and reason.startswith('units:')):
         return 0
     why = ' '.join((defer or '').split())
     if why and deferrable(reason):
@@ -181,9 +182,9 @@ def dispatch(ctx, args):
         raise Die(f'brief not found: {brief}')
     if has_pair(store):
         require_sidekick_awake(store, brief)
-    if refused_status := rotate_gate(store, opts.last(DEFER_FLAG)):
-        return refused_status
     landing = is_landing(brief)
+    if refused_status := rotate_gate(store, opts.last(DEFER_FLAG), landing):
+        return refused_status
     if landing:
         if land_check_problems(store):
             raise Die(f'landing refused: kitchen.sh land-check {store} fails', 2)
@@ -249,11 +250,6 @@ def queue(ctx, args):
     # A brief path may be given relative to the store (briefs/NNN-x.md), as for dispatch.
     if len(args) >= 2:
         pair_file(args[0])
-    if len(args) >= 2 and args[1] != '--clear':
-        tail, defer = split_defer(args[2:])
-        args[2:] = tail
-        if refused := rotate_gate(args[0], defer):
-            return refused
     if (
         len(args) >= 2
         and args[1] != '--clear'
@@ -261,6 +257,12 @@ def queue(ctx, args):
         and os.path.isfile(f'{args[0]}/{args[1]}')
     ):
         args[1] = f'{args[0]}/{args[1]}'
+    if len(args) >= 2 and args[1] != '--clear':
+        tail, defer = split_defer(args[2:])
+        args[2:] = tail
+        landing = os.path.isfile(args[1]) and is_landing(args[1])
+        if refused := rotate_gate(args[0], defer, landing):
+            return refused
     if (
         len(args) >= 2
         and args[1] != '--clear'

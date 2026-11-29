@@ -326,7 +326,8 @@ place of the history:
   (Herdr, Rex, subagents, or an Amp thread whose context read fails), the count stands in for your context: after a
   clean landing verdict, or from the `KITCHEN_MASTER_ROTATE_UNITS`-th
   verified unit, `dispatch`, `discuss` and `queue` refuse with exit 9 as
-  above. A unit that cannot wait for the handoff, such as the fix of a
+  above; the unit count never holds back a landing brief, since the master
+  that verified an issue's units lands it. A unit that cannot wait for the handoff, such as the fix of a
   review finding in a chain of dependent units, goes out with
   `--defer-rotation "<why>"` on that one command, which logs a
   `rotate-deferred` event with the reason; a full or compacted thread is

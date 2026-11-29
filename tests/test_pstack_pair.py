@@ -2643,6 +2643,8 @@ consult, advice. These differ or are new:
                                             next generation in a pane beside this one (MCP-free, remote control
                                             on, same permission mode and model); nudged by verify after
                                             KITCHEN_MASTER_ROTATE_UNITS (3) verified units and at every clean landing verdict
+                                            and, where the master's context cannot be read, dispatch, discuss and
+                                            queue then refuse (exit 9) unless given --defer-rotation WHY
   take-master <store>                       the new master's first command: close the old master's pane and
                                             take back the run's master name
   close <store> [--force]                   end a finished run's sidekick, consultant and verifier and close
