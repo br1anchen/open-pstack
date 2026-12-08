@@ -9222,6 +9222,27 @@ esac
             starts,
         )
 
+    def test_an_unread_reject_closed_by_a_verify_that_covers_it_starts_the_fix_verification(
+        self,
+    ):
+        open_ = self.open_slow_verification()
+        self.written_verdict(
+            open_, 'reject', findings='1. Acceptance broke: add returns 0'
+        )
+        b = self.brief('002', 'fix', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 3\n')
+        self.done(b, self.commit('fix'))
+        out = self.run_sh(
+            'verify', str(self.store), '002', '--covers', '001', '--every', '0', code=4
+        )
+        self.assertIn(f'closed: {open_["verdict"]} (reject)', out)
+        self.assertIn(
+            '--covers 001: verifying the fix with the units it fixes now', out
+        )
+        self.assertIn('verifying: units 001 002 by pi', out)
+        self.assertEqual(self.state()['verifying']['units'], '001 002')
+
     def test_an_unread_sampled_clean_closed_by_the_next_verify_prints_the_audit_line(
         self,
     ):

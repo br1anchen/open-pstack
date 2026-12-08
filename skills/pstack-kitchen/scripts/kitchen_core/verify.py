@@ -368,7 +368,7 @@ def verify(ctx, args):
         raise Die('name at least one unit NNN, or --landing')
     if o.landing and o.units:
         raise Die('--landing verifies the whole stack; name no units')
-    close_unread(ctx, store)
+    close_unread(ctx, store, o.covered)
     if read(store, 'verifying.verdict'):
         raise Die(
             f'a verification is open ({read(store, "verifying.units")}); kitchen.sh verify {store} --wait',
@@ -475,8 +475,9 @@ def close_wait(ctx, store, say):
         return WaiterOutcome(rc, waiter.status)
 
 
-def close_unread(ctx, store):
-    """A verdict written but never read closes the verification it belonged to; the new one starts after it."""
+def close_unread(ctx, store, covers=()):
+    """A verdict written but never read closes the verification it belonged to; the new one starts after it. A verdict that is not clean stops
+    the call there, unless the call names every one of its units with --covers: that is the fix verified with the units it fixes."""
     open_verdict = read(store, 'verifying.verdict')
     if not (
         open_verdict
@@ -485,6 +486,7 @@ def close_unread(ctx, store):
     ):
         return
     closed_brief = read(store, 'verifying.brief')
+    closed_units = (read(store, 'verifying.units') or '').split()
     if read(store, 'verifying.verdict') != open_verdict:
         closed, closed_status = '', CLOSED_BY_ANOTHER_CALL
         closed_rc = 0 if Waiter.verdict_status(open_verdict)[1] == 'clean' else 2
@@ -500,7 +502,12 @@ def close_unread(ctx, store):
             warn(f'closing the unread verdict {open_verdict} failed:\n{closed}\n')
             raise ToolFailed(closed_rc if closed_rc > 0 else 5)
     out(f'closed: {open_verdict} ({closed_status})\n{closed}\n')
-    # A verdict that is not clean is the master's to act on before another verification starts.
-    if closed_rc != 0:
+    # A verdict that is not clean is the master's to act on before another verification starts; a call that covers all its units has acted.
+    fixed = closed_units and all(u.isdigit() and u in covers for u in closed_units)
+    if closed_rc != 0 and fixed:
+        out(
+            f'--covers {" ".join(closed_units)}: verifying the fix with the units it fixes now\n'
+        )
+    elif closed_rc != 0:
         wake(ctx, store, closed_brief, f'verify:{closed_status.split(" ")[0]}')
         raise ToolFailed(closed_rc)
