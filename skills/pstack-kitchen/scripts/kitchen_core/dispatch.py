@@ -127,6 +127,7 @@ def keeps_session_for(store, brief):
             kpy.invocation(store, config=cfg[1] if cfg else None),
             paths=globs,
             escalate=tuple(brief_escalations(brief)),
+            bookkeeping=(os.path.abspath(store),),
         )
     except kpy.KitchenError:
         return False

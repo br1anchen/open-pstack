@@ -438,6 +438,7 @@ def classify_brief(store, brief):
             kpy.invocation(store, config=cfg[1] if cfg else None),
             paths=globs,
             escalate=tuple(inherited),
+            bookkeeping=(os.path.abspath(store),),
         )
     except kpy.KitchenError as e:
         kpy.explain(e)
@@ -480,7 +481,7 @@ def classify_brief(store, brief):
     lines += verify_probes(brief, read(store, 'git_root'))
     if data.get('bookkeeping'):
         lines.append(
-            'bookkeeping: the Scope is outside the repo; gates only, nothing to escalate'
+            "bookkeeping: the Scope is outside the repo or in the run's store; gates only, nothing to escalate"
         )
     sys.stdout.write(''.join(f'{line}\n' for line in lines))
     if not composition:

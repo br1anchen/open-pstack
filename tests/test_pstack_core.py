@@ -15659,7 +15659,7 @@ class CoreTests(unittest.TestCase):
             'a brief whose Scope lists several paths': (0, 'profiles: app, docs'),
             'a brief whose Scope is outside the repo': (
                 0,
-                'bookkeeping: the Scope is outside the repo; gates only, nothing to escalate',
+                "bookkeeping: the Scope is outside the repo or in the run's store; gates only, nothing to escalate",
             ),
             'a brief whose Scope matches no profile': (
                 0,

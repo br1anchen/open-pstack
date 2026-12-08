@@ -647,11 +647,20 @@ def changes(
     working_tree: bool = False,
     base: str | None = None,
     head: str | None = None,
+    bookkeeping: tuple[str, ...] = (),
 ) -> Change:
     if paths:
         files = tracked(root, at)
         out, seen, outside, scope_globs = [], set(), [], []
+        # The run's store may sit inside the checkout (on an orb it is under
+        # .amp/in/orb-backup): a path under it, absolute or repo-relative,
+        # is bookkeeping too.
+        stores = [os.path.realpath(d).rstrip('/') + '/' for d in bookkeeping]
         for pattern in paths:
+            whole = os.path.realpath(root / pattern)
+            if any((whole + '/').startswith(d) for d in stores):
+                outside.append(pattern)
+                continue
             # An absolute path is repo-relative when it is inside the repo;
             # outside it (the run's own store, a report) it is bookkeeping that
             # no gate covers and no rule escalates.
@@ -4380,11 +4389,12 @@ def classify_change(
     working_tree: bool = False,
     paths: list[str] | None = None,
     escalate: tuple[str, ...] = (),
+    bookkeeping: tuple[str, ...] = (),
 ) -> dict:
     """The kitchen's class for a change, from a range, the working tree or a brief's Scope globs: profiles, risk, verify settings, the review
-    engine, warnings."""
+    engine, warnings. A Scope path under a `bookkeeping` directory (the run's store) is outside the change, wherever that directory lives."""
     root, kitchen, _ = open_kitchen(inv)
-    change = changes(root, inv.at, paths, working_tree, base, head)
+    change = changes(root, inv.at, paths, working_tree, base, head, bookkeeping)
     r = classify(kitchen, change.files, change.outside, list(escalate))
     r['review_engine'] = kitchen.review['engine']
     if kitchen.generated:

@@ -12369,6 +12369,29 @@ esac
         self.assertIn('Billing verification failed', out)
         self.assertNotIn('rate limited', out)
 
+    def test_a_report_only_brief_in_a_store_under_the_checkout_is_bookkeeping(self):
+        # On an orb the store sits in the work repo, under .amp/in/orb-backup.
+        inner = self.repo / '.amp/in/orb-backup/pstack/kitchen/runs/demo'
+        shutil.copytree(self.store, inner)
+        self.store = inner
+        report = inner / 'reports/004-fix.md'
+        for entry in (str(report.relative_to(self.repo)), str(report)):
+            with self.subTest(entry=entry):
+                b = self.brief('004', 'fix', [entry], playbook='review-fix')
+                out = self.run_sh('classify', str(inner), str(b))
+                self.assertIn('risk: routine\n', out)
+                self.assertIn(
+                    "bookkeeping: the Scope is outside the repo or in the run's store",
+                    out,
+                )
+                self.assertNotIn('escalate:', out)
+        # A repo path beside it still counts.
+        b = self.brief('005', 'mixed', [str(report), 'tools/gen.py'])
+        self.assertIn(
+            'escalate: 1 files no profile covers: tools/gen.py',
+            self.run_sh('classify', str(inner), str(b)),
+        )
+
     def test_landing_verification_proves_the_stack_tip(self):
         init = self.git('rev-list', '--max-parents=0', 'HEAD')
         self.git('update-ref', 'refs/remotes/origin/main', init)
