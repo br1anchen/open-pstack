@@ -165,7 +165,11 @@ not in that set: give CI config an escalate path, and let manifests escalate.
   note cites no run of it.
 - **Landing.** Take the mode from the repo's rules (a `jj spr` stack is
   `stack`, "commit only" is `commit`). Ask the human only when the rules do
-  not say. The kitchen never merges.
+  not say. The kitchen never merges. When the repo's release gate picks
+  its steps from the changed paths (a `release:gate --list` style plan), set
+  `[landing].plan` to the command that lists them, with `{base}` and `{head}`
+  for the range, so the landing verifier runs the steps no profile's
+  `landing` commands cover.
 
 ## 4. Verification skill
 

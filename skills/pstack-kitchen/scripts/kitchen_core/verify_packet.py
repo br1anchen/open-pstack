@@ -551,6 +551,17 @@ def prove_section(p, parts):
                 parts.append(
                     f'# plan {plan}: Verification command {n}\n(set -e\ncd {p.scratch}\n{command}\n)\n'
                 )
+        if p.data.get('landing_plan'):
+            listing = (
+                p.data['landing_plan']
+                .replace('{base}', merge_base)
+                .replace('{head}', p.head)
+            )
+            parts.append(
+                "# the repo's changed-path plan ([landing].plan): it lists the steps the repo's release gate runs for this range.\n"
+                '# Run every step it selects, each in the scratch; a step that fails is a finding, and a step not run leaves the verdict inconclusive.\n'
+                f'(cd {p.scratch} && {listing})\n'
+            )
     features = p.data.get('features') or []
     parts.append(
         '```\n\nfeature map: '

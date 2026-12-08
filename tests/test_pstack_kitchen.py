@@ -12472,6 +12472,52 @@ esac
             packet, r'gate app landing --role verifier --base [0-9a-f]+ # unmeasured\n'
         )
 
+    def test_a_landing_packet_runs_the_repos_changed_path_plan_and_a_unit_packet_does_not(
+        self,
+    ):
+        self.write(
+            '.agents/kitchen.toml',
+            (self.repo / '.agents/kitchen.toml').read_text()
+            + '\n[landing]\nplan = "scripts/release-gate --from {base} --to {head} --list"\n',
+        )
+        self.commit('name the changed-path plan')
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 3\n')
+        self.write('tests/test_app.py', 'x = 3\n')
+        head = self.commit('util')
+        self.done(b, head)
+        self.run_sh('verify', str(self.store), '--timeout', '60', '001')
+        self.assertNotIn(
+            'release-gate', (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        )
+        out = self.run_sh('verify', str(self.store), '--landing')
+        self.assertIn(
+            "deadline +10m for the steps of the repo's changed-path plan", out
+        )
+        packet = (self.store / 'verdicts/landing-v1-packet.md').read_text()
+        scratch = re.search(r'(?m)^scratch: (.*)$', packet)[1]
+        prove = packet.split('## Prove')[1].split('```\n\nfeature map')[0]
+        self.assertIn(
+            f'(cd {scratch} && scripts/release-gate --from {init} --to {head} --list)\n',
+            prove,
+        )
+        self.assertIn('Run every step it selects', prove)
+
+    def test_a_landing_plan_must_be_a_string(self):
+        self.write(
+            '.agents/kitchen.toml',
+            (self.repo / '.agents/kitchen.toml').read_text()
+            + '\n[landing]\nplan = ["x"]\n',
+        )
+        b = self.brief('001', 'util', ['src/**'])
+        self.assertIn(
+            'landing.plan: expected a string',
+            self.run_sh('classify', str(self.store), str(b), code=1),
+        )
+
     def test_a_clean_landing_verdict_covers_a_unit_inside_its_range(self):
         init = self.git('rev-list', '--max-parents=0', 'HEAD')
         b = self.brief('001', 'util', ['src/**', 'tests/**'])

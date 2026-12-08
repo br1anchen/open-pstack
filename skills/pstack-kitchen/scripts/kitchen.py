@@ -121,6 +121,7 @@ class Kitchen:
     scratch_setup: list[str] = field(default_factory=list)
     generated: list[Generated] = field(default_factory=list)
     playbook_target_tokens: int = 1500
+    landing_plan: str = ''
 
 
 def _check_keys(table: dict, where: str, allowed: set[str]) -> None:
@@ -370,7 +371,11 @@ def parse(data: dict) -> Kitchen:
     ver = {k: _choice(v, f'verify.{k}', VERIFY_KINDS) for k, v in verify.items()}
 
     landing = data.get('landing', {})
-    _check_keys(landing, 'landing', {'mode'})
+    _check_keys(landing, 'landing', {'mode', 'plan'})
+    if not isinstance(landing.get('plan', ''), str):
+        raise KitchenError(
+            'landing.plan: expected a string, such as "bun run release:gate -- --from {base} --to {head} --list"'
+        )
     coverage = data.get('coverage', {})
     _check_keys(coverage, 'coverage', {'ignore'})
     resources = data.get('resources', {})
@@ -405,6 +410,7 @@ def parse(data: dict) -> Kitchen:
         playbook_target_tokens=_int(
             playbooks.get('target_tokens', 1500), 'playbooks.target_tokens', 1
         ),
+        landing_plan=landing.get('plan', ''),
     )
 
 
@@ -812,6 +818,7 @@ def classify(
         'outside': outside or [],
         'bookkeeping': not changed and bool(outside),
         'scratch_setup': kitchen.scratch_setup,
+        'landing_plan': kitchen.landing_plan,
     }
 
 

@@ -238,6 +238,11 @@ def deadline_minutes(store, root, data, o):
             f'deadline +{added}m for the landing gates of {" ".join(profiles)}: 3 x {seconds / 60:.0f}m measured'
             f'{"" if unmeasured == 0 else f", {unmeasured} unmeasured at 10m each"}; now {minutes}m\n'
         )
+    if o.landing and data.get('landing_plan'):
+        minutes += 10
+        out(
+            f"deadline +10m for the steps of the repo's changed-path plan; now {minutes}m\n"
+        )
     return minutes
 
 

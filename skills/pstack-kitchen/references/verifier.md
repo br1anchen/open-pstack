@@ -84,6 +84,11 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    one write (a temporary name in the same directory, then rename it into
    place), after stopping every process you started. Keep your evidence as you
    go so that verdict is not written from memory.
+   A landing packet whose kitchen sets `[landing].plan` ends its Prove block
+   with the repo's changed-path plan command: run it, then every step it
+   selects, each in the scratch, and give each step's exit status in
+   Evidence. A failing step is a finding; a step you could not run leaves the
+   verdict inconclusive.
 4. Prove each Acceptance line the commands do not reach, the way a user
    would: through the repo's verification skill and the feature-map files the
    packet lists (launch, doctor, drive, capture evidence, clean up), or the
