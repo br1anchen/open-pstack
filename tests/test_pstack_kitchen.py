@@ -12498,7 +12498,7 @@ esac
             "deadline +10m for the steps of the repo's changed-path plan", out
         )
         packet = (self.store / 'verdicts/landing-v1-packet.md').read_text()
-        scratch = re.search(r'(?m)^scratch: (.*)$', packet)[1]
+        scratch = packet.split('\nscratch: ', 1)[1].split('\n', 1)[0]
         prove = packet.split('## Prove')[1].split('```\n\nfeature map')[0]
         self.assertIn(
             f'(cd {scratch} && scripts/release-gate --from {init} --to {head} --list)\n',
@@ -12516,6 +12516,45 @@ esac
         self.assertIn(
             'landing.plan: expected a string',
             self.run_sh('classify', str(self.store), str(b), code=1),
+        )
+
+    def test_a_scope_on_policy_rules_or_their_source_asks_for_a_security_read(self):
+        b = self.brief('001', 'rules', ['.agents/kitchen.toml', 'AGENTS.md'])
+        out = self.run_sh('classify', str(self.store), str(b))
+        touched = '.agents/kitchen.toml (its [[policy.forbid]] rules), AGENTS.md (the source of policy rule no-print)'
+        self.assertIn(f'review: security: the Scope touches {touched}; ', out)
+        self.assertIn(f'\nreview-security: {touched}\n', b.read_text())
+        plain = self.brief('002', 'util', ['src/**', 'docs/guide.md'])
+        self.assertNotIn(
+            'review: security', self.run_sh('classify', str(self.store), str(plain))
+        )
+        self.assertNotIn('review-security:', plain.read_text())
+
+    def test_land_check_warns_of_a_policy_unit_whose_review_says_nothing_of_security(
+        self,
+    ):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        b = self.brief('001', 'rules', ['docs/**', 'AGENTS.md'])
+        self.dispatch(b)
+        self.write('AGENTS.md', '# Rules\n\n## logging\n\nUse the logger.\n')
+        head = self.commit('rules')
+        self.done(b, head)
+        review = self.store / 'reviews/001-rules.md'
+        review.write_text('verdict: accept\n')
+        landing = self.store / 'verdicts/landing-v1.md'
+        landing.parent.mkdir(exist_ok=True)
+        landing.write_text(
+            f'# Verdict\n\nstatus: clean\nunits: landing\nrange: {init[:9]}..{head[:9]}\n\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        out = self.run_sh('land-check', str(self.store))
+        self.assertIn(
+            f'warning: unit 001 touches AGENTS.md (the source of policy rule no-print); {review} has no "security:" line',
+            out,
+        )
+        self.assertIn('land-check: pass', out)
+        review.write_text('verdict: accept\nsecurity: read the rule change by hand\n')
+        self.assertNotIn(
+            'warning: unit 001', self.run_sh('land-check', str(self.store))
         )
 
     def test_a_clean_landing_verdict_covers_a_unit_inside_its_range(self):

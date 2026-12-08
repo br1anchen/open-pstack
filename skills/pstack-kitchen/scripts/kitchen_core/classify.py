@@ -419,6 +419,19 @@ def swallowed_headings(text):
     return found
 
 
+def stamp_security(brief, security):
+    """Stamps review-security: on a brief whose Scope touches the policy rules or a rule's source doc, and returns its classify line. A review
+    engine sizes its lanes by the diff, so it may skip security on a small change there (joo's lite tier does)."""
+    if security or header_field(brief, 'review-security'):
+        set_header(brief, 'review-security', ', '.join(security) or 'none')
+    if not security:
+        return []
+    return [
+        f'review: security: the Scope touches {", ".join(security)}; a review engine sizes its lanes by the diff and may skip security '
+        'on a small change, so read the change for security yourself and add a "security:" line to the review note'
+    ]
+
+
 def classify_brief(store, brief):
     """Stamps risk, profiles, verify, review-engine and kitchen on the brief and prints the summary."""
     globs = scope_entries(brief, 'may')
@@ -472,6 +485,7 @@ def classify_brief(store, brief):
         f'verify: {verify_line}',
         *steps_lines,
         *(f'escalate: {reason}' for reason in escalate),
+        *stamp_security(brief, data.get('security') or []),
     ]
     lines += [f'warn: {warning}' for warning in data.get('warnings') or []]
     lines += [

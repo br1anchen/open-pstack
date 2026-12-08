@@ -649,6 +649,11 @@ def land_check(store, say=out):
                     f'to {review}{gap}\n'
                 )
                 say(problems[-1])
+        security = header_field(brief, 'review-security')
+        if security not in ('', 'none') and not header_field(review, 'security'):
+            say(
+                f'warning: unit {seq} touches {security}; {review} has no "security:" line saying how its change was reviewed for security\n'
+            )
         covering = clean_verdict_for(store, seq)
         if not covering and ranges:
             covering = landing_range_covering(

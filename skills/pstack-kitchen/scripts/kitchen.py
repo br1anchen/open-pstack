@@ -785,6 +785,18 @@ def classify(
         )
     risk = 'escalated' if reasons else 'routine'
     profiles = [kitchen.profiles[n] for n in sorted(touched)]
+    # A review engine sizes its lanes by the diff, so a small change to the
+    # policy rules or the docs they cite may get no security lane.
+    sources = {}
+    for rule in kitchen.rules:
+        sources.setdefault(rule.source.split('#')[0], rule.id)
+    security = [
+        f'{path} (its [[policy.forbid]] rules)'
+        if path == CONFIG
+        else f'{path} (the source of policy rule {sources[path]})'
+        for path, _, _ in changed
+        if path == CONFIG or (path and path in sources)
+    ]
     if risk == 'escalated':
         verify = {'mode': 'unit', 'kind': 'escalated'}
         sample = 1.0
@@ -819,6 +831,7 @@ def classify(
         'bookkeeping': not changed and bool(outside),
         'scratch_setup': kitchen.scratch_setup,
         'landing_plan': kitchen.landing_plan,
+        'security': security,
     }
 
 
