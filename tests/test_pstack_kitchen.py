@@ -15394,6 +15394,39 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertEqual(found[1]['command'], 'tools/ok')
 
+    def test_formal_run_results_lists_what_run_wrote_for_head(self):
+        head = self.committed()
+        self.assertEqual(self.run_kitchen('formal', 'results'), '')
+        self.run_kitchen('formal', 'run')
+        out = self.run_kitchen('formal', 'results', '--head', head)
+        self.assertEqual(out.splitlines(), [str(self.result_path(head))])
+        self.assertEqual(self.data('formal', 'results'), [str(self.result_path(head))])
+
+    def test_formal_run_results_lists_nothing_for_a_commit_with_no_run(self):
+        head = self.committed()
+        self.run_kitchen('formal', 'run')
+        later = self.change({'src/lease.rs': 'y\n'})
+        self.assertNotEqual(head, later)
+        self.assertEqual(self.run_kitchen('formal', 'results'), '')
+        self.assertEqual(
+            self.run_kitchen('formal', 'results', '--head', head).strip(),
+            str(self.result_path(head)),
+        )
+
+    def test_formal_run_results_short_sha_and_head_agree(self):
+        head = self.committed()
+        self.run_kitchen('formal', 'run')
+        want = self.run_kitchen('formal', 'results', '--head', 'HEAD')
+        self.assertEqual(want.strip(), str(self.result_path(head)))
+        self.assertEqual(
+            self.run_kitchen('formal', 'results', '--head', head[:8]), want
+        )
+
+    def test_formal_run_results_unknown_rev_exits_one(self):
+        self.committed()
+        out = self.run_kitchen('formal', 'results', '--head', 'nonesuch', code=1)
+        self.assertIn('formal results: nonesuch is not a commit', out)
+
 
 class SubagentKitchenTests(KitchenScriptTests):
     """The kitchen with no multiplexer: every role is a subagent of the master's session. Each prompt is a `subagent NAME (KIND): TEXT` line
