@@ -210,6 +210,13 @@ treats every result as stale.
 - The review note cites the paths next to `engine:` as the record, not as
   transport.
 - With no flag joo checks the manifest diff only and says "result not supplied".
+- joo runs the result-file checks after model review, outside its reviewer cache
+  key.
+- joo's run manifest records the result paths and their hashes, so a resumed
+  review is deterministic.
+- joo diffs each manifest at base and head, and flags weakened statements or
+  spec, reduced bounds, removed negative controls or models, and new
+  `subsumes_tests` entries.
 
 ## Escalation (A5)
 
