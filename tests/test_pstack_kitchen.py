@@ -14843,6 +14843,17 @@ class FormalManifestTests(KitchenTests):
         self.write(self.MANIFEST, FORMAL_MANIFEST)
         self.assertIn('lease-fencing', self.run_kitchen('formal', 'list'))
 
+    def test_formal_manifest_refuses_at(self):
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.commit('manifest')
+        for sub in ('list', 'validate'):
+            with self.subTest(sub=sub):
+                out = self.run_kitchen('--at', 'HEAD', 'formal', sub, code=2)
+                self.assertIn(
+                    'formal: --at is not supported; formal manifests are read from the working tree',
+                    out,
+                )
+
     def test_formal_manifest_does_not_import_outside_the_standard_library(self):
         tree = (script.with_name('formal.py')).read_text()
         imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))

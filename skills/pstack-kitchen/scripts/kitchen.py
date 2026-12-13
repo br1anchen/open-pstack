@@ -5499,6 +5499,11 @@ def main(argv: list[str] | None = None) -> int:
             emit(r.as_dict(), args.json, r.text())
             return 0
         if args.cmd == 'formal':
+            if inv.at:
+                raise KitchenError(
+                    'formal: --at is not supported; formal manifests are read from the working tree',
+                    2,
+                )
             formal = formal_module()
             found = formal.problems(
                 root,
