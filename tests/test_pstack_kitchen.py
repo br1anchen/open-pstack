@@ -15602,13 +15602,25 @@ class FormalClassifyBlockTests(FormalClassifyFixture):
             self.MANIFEST, FORMAL_MANIFEST + '\n' + FORMAL_MANIFEST.split('\n', 2)[2]
         )
         head = self.commit('duplicate id in one manifest')
-        _, problems = kitchen.formal_at(self.repo, head)
+        props, problems = kitchen.formal_at(self.repo, head)
         self.assertEqual(
             problems,
             [
                 f'property lease-fencing is defined twice in {self.MANIFEST} at {head[:12]}'
             ],
         )
+        self.assertEqual(props['lease-fencing']['covers'], ['src/lease.rs'])
+
+    def test_formal_classify_the_first_of_two_definitions_of_an_id_wins(self):
+        first, second = FORMAL_MANIFEST, FORMAL_MANIFEST.split('\n', 2)[2]
+        self.write(
+            self.MANIFEST,
+            first + '\n' + second.replace('src/lease.rs', 'src/other.rs', 1),
+        )
+        head = self.commit('different duplicate')
+        props, problems = kitchen.formal_at(self.repo, head)
+        self.assertEqual(props['lease-fencing']['covers'], ['src/lease.rs'])
+        self.assertEqual(len(problems), 1)
 
 
 class FormalClassifyCliTests(FormalClassifyFixture):

@@ -463,17 +463,23 @@ def markers(text_by_path: dict[str, str], trusted_markers: list[str]) -> list[di
 MANIFEST_PATH = re.compile(r'^\.agents/skills/formal-[^/]+/formal\.toml$')
 
 
-def at_properties(data: object, manifest: str) -> tuple[dict[str, dict], list[int]]:
+def at_properties(
+    data: object, manifest: str
+) -> tuple[dict[str, dict], list[int], list[str]]:
     """The properties of one parsed manifest of any revision, by id, each with `manifest` and the fields the reads use (`covers`, `spec`,
     `trusted_markers` as lists of strings, `block` as a bool) and any wrongly typed value dropped, since the validator never saw an old
-    revision. The second value holds the index of each entry that is not a table with a string id, or whose `property` is not a list (-1)."""
+    revision. An id defined twice keeps its first definition. The second value holds the index of each entry that is not a table with a string id, or
+    whose `property` is not a list (-1); the third holds each id defined again after its first, once per later definition."""
     props = data.get('property') if isinstance(data, dict) else None
     if not isinstance(props, list):
-        return {}, [-1]
-    found, bad = {}, []
+        return {}, [-1], []
+    found, bad, again = {}, [], []
     for n, p in enumerate(props):
         if not isinstance(p, dict) or not _is_str(p.get('id')):
             bad.append(n)
+            continue
+        if p['id'] in found:
+            again.append(p['id'])
             continue
         found[p['id']] = {
             **p,
@@ -483,7 +489,7 @@ def at_properties(data: object, manifest: str) -> tuple[dict[str, dict], list[in
             'trusted_markers': _strings(p.get('trusted_markers')),
             'block': p.get('block') is True,
         }
-    return found, bad
+    return found, bad, again
 
 
 def new_marker_hits(

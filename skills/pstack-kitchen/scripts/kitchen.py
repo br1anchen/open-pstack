@@ -4871,19 +4871,15 @@ def _formal_read(root: Path, sha: str) -> FormalRev:
         if data is None:
             problems.append(f'manifest {path} does not parse at {sha[:12]}')
             continue
-        found, bad = formal.at_properties(data, path)
+        found, bad, again = formal.at_properties(data, path)
         problems += [
             f'manifest {path} property {"list" if n < 0 else n} is malformed at {sha[:12]}'
             for n in bad
         ]
-        listed_props = data.get('property')
-        ids = [
-            p['id']
-            for p in (listed_props if isinstance(listed_props, list) else [])
-            if isinstance(p, dict) and isinstance(p.get('id'), str)
+        problems += [
+            f'property {pid} is defined twice in {path} at {sha[:12]}'
+            for pid in dict.fromkeys(again)
         ]
-        for pid in dict.fromkeys(i for i in ids if ids.count(i) > 1):
-            problems.append(f'property {pid} is defined twice in {path} at {sha[:12]}')
         for pid, prop in found.items():
             if pid in props:
                 problems.append(
@@ -5029,10 +5025,14 @@ def _seconds(value: float) -> str:
     return f'{value:.3f}'.rstrip('0').rstrip('.')
 
 
+def _result_path(root: Path, prop_id: str, sha: str) -> Path:
+    return state_dir(root) / 'formal' / prop_id / f'{sha}.json'
+
+
 def _result_at(root: Path, prop_id: str, sha: str) -> dict | str:
     """The result file `formal run` wrote for a property at a commit: its dict, `'missing'` when there is no file, or `'unreadable'` when the file
     is not a JSON object with the keys land-check reads."""
-    path = state_dir(root) / 'formal' / prop_id / f'{sha}.json'
+    path = _result_path(root, prop_id, sha)
     if not path.exists():
         return 'missing'
     try:
@@ -5080,7 +5080,7 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
             found['problems'].append(
                 f'formal: {pid} has no result at {short}; run kitchen.py formal run --id {pid}'
                 if result == 'missing'
-                else f'formal: {pid} result at {short} is unreadable ({state_dir(root) / "formal" / pid / f"{sha}.json"}); run kitchen.py formal run --id {pid}'
+                else f'formal: {pid} result at {short} is unreadable ({_result_path(root, pid, sha)}); run kitchen.py formal run --id {pid}'
             )
             continue
         print_ = formal_fingerprint(root, sha, after[pid], entries)
