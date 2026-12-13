@@ -4681,7 +4681,7 @@ def formal_run(
     inv: Invocation, ids: list[str], env: dict[str, str], reason: str
 ) -> list[dict]:
     """Run each formal property (all, or the `ids`) at HEAD and write its result file, `formal-contract.md` "Result file v1". The result
-    describes a commit, so the tree must be clean and the manifest and the file lists come from the commit's tree. Returns the result objects,
+    describes a commit, so the tree must be clean; the manifest is read from the working tree (clean, so it equals the commit's) and the file lists come from the commit's tree. Returns the result objects,
     each with its `path`."""
     root = repo_root(inv.root)
     formal = formal_module()
@@ -4741,6 +4741,8 @@ def _run_property(
     out_dir = state_dir(root) / 'formal' / prop['id']
     out_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_dir / f'{head}.log'
+    # The newest attempt is the only one that counts: a run that ends in a refusal or dies leaves no result.
+    (out_dir / f'{head}.json').unlink(missing_ok=True)
     with open(log_path, 'wb') as log:
         code, seconds = _timed(root, prop['command'], log, env)
         controls = []

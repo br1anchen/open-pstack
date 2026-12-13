@@ -15359,6 +15359,23 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertFalse(self.result_path(head).exists())
 
+    def test_formal_run_a_refused_run_removes_the_earlier_result_at_the_same_head(self):
+        self.write(
+            'tools/dirty',
+            '#!/bin/sh\n[ -e .dirty ] && echo more >> src/lease.rs\nexit 1\n',
+        )
+        (self.repo / 'tools/dirty').chmod(0o755)
+        head = self.committed(controls=['tools/dirty'])
+        self.run_kitchen('formal', 'run')
+        self.assertTrue(self.result_path(head).is_file())
+        self.assertEqual(
+            self.run_kitchen('formal', 'results').strip(), str(self.result_path(head))
+        )
+        (self.repo / '.dirty').write_text('')
+        self.run_kitchen('formal', 'run', code=1)
+        self.assertFalse(self.result_path(head).exists())
+        self.assertEqual(self.run_kitchen('formal', 'results'), '')
+
     def test_formal_run_over_budget_needs_a_reason(self):
         head = self.committed(extra=[('budget_s = 5', 'budget_s = 0.000001')])
         out = self.run_kitchen('formal', 'run')
