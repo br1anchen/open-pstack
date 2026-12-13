@@ -210,7 +210,7 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
         else:
             names.add(t['name'])
         c.choice(w, t, 'expect', ('ok', 'bug'))
-        c.strings(w, t, 'invariants')
+        c.strings(w, t, 'invariants', required=True)
     for w, t in c.tables(where, p, 'replay'):
         c.unknown(w, t, ('file', 'test', 'command'))
         for key in ('file', 'test', 'command'):

@@ -14717,6 +14717,11 @@ FORMAL_CASES = [
         'property[0].replay[0].file: matches no tracked file: src/missing.rs',
     ),
     ('block = false', 'blok = false', 'property[0].blok: unknown key blok'),
+    (
+        'invariants = ["no_stale_write"]\n',
+        '',
+        'property[0].model[0].invariants: required',
+    ),
     ('version = 1', 'version = = 1', 'parse error'),
 ]
 
