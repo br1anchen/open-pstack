@@ -54,7 +54,7 @@ the skill is named by its directory. A manifest holds `version` and one or more
 | `.retained_tests` | no | strings | tests kept on purpose |
 | `[[property.negative_control]]` | 0..n | table | a check that must fail |
 | `.id` | yes | string | stable; joo flags a dropped id |
-| `.command` | yes | string | must exit nonzero |
+| `.command` | yes | string | must exit nonzero (the minimum) |
 | `[property.bounds]` | no | table, name to int | the limits the check explored, such as holders or max grants |
 | `[property.floors]` | no | table, name to int | the declared minimum for each named bound; a bound below its floor is a validation problem |
 | `[[property.covered]]` | no | table | a covered file and what is checked in it |
@@ -76,10 +76,14 @@ the skill is named by its directory. A manifest holds `version` and one or more
 
 A `bug` model is the natural negative control: a `negative_control` may run it.
 
+A negative control's "exits nonzero" is the minimum. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`, so a fixture rejected earlier for another reason does not count; that pinning lives in the tool, not the manifest.
+
 Example, for chenchess's `formal-daily-run-lease` skill (the registry in
 `tooling/scripts/promises.ts` at chenchess `12c90d79e`):
 
 ```toml
+# Kitchen gates run in the dev shell; outside it, prefix each command with
+# `./tooling/nix-develop --command`.
 version = 1
 
 [[property]]
@@ -93,7 +97,7 @@ covers = [
   "services/coach-engine/src/daily_coaching/runs/lease.rs",
 ]
 spec = ["services/coach-engine/specs/daily_run_lease.spock"]
-command = "./tooling/nix-develop --command spock test --no-cache services/coach-engine/specs"
+command = "spock test --no-cache services/coach-engine/specs"
 assumptions = ["Firestore txn atomic"]
 trusted_markers = []
 tier = "fast"
@@ -105,7 +109,7 @@ retained_tests = ["a_lease_from_before_a_reopen_is_fenced"]
 
 [[property.negative_control]]
 id = "before-fix"
-command = "./tooling/nix-develop --command spock check --model before_fix services/coach-engine/specs/daily_run_lease.spock"
+command = "spock check --model before_fix services/coach-engine/specs/daily_run_lease.spock"
 
 [[property.covered]]
 file = "services/coach-engine/src/daily_coaching/runs.rs"
@@ -142,21 +146,23 @@ breaks = "no_stale_write"
 [[property.replay]]
 file = "services/coach-engine/src/daily_coaching/runs/tests.rs"
 test = "a_lease_from_before_a_reopen_is_fenced"
-command = "./tooling/nix-develop --command ./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(a_lease_from_before_a_reopen_is_fenced)'"
+command = "./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(=daily_coaching::runs::tests::a_lease_from_before_a_reopen_is_fenced)'"
 test_path = "daily_coaching::runs::tests::a_lease_from_before_a_reopen_is_fenced"
 binary = "chen-chess-coach-engine"
 
 [[property.replay]]
 file = "services/coach-engine/src/daily_coaching/runs/tests.rs"
 test = "a_takeover_after_a_legacy_reopen_fences_every_earlier_lease"
-command = "./tooling/nix-develop --command ./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(a_takeover_after_a_legacy_reopen_fences_every_earlier_lease)'"
+command = "./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(=daily_coaching::runs::tests::a_takeover_after_a_legacy_reopen_fences_every_earlier_lease)'"
 test_path = "daily_coaching::runs::tests::a_takeover_after_a_legacy_reopen_fences_every_earlier_lease"
 binary = "chen-chess-coach-engine"
 
 [[property.replay]]
 file = "services/coach-engine/src/daily_coaching/runs/firestore_tests/reopen_with_state.rs"
 test = "a_lease_from_before_a_reopen_is_fenced"
-command = "./tooling/nix-develop --command ./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(a_lease_from_before_a_reopen_is_fenced)'"
+# Runs only under the emulator runner, which sets CHENCHESS_REQUIRE_FIRESTORE_EMULATOR=1
+# so it fails closed; under plain nextest it skips.
+command = "bun tooling/scripts/firestore-emulator-tests.ts --run"
 test_path = "daily_coaching::runs::firestore::firestore_tests::reopen_with_state::a_lease_from_before_a_reopen_is_fenced"
 binary = "chen-chess-coach-engine"
 
@@ -177,23 +183,23 @@ sync = { subject = "Derive a takeover's fencing token from the run's counters" }
 
 [[property.negative_control]]
 id = "before-fix-traced"
-command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/before_fix.jsonl"
+command = "spock trace --json --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/before_fix.jsonl"
 
 [[property.negative_control]]
 id = "before-fix-model"
-command = "./tooling/nix-develop --command spock trace --model before_fix services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/before_fix.jsonl"
+command = "spock trace --json --model before_fix services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/before_fix.jsonl"
 
 [[property.negative_control]]
 id = "regen-only-reopen"
-command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/regen_only_reopen.jsonl"
+command = "spock trace --json --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/regen_only_reopen.jsonl"
 
 [[property.negative_control]]
 id = "wrong-takeover"
-command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/wrong_takeover.jsonl"
+command = "spock trace --json --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/wrong_takeover.jsonl"
 
 [[property.negative_control]]
 id = "weak-require-lease"
-command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/weak_require_lease.jsonl"
+command = "spock trace --json --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/weak_require_lease.jsonl"
 
 [[property.model]]
 name = "traced"
