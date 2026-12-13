@@ -56,7 +56,7 @@ the skill is named by its directory. A manifest holds `version` and one or more
 | `[[property.negative_control]]` | 0..n | table | a check that must fail |
 | `.id` | yes | string | stable; joo flags a dropped id |
 | `.command` | yes | string | must exit nonzero (the minimum) |
-| `.expect_exit` | no | int 1 to 255, or a non-empty list of them | the exit codes that count as a rejection; `0` is refused, since a control that expects success is no control |
+| `.expect_exit` | no | int 1 to 255, or a non-empty list of them | the exit codes that count as a rejection; `0` is refused, since a control that expects success is no control, and so are `124`, `126` and `127`, which mean the control timed out or did not run |
 | `.expect_output` | no | non-empty string, a Python regular expression | must be found (`re.search`, default flags) in the control's combined stdout and stderr |
 | `[property.bounds]` | no | table, name to int | the limits the check explored, such as holders or max grants |
 | `[property.floors]` | no | table, name to int | the declared minimum for each named bound; a bound below its floor is a validation problem |
@@ -79,7 +79,7 @@ the skill is named by its directory. A manifest holds `version` and one or more
 
 A `bug` model is the natural negative control: a `negative_control` may run it.
 
-A negative control's "exits nonzero" is the minimum. A control that names `expect_exit`, `expect_output` or both is `caught` only when every one it names holds, so a spec that no longer parses, a mutant that no longer builds or a crash reads `missed`, not `caught`. spock 0.13.0, for example, exits 12 when the invariant broke and 150 for a syntax error, so `expect_exit = 12` tells them apart. A Verus-style tool that always exits 1 is pinned by its output: `expect_output = "verification results:: \\d+ verified, [1-9]\\d* errors"`. A control with neither key is `caught` unconfirmed: any rejection counts. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`; that pinning lives in the tool, not the manifest.
+A negative control's "exits nonzero" is the minimum, and an expectation only narrows it. Exits 0, 124, 126 and 127 and a negative status are `missed` under every expectation, since the control timed out, did not run or was killed. A control that names `expect_exit`, `expect_output` or both is `caught` only when every one it names holds, so a spec that no longer parses, a mutant that no longer builds or a crash reads `missed`, not `caught`. spock 0.13.0, for example, exits 12 when the invariant broke and 150 for a syntax error, so `expect_exit = 12` tells them apart. A Verus-style tool that always exits 1 is pinned by its output: `expect_output = "verification results:: \\d+ verified, [1-9]\\d* errors"`. With no `expect_exit`, 134, 137, 139 and 143 are `missed` too: under `bash -c` a tool killed by SIGABRT, SIGKILL (an out-of-memory kill), SIGSEGV or SIGTERM reports 128+n, and a control whose tool rejects with one of those exits names it in `expect_exit`. A control with neither key is `caught` unconfirmed: any other nonzero exit counts. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`; that pinning lives in the tool, not the manifest.
 
 Example, for chenchess's `formal-daily-run-lease` skill (the registry in
 `tooling/scripts/promises.ts` at chenchess `12c90d79e`):
@@ -355,13 +355,17 @@ no property has, `--at` and `--head`. Reads come from two places:
 - A control's `outcome` is `caught` or `missed`; `exit` is its exit code, always.
   Every manifest control is listed, in manifest order, even when `command`
   failed.
-  - With `expect_exit` or `expect_output` set, it is `caught` only when every
-    one set holds: the exit is in `expect_exit`, and `re.search(expect_output,
-    output)` finds a match in the control's combined stdout and stderr (bytes
-    that do not decode are replaced), else `missed`.
-  - With neither, it is `missed` when it exits 0, 124, 126 or 127 (it did not
-    run to a rejection, so it proves nothing) or with a negative status (the
-    process was killed by a signal), and `caught` otherwise.
+  - It is `missed` under every expectation when it exits 0, 124, 126 or 127
+    (it did not run to a rejection, so it proves nothing) or with a negative
+    status (the process was killed by a signal). `expect_exit` may not name
+    124, 126 or 127.
+  - With `expect_exit` set, the exit must be in it, else `missed`. With none,
+    134, 137, 139 and 143 are `missed`: under `bash -c` a tool killed by
+    SIGABRT, SIGKILL, SIGSEGV or SIGTERM reports 128+n.
+  - With `expect_output` set, `re.search(expect_output, output)` must find a
+    match in the control's combined stdout and stderr (bytes that do not
+    decode are replaced), else `missed`.
+  - Otherwise it is `caught`; with neither key it is `caught` unconfirmed.
 - `tool_version` is the stripped stdout of `tool_version_cmd`; it is empty when
   the manifest has none or when the version command failed.
 - `bounds` is copied from the manifest, `{}` without one.
@@ -425,8 +429,9 @@ every result is `pass`, else 2. A second run at the same head replaces the file.
   - a changed `breaks`;
   - a model bound below its floor;
   - a removed negative control, or a control that drops `expect_exit` or
-    `expect_output`, which weakens it as a dropped id does (a control with
-    neither is `caught` unconfirmed);
+    `expect_output`, widens its `expect_exit` list or changes its
+    `expect_output` pattern, which weakens it as a dropped id does (a control
+    with neither is `caught` unconfirmed);
   - a removed model, model invariant, replay, `covered`
     function or `retained_tests` entry;
   - an added `assumptions` or `trusted_markers` entry;
