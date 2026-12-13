@@ -14658,6 +14658,16 @@ FORMAL_CASES = [
     ('version = 1', 'version = true', 'version: expected 1'),
     (
         FORMAL_MANIFEST,
+        'version = 1\nproperty = "x"\n',
+        ': property: expected an array of tables',
+    ),
+    (
+        FORMAL_MANIFEST,
+        'version = 1\nproperty = [1]\n',
+        ': property: expected an array of tables',
+    ),
+    (
+        FORMAL_MANIFEST,
         'version = 1\nproperty = []\n',
         'property: expected a non-empty array of tables',
     ),

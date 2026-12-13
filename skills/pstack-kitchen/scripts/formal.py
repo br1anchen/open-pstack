@@ -118,11 +118,12 @@ class _Check:
     def tables(self, where: str, table: dict, key: str) -> list[tuple[str, dict]]:
         if key not in table:
             return []
+        name = f'{where}.{key}' if where else key
         v = table[key]
         if not isinstance(v, list) or not all(isinstance(t, dict) for t in v):
-            self.add(f'{where}.{key}', 'expected an array of tables')
+            self.add(name, 'expected an array of tables')
             return []
-        return [(f'{where}.{key}[{i}]', t) for i, t in enumerate(v)]
+        return [(f'{name}[{i}]', t) for i, t in enumerate(v)]
 
     def tracked_match(self, where: str, glob: str) -> None:
         rx = glob_regex(glob)
@@ -236,7 +237,7 @@ def problems(root: Path, tracked: list[str]) -> list[str]:
         if 'property' not in data or (not props and data['property'] == []):
             c.add('property', 'expected a non-empty array of tables')
         for where, p in props:
-            _property(c, where.lstrip('.'), p, ids)
+            _property(c, where, p, ids)
         out += c.out
     return out
 
