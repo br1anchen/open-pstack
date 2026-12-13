@@ -172,8 +172,9 @@ unreadable"); unknown keys are ignored.
 `<repo-relative path>\0<git blob oid>\n` for those lists; an empty set hashes the
 empty string. Oids are in the repo's object format (sha1 or sha256).
 `manifest_hash` is the git blob oid of the manifest at `commit`. joo recomputes
-them from the head tree (`git ls-tree -r`, or `git hash-object` for working-tree
-reviews) without running a tool; a mismatch means stale.
+them from the head tree (`git ls-tree -r`) without running a tool; a mismatch
+means stale. Results describe commits only, so a review of uncommitted changes
+treats every result as stale.
 
 ```json
 {
@@ -221,8 +222,9 @@ reviews) without running a tool; a mismatch means stale.
   property sets `block = true`);
 - changes covered code.
 
-`land-check` refuses a unit whose changed covers have no `pass` result whose
-`covers_hash` and `spec_hash` match the landing head.
+`land-check` refuses a unit that changes covered code, a spec file or a manifest
+unless a `pass` result exists whose `covers_hash`, `spec_hash` and
+`manifest_hash` all match the landing head.
 
 ## Time budgets
 
