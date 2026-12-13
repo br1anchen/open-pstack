@@ -240,8 +240,8 @@ class SchemaTests(KitchenTests):
                 'profile.contracts.verify: expected one of gates, batch, unit',
             ),
             ('version = 1', 'version = 2', 'version: expected 1'),
-    ('version = 1', 'version = 1.0', 'version: expected 1'),
-    ('version = 1', 'version = true', 'version: expected 1'),
+            ('version = 1', 'version = 1.0', 'version: expected 1'),
+            ('version = 1', 'version = true', 'version: expected 1'),
         ]
         for old, new, message in cases:
             with self.subTest(new=new):
