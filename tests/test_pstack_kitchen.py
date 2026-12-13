@@ -15424,6 +15424,14 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertFalse(self.result_path(head).exists())
 
+    def test_formal_run_flags_are_refused_outside_their_commands(self):
+        self.committed()
+        for command in ('list', 'validate', 'results'):
+            for flag in (('--id', 'lease-fencing'), ('--over-budget-reason', 'why')):
+                with self.subTest(command=command, flag=flag[0]):
+                    out = self.run_kitchen('formal', command, *flag, code=1)
+                    self.assertIn(f'formal: {flag[0]} is only for run', out)
+
     def test_formal_run_over_budget_needs_a_reason(self):
         head = self.committed(extra=[('budget_s = 5', 'budget_s = 0.000001')])
         out = self.run_kitchen('formal', 'run')

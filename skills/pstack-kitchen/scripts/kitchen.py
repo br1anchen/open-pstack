@@ -5738,6 +5738,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if args.head and args.formal_cmd != 'results':
                 raise KitchenError('formal: --head is only for results', 1)
+            for flag, given in (
+                ('--id', args.ids),
+                ('--over-budget-reason', args.over_budget_reason),
+            ):
+                if given and args.formal_cmd != 'run':
+                    raise KitchenError(f'formal: {flag} is only for run', 1)
             if args.formal_cmd == 'run':
                 results = formal_run(
                     inv,
