@@ -390,7 +390,7 @@ def markers(text_by_path: dict[str, str], trusted_markers: list[str]) -> list[di
     """One row for each line of a file and kind of marker the line contains, sorted by path, line and kind."""
     rows = set()
     for path, text in text_by_path.items():
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, line in enumerate(text.split('\n'), 1):
             for marker in trusted_markers:
                 if marker and marker in line:
                     rows.add((path, number, marker_kind(marker)))

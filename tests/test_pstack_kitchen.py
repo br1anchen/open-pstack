@@ -15128,6 +15128,13 @@ class FormalRunTests(KitchenTests):
             ],
         )
 
+    def test_formal_run_marker_lines_count_newlines_only(self):
+        text = 'a\x0cb\u2028c\nassume(x)\n'
+        self.assertEqual(
+            self.formal.markers({'f': text}, ['assume']),
+            [{'kind': 'assume', 'path': 'f', 'line': 2}],
+        )
+
     def test_formal_run_marker_leading_identifier_picks_the_kind(self):
         for marker, kind in [
             ('assume(', 'assume'),
