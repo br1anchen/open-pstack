@@ -2722,6 +2722,7 @@ class DoctorTests(KitchenTests):
                 'commands': 'ok',
                 'fast gates': 'ok',
                 'features': 'ok',
+                'formal manifests': 'ok',
                 'verification skill': 'warn',
                 'scratch setup': 'ok',
                 'verifier routine': 'ok',
