@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -10002,6 +10003,199 @@ class CoreTests(unittest.TestCase):
     @staticmethod
     def lc_verdict(rng, status='clean', units='landing'):
         return f'# V\n\nstatus: {status}\nunits: {units}\nrange: {rng}\n\n## Evidence\n\n```\n$ true\n```\n'
+
+    FORMAL_LAND_FILES = {
+        'src/lease.rs': 'x\n',
+        'specs/lease.spock': 'x\n',
+        'src/conformance.rs': 'x\n',
+        '.agents/skills/formal-lease/formal.toml': textwrap.dedent("""\
+            version = 1
+
+            [[property]]
+            id = "lease-fencing"
+            statement = "A lease token rises with every grant."
+            tool = "spock"
+            tool_version_cmd = "echo v1"
+            kind = "model-check"
+            covers = ["src/lease.rs"]
+            spec = ["specs/**/*.spock"]
+            command = "true"
+            assumptions = ["txn atomic"]
+            trusted_markers = []
+            tier = "fast"
+            budget_s = 5
+            block = false
+            sync = { subject = "Derive a fencing token" }
+            subsumes_tests = []
+            retained_tests = ["a_lease_is_fenced"]
+
+            [[property.negative_control]]
+            id = "before-fix"
+            command = "false"
+
+            [property.bounds]
+            holders = 2
+
+            [property.floors]
+            holders = 2
+
+            [[property.covered]]
+            file = "src/lease.rs"
+            functions = ["take_over", "Lease::first"]
+
+            [[property.model]]
+            name = "fixed"
+            expect = "ok"
+            invariants = ["no_stale_write"]
+
+            [property.model.bounds]
+            holders = 3
+
+            [[property.model]]
+            name = "before_fix"
+            expect = "bug"
+            invariants = ["no_stale_write"]
+            breaks = "no_stale_write"
+
+            [property.model.bounds]
+            holders = 1
+
+            [property.model.floors]
+            holders = 1
+
+            [[property.replay]]
+            file = "src/conformance.rs"
+            test = "a_lease_is_fenced"
+            command = "cargo test a_lease_is_fenced"
+            test_path = "lease::conformance::a_lease_is_fenced"
+            binary = "conformance"
+            """),
+    }
+    FORMAL_LAND_STACK = [
+        ('git', 'checkout', '-q', '-b', 'stack', '{c1}'),
+        ('write', 'src/lease.rs', 'y\n'),
+        ('commit', 'covered'),
+    ]
+
+    def formal_land(self, label, ops=FORMAL_LAND_STACK, manifest=True):
+        """A world whose one accepted unit is verified and whose stack edits a formal property's covered file, and the commands to drive it: `(land, formal, repo, env, st)`."""
+        clean = {
+            'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n'
+        }
+        spec = self.land_world(
+            files=clean,
+            gitops=ops,
+            repo_files={
+                **(self.FORMAL_LAND_FILES if manifest else {}),
+                '.agents/kitchen.toml': self.KITCHEN_TOML,
+            },
+        )
+        top, st, env, _ = self.script_world(label, spec)
+        repo = top / 'repo'
+        run = lambda *argv: subprocess.run(
+            [*argv],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        land = lambda: run(
+            str(root / 'skills/pstack-kitchen/scripts/kitchen.sh'),
+            'land-check',
+            str(st),
+        )
+        formal = lambda *args: run(
+            sys.executable,
+            str(root / 'skills/pstack-kitchen/scripts/kitchen.py'),
+            'formal',
+            *args,
+        )
+        return land, formal, repo, env, st
+
+    def test_formal_land_check_needs_a_result_at_the_landing_head(self):
+        land, formal, repo, _, _ = self.formal_land('flc1')
+        head = subprocess.run(
+            ['git', '-C', str(repo), 'rev-parse', 'HEAD'],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.strip()
+        refused = land()
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn(
+            f'formal: lease-fencing has no result at {head[:12]}; run kitchen.py formal run --id lease-fencing\n',
+            refused.stdout,
+        )
+        self.assertNotIn('land-check: pass', refused.stdout)
+        ran = formal('run')
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        passed = land()
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertRegex(
+            passed.stdout, r'(?m)^formal: lease-fencing pass [0-9.]+s of 5s$'
+        )
+        self.assertIn('land-check: pass (review engine: none)\n', passed.stdout)
+
+    def test_formal_land_check_is_head_only(self):
+        land, formal, repo, env, _ = self.formal_land('flc2')
+        self.assertEqual(formal('run').returncode, 0)
+        self.assertEqual(land().returncode, 0)
+        (repo / 'later.txt').write_text('later\n')
+        for git_args in (['add', '-A'], ['commit', '-q', '-m', 'later']):
+            subprocess.run(
+                ['git', '-C', str(repo), *git_args], env=env, check=True, timeout=60
+            )
+        again = land()
+        self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
+        self.assertIn('has no result at', again.stdout)
+        self.assertIn('run kitchen.py formal run --id lease-fencing', again.stdout)
+
+    def test_formal_land_check_over_target_warns_and_still_passes(self):
+        land, formal, _, _, _ = self.formal_land('flc3')
+        self.assertEqual(formal('run').returncode, 0)
+        path = Path(formal('results').stdout.strip())
+        found = json.loads(path.read_text())
+        found.update(runtime_s=9.5, over_budget_reason='')
+        path.write_text(json.dumps(found))
+        warned = land()
+        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+        self.assertIn('formal: lease-fencing pass 9.5s of 5s\n', warned.stdout)
+        self.assertIn(
+            'warn: formal: lease-fencing over target with no reason\n', warned.stdout
+        )
+        found['over_budget_reason'] = 'slow solver'
+        path.write_text(json.dumps(found))
+        said = land()
+        self.assertIn(
+            'formal: lease-fencing pass 9.5s of 5s (over target: slow solver)\n',
+            said.stdout,
+        )
+        self.assertNotIn('warn:', said.stdout)
+
+    def test_formal_land_check_without_a_base_refuses_a_manifest(self):
+        land, _, _, _, _ = self.formal_land('flc4', ops=[])
+        refused = land()
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn(
+            'formal: no landing base; run verify --landing --parent REF\n',
+            refused.stdout,
+        )
+
+    def test_formal_land_check_without_a_manifest_prints_what_it_printed(self):
+        for label, ops in (('flc5', []), ('flc6', self.FORMAL_LAND_STACK)):
+            with self.subTest(label):
+                land, _, _, _, st = self.formal_land(label, ops=ops, manifest=False)
+                passed = land()
+                self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+                self.assertEqual(
+                    passed.stdout,
+                    f'landing verification: none; kitchen.sh verify {st} --landing proves the stack tip with a fresh verifier\n'
+                    'land-check: pass (review engine: none)\n',
+                )
+                self.assertEqual(passed.stderr, '')
 
     def test_land_check_behaviour(self):
         world, verdict = self.land_world, self.lc_verdict

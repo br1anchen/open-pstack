@@ -208,8 +208,9 @@ def landing_field(store, key):
     return field(store, 'landing', key)
 
 
-def current_landing_base(store):
-    """Where the stack at HEAD leaves trunk now (the recorded landing parent, else the merge-base with trunk), or nothing."""
+def current_landing_base(store, announce=True):
+    """Where the stack at HEAD leaves trunk now (the recorded landing parent, else the merge-base with trunk), or nothing. A recorded parent that
+    is no longer an ancestor is said on stderr, unless `announce` is false."""
     root = repo_root(store)
     head = git.run(root, 'rev-parse', 'HEAD', quiet=True).stdout.rstrip('\n')
     parent = landing_field(store, 'parent')
@@ -217,11 +218,12 @@ def current_landing_base(store):
         pc = commit_of(root, parent) or ''
         if pc and pc != head and is_ancestor(root, pc, head):
             return pc
-        sys.stdout.flush()
-        sys.stderr.write(
-            f'landing base: recorded parent {landing_field(store, "parent_ref")} ({parent[:9]}) is no longer an ancestor of '
-            f'{head[:9]}; using the trunk merge-base\n'
-        )
+        if announce:
+            sys.stdout.flush()
+            sys.stderr.write(
+                f'landing base: recorded parent {landing_field(store, "parent_ref")} ({parent[:9]}) is no longer an ancestor of '
+                f'{head[:9]}; using the trunk merge-base\n'
+            )
     trunk = trunk_ref(root)
     if not trunk:
         return ''
@@ -615,6 +617,35 @@ def unverified_line(store, root, seq, brief):
     return f'unverified: unit {seq}: its evidence is missing ({gone[0]}: {gone[1]}); {restore}{again}\n'
 
 
+def formal_pass(store, say):
+    """The formal pass of land-check: one `formal: <id> pass ...` line per property the stack touched, `warn:` lines, and the problem lines (kitchen.py
+    `formal_landing`, which reads the result files at HEAD and runs nothing). A repo with no formal manifest says nothing, and neither does a store with no pair.json."""
+    if not os.path.isfile(os.path.join(store, 'pair.json')):
+        return []
+    root = repo_root(store)
+    head = git.run(root, 'rev-parse', 'HEAD', quiet=True).stdout.rstrip('\n')
+    if not head:
+        return []
+    base = current_landing_base(store, announce=False)
+    try:
+        found = kpy.kitchen_py.formal_landing(kpy.invocation(store, root), base, head)
+    except kpy.KitchenError as e:
+        text = str(e)
+        found = {
+            'lines': [],
+            'warnings': [],
+            'problems': [text if text.startswith('formal') else f'formal: {text}'],
+        }
+    for line in found['lines']:
+        say(f'{line}\n')
+    for warning in found['warnings']:
+        say(f'warn: {warning}\n')
+    problems = [f'{problem}\n' for problem in found['problems']]
+    for problem in problems:
+        say(problem)
+    return problems
+
+
 def land_check(store, say=out):
     """Says what it finds line by line and returns the problem lines, none when the stack may land. A unit with no clean verdict of its own is
     covered by the newest clean landing verdict whose range holds it (head contained, or rebased by patch-id with no revert after); the newest landing
@@ -670,6 +701,7 @@ def land_check(store, say=out):
     say_landing_verification(
         store, root, verdict, landing_verdict, verdict_base_rev, verdict_head_rev, say
     )
+    problems += formal_pass(store, say)
     if problems:
         return problems
     say(f'land-check: pass (review engine: {engine or "none"})\n')
