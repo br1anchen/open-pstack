@@ -15259,6 +15259,7 @@ FORMAL_TOOLS = {
     'tools/ok': '#!/bin/sh\nexit 0\n',
     'tools/reject': '#!/bin/sh\nexit 1\n',
     'tools/exitwith': '#!/bin/sh\nexit "$1"\n',
+    'tools/say': '#!/bin/sh\necho "$2"\necho "$2 on stderr" >&2\nexit "$1"\n',
     'tools/version': "#!/bin/sh\necho '  spock 1.2  '\n",
 }
 
@@ -15280,6 +15281,7 @@ class FormalRunCommandTests(KitchenTests):
         controls=('tools/reject',),
         version='tools/version',
         extra=(),
+        expects=None,
     ):
         text = FORMAL_MANIFEST.replace('spock test specs', command, 1)
         text = text.replace(
@@ -15292,7 +15294,7 @@ class FormalRunCommandTests(KitchenTests):
             """)
         self.assertIn(block, text)
         blocks = ''.join(
-            f'[[property.negative_control]]\nid = "c{i}"\ncommand = "{c}"\n\n'
+            f'[[property.negative_control]]\nid = "c{i}"\ncommand = "{c}"\n{(expects or {}).get(i, "")}\n'
             for i, c in enumerate(controls)
         )
         text = text.replace(block + '\n', blocks, 1)
@@ -15338,8 +15340,56 @@ class FormalRunCommandTests(KitchenTests):
                 self.assertEqual(found['result'], result)
                 self.assertEqual(
                     found['negative_controls'],
-                    [{'id': f'c{i}', 'outcome': o} for i, o in enumerate(outcomes)],
+                    [
+                        {'id': f'c{i}', 'outcome': o, 'exit': int(controls[i])}
+                        for i, o in enumerate(outcomes)
+                    ],
                 )
+
+    def test_formal_run_control_expectations_decide_caught_or_missed(self):
+        rows = [
+            ('tools/exitwith 12', 'expect_exit = 12', 'pass', 'caught', 12),
+            ('tools/exitwith 150', 'expect_exit = 12', 'vacuous', 'missed', 150),
+            ('tools/exitwith 14', 'expect_exit = [12, 14]', 'pass', 'caught', 14),
+            ('tools/say 1 broke', 'expect_output = "^broke"', 'pass', 'caught', 1),
+            ('tools/say 1 fine', 'expect_output = "^broke"', 'vacuous', 'missed', 1),
+            (
+                'tools/say 1 x',
+                'expect_output = "x on stderr"',
+                'pass',
+                'caught',
+                1,
+            ),
+            (
+                'tools/say 12 fine',
+                'expect_exit = 12\nexpect_output = "broke"',
+                'vacuous',
+                'missed',
+                12,
+            ),
+            ('tools/exitwith 150', '', 'pass', 'caught', 150),
+        ]
+        for command, expect, result, outcome, exit_code in rows:
+            with self.subTest(command=command, expect=expect):
+                head = self.committed(controls=[command], expects={0: expect})
+                self.run_kitchen('formal', 'run', code=0 if result == 'pass' else 2)
+                found = self.written(head)
+                self.assertEqual(found['result'], result)
+                self.assertEqual(
+                    found['negative_controls'],
+                    [{'id': 'c0', 'outcome': outcome, 'exit': exit_code}],
+                )
+
+    def test_formal_run_each_control_gets_a_log_of_its_own_output(self):
+        head = self.committed(controls=['tools/say 1 first', 'tools/say 1 second'])
+        self.run_kitchen('formal', 'run')
+        folder = self.result_path(head).parent
+        self.assertEqual(
+            (folder / f'{head}.c0.log').read_text(), 'first\nfirst on stderr\n'
+        )
+        self.assertEqual(
+            (folder / f'{head}.c1.log').read_text(), 'second\nsecond on stderr\n'
+        )
 
     def test_formal_run_writes_the_contract_fields(self):
         head = self.committed()
@@ -15604,7 +15654,7 @@ class FormalRunCommandTests(KitchenTests):
         self.run_kitchen('formal', 'run')
         self.assertEqual(self.written(head)['schema'], 'open-pstack.formal-result/1')
         names = sorted(p.name for p in self.result_path(head).parent.iterdir())
-        self.assertEqual(names, [f'{head}.json', f'{head}.log'])
+        self.assertEqual(names, [f'{head}.c0.log', f'{head}.json', f'{head}.log'])
 
     def test_formal_run_plan_lists_properties_in_manifest_then_file_order(self):
         self.write(self.MANIFEST, self.manifest())

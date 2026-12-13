@@ -4634,15 +4634,16 @@ def tree_entries(root: Path, rev: str) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _timed(root: Path, cmd: str, log, env: dict[str, str]) -> tuple[int, float]:
-    """Run one manifest command through `run_command` and append its output to the open binary `log` under a `$ <cmd>` line."""
+def _timed(root: Path, cmd: str, log, env: dict[str, str]) -> tuple[int, float, bytes]:
+    """Run one manifest command through `run_command`, append its output to the open binary `log` under a `$ <cmd>` line, and return the exit code, the seconds and that output."""
     with tempfile.TemporaryDirectory() as tmp:
         part = Path(tmp) / 'out'
         start = time.monotonic()
         code = run_command(root, cmd, part, env)
         seconds = time.monotonic() - start
-        log.write(f'$ {cmd}\n'.encode() + part.read_bytes())
-    return code, seconds
+        output = part.read_bytes()
+        log.write(f'$ {cmd}\n'.encode() + output)
+    return code, seconds, output
 
 
 def _tool_version(root: Path, cmd: str | None, env: dict[str, str]) -> tuple[str, bool]:
@@ -4744,14 +4745,22 @@ def _run_property(
     # The newest attempt is the only one that counts: a run that ends in a refusal or dies leaves no result.
     (out_dir / f'{head}.json').unlink(missing_ok=True)
     with open(log_path, 'wb') as log:
-        code, seconds = _timed(root, prop['command'], log, env)
+        code, seconds, _ = _timed(root, prop['command'], log, env)
         controls = []
         for control in prop.get('negative_control', []):
-            control_code, _ = _timed(root, control['command'], log, env)
+            control_code, _, output = _timed(root, control['command'], log, env)
+            # The control's own output, apart from the property's log, is what `expect_output` searches.
+            (out_dir / f'{head}.{control["id"]}.log').write_bytes(output)
             controls.append(
                 {
                     'id': control['id'],
-                    'outcome': formal.control_outcome(control_code, '', None, None),
+                    'outcome': formal.control_outcome(
+                        control_code,
+                        output.decode(errors='replace'),
+                        control.get('expect_exit'),
+                        control.get('expect_output'),
+                    ),
+                    'exit': control_code,
                 }
             )
     if _tracked_changes(root):
