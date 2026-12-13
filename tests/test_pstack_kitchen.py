@@ -14848,7 +14848,7 @@ class FormalManifestTests(KitchenTests):
         self.commit('manifest')
         for sub in ('list', 'validate'):
             with self.subTest(sub=sub):
-                out = self.run_kitchen('--at', 'HEAD', 'formal', sub, code=2)
+                out = self.run_kitchen('--at', 'HEAD', 'formal', sub, code=1)
                 self.assertIn(
                     'formal: --at is not supported; formal manifests are read from the working tree',
                     out,

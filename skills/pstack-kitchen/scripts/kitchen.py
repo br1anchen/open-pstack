@@ -5502,7 +5502,7 @@ def main(argv: list[str] | None = None) -> int:
             if inv.at:
                 raise KitchenError(
                     'formal: --at is not supported; formal manifests are read from the working tree',
-                    2,
+                    1,
                 )
             formal = formal_module()
             found = formal.problems(
