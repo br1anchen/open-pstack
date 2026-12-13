@@ -75,8 +75,12 @@ The detail behind step 8 of [master.md](master.md).
    `behavioral` one included, since no tier is exempt; a manifest edit touches
    each property of that manifest. Hand the paths `kitchen.py formal results
    --head HEAD` prints to joo (`--formal-result`) and to the landing verifier.
+   Dispatching a landing brief also refuses while land-check's formal pass
+   fails (`landing refused: kitchen.sh land-check <store> fails`), so run
+   `kitchen.py formal run` at the landing head before the landing brief's
+   dispatch, and again if that brief commits.
    land-check then reads those files and runs nothing. Its `formal:` lines mean:
-   `<id> pass <n>s of <m>s` the property has a matching `pass` (with `(over
+   `<id> pass <n>s of <m>s` (no `of <m>s` when the result has no budget) the property has a matching `pass` (with `(over
    target: <reason>)`, or a `warn:` line `over target with no reason`, when it
    ran past its target; neither refuses); `<id> has no result at <sha>` run it at
    this head; `<id> result is <result>` the run was not a `pass`, read its log;
@@ -84,7 +88,8 @@ The detail behind step 8 of [master.md](master.md).
    another tree, so run again; `<id> new trusted marker ... (block = true)`
    remove the marker (lowering `block` or removing the property takes effect at
    the next landing, not in this stack); `no landing base` run `verify --landing
-   --parent REF`. The landing's playbook
+   --parent REF`; `manifest <path> does not parse`, `property <n> is malformed`
+   or `property <id> is in <a> and <b>` fix the manifest at the head. The landing's playbook
    (`opening-a-pr` or
    `shipping`) goes as far as `[landing].mode` allows. It stops before
    shipping's merge step (merging bottom-up, then freezing writes while the

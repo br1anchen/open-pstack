@@ -39,7 +39,9 @@ unit is escalated: plan it with the consultant. Run `kitchen.py formal run
 --head` paths to joo and the landing verifier; a `formal: <id> removed` line
 needs no run (the property is gone), only the judge's review. A `formal: manifest
 <path> in scope` line is a Scope or working-tree path that is itself a formal
-manifest. A `formal: manifest <path> does not parse` or `does not validate` line
+manifest. A `formal: scope <glob> may write a formal manifest` line is a Scope
+glob that could create or edit one, such as `.agents/skills/formal-new/**`;
+narrow the glob or plan the unit. A `formal: manifest <path> does not parse` or `does not validate` line
 is a manifest to fix first; the properties in it were not read. A line with `(block = true: land-check
 refuses)` must be cleared (remove the marker, or lower `block` in a reviewed
 manifest change) before the stack can land.

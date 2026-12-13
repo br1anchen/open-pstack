@@ -488,7 +488,11 @@ covers <path>` names the first changed path a property's `covers` or `spec`
 globs match (a glob for files that do not exist yet stands for one file it
 would match), `formal: manifest <path> in scope` names a changed path that is
 itself a formal manifest (whether or not `[escalate].paths` lists it, so a
-manifest edit never classifies routine), and `formal: manifest <path> does not
+manifest edit never classifies routine), `formal: scope <glob> may write a formal
+manifest` names a Scope glob (`--paths` only) with a literal prefix that could
+match a formal manifest path, such as `.agents/skills/formal-new/**`, where no
+manifest exists yet (a glob that is all wildcard, like `**`, does not count, and a
+glob whose expansion already names a manifest gets the `in scope` line only), and `formal: manifest <path> does not
 validate` stands for a manifest on disk that fails `formal validate`, whose
 properties are then not read. This is the rule that decides a unit's class: `kitchen.sh step` records
 the class of the range it runs and enforces nothing, so the class a unit runs
@@ -517,7 +521,8 @@ runs no tool:
 - A property that blocks (true at the base or at the head) and has a new
   trusted-marker hit refuses, whether the same stack drops the marker entry,
   lowers `block` or removes the property.
-- A manifest of the head that does not parse, or a manifest at the head with no
+- A manifest of the head that does not parse, a malformed property in one, a
+  property id that two manifests both define, or a manifest at the head with no
   landing base, refuses.
 - Result files are unsigned state a role can write, so `land-check` never trusts
   one: it recomputes the three hashes and the commit and refuses a file that does
@@ -525,14 +530,18 @@ runs no tool:
 - A repo with no formal manifest prints and refuses nothing.
 
 The output is one line per touched property that is satisfied, and a problem
-line (exit 2) for each that is not:
+line (exit 2) for each that is not. One property can get two problem lines, a
+`does not match the head` line and a `result is` line:
 
 | Line | Meaning |
 | --- | --- |
-| `formal: <id> pass <n>s of <m>s` | a matching `pass`: its runtime against `budget_s` |
+| `formal: <id> pass <n>s of <m>s` | a matching `pass`: its runtime against `budget_s` (`formal: <id> pass <n>s` when the result has no `budget_s`) |
 | `formal: <id> has no result at <sha12>; run kitchen.py formal run --id <id>` | no readable result for the head |
 | `formal: <id> result is <result> at <sha12>` | `vacuous`, `fail`, `error` or `timeout` |
 | `formal: <id> result at <sha12> does not match the head (<parts>)` | `commit`, `covers`, `spec` or `manifest` differs |
+| `formal: manifest <path> does not parse at <sha12>` | a manifest of the head that is not valid TOML |
+| `formal: manifest <path> property <n> is malformed at <sha12>` | a property that is not a table with an id (`property list` when `property` is not a list) |
+| `formal: property <id> is in <manifest> and <manifest> at <sha12>` | one id defined in two manifests |
 | `formal: <id> new trusted marker <kind> at <path>:<line> (block = true)` | a blocking property gained a hit |
 | `formal: no landing base; run verify --landing --parent REF` | a manifest at the head and nothing to diff from |
 
