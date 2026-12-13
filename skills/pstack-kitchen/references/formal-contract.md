@@ -23,7 +23,7 @@ Nothing in this document is enforced until its unit lands.
 | --- | --- | --- |
 | Manifest validation | A2 `fv-manifest-validate` | implemented (`kitchen.py formal validate`, `doctor`) |
 | Covers from the manifest | A3 `fv-covers-from-manifest` | implemented (`maintenance`, `doctor`) |
-| `kitchen.py formal run` and the result file | A4 `fv-run-result` | planned |
+| `kitchen.py formal run` and the result file | A4 `fv-run-result` | implemented (`formal run`, `formal results`) |
 | Classify escalation and the land gate | A5 `fv-classify-land` | planned |
 
 ## Manifest: `formal.toml` v1
@@ -305,6 +305,53 @@ them from the head tree (`git ls-tree -r`) without running a tool; a mismatch
 means stale. Results describe commits only, so a review of uncommitted changes
 treats every result as stale.
 
+### `formal run`
+
+`kitchen.py formal run [--id ID]... [--over-budget-reason TEXT]` runs every
+property, or the named ones, at `HEAD` and writes one result file each. It
+refuses, with exit 1 and no file, a tree with uncommitted changes to tracked
+files, a manifest with problems, a manifest that is not in the commit, an `--id`
+no property has, `--at` and `--head`. The manifest blob, the `covers` and `spec`
+file lists and their oids all come from the commit's tree, never the working
+tree.
+
+- `command` runs with `bash -c` in the repo root, then every negative control
+  runs the same way, whatever the command exited. The output of all of them is
+  in `<head>.log` beside the result.
+- `result` follows the exits. The kitchen sets no time limit: a manifest that
+  wants one wraps its `command` in `timeout`, and exit 124, the `timeout(1)`
+  convention, reads as `timeout`.
+
+  | `command` exit | `result` |
+  | --- | --- |
+  | 126 or 127, or `tool_version_cmd` failed | `error` |
+  | 124 | `timeout` |
+  | any other nonzero | `fail` |
+  | 0 and some control `missed` | `vacuous` |
+  | 0 and every control `caught` (or none) | `pass` |
+
+- A control's `outcome` is `missed` when it exits 0, 124, 126 or 127 (it did not
+  run to a rejection, so it proves nothing) and `caught` otherwise. Every
+  manifest control is listed, in manifest order, even when `command` failed.
+- `tool_version` is the stripped stdout of `tool_version_cmd`; it is empty when
+  the manifest has none or when the version command failed.
+- `bounds` is copied from the manifest, `{}` without one.
+- `assumptions` has one row for each line of a `covers` or `spec` file (files
+  that are not UTF-8 are skipped) and kind of marker it contains. A marker is a
+  `trusted_markers` string; its `kind` is its leading identifier when that is
+  `assume`, `sorry`, `axiom`, `admit` or `external_body`, else `trusted`
+  (`assume(` gives `assume`, `#[verifier::external_body]` gives `trusted`).
+- `runtime_s` is the wall time of `command` alone. `budget_s` is the manifest's,
+  `null` when it has none (a property with no target is never over it).
+  `over_budget_reason` is the text of `--over-budget-reason` when `runtime_s` is
+  over `budget_s`, else `""`; a run over target with no reason prints a second
+  line saying so.
+- `models` and `counterexample` are not written yet; both are optional.
+
+It prints one line for each property, `formal: <id> <result> <runtime_s>s
+(budget <budget_s>s) <path>` (`budget none` without a target), and exits 0 when
+every result is `pass`, else 2. A second run at the same head replaces the file.
+
 ```json
 {
   "schema": "open-pstack.formal-result/1",
@@ -331,14 +378,14 @@ treats every result as stale.
   "counterexample": null,
   "runtime_s": 1.4,
   "budget_s": 5,
-  "over_budget_reason": null
+  "over_budget_reason": ""
 }
 ```
 
 ## Handoff to the judge
 
-- A4 writes `<statedir>/formal/<property-id>/<head>.json`.
-- `kitchen.py formal results --head <sha>` prints the paths, one per line.
+- `formal run` writes `<statedir>/formal/<property-id>/<head>.json`.
+- `kitchen.py formal results --head <sha>` prints the paths of that commit, one per line, and nothing when `formal run` has not run there; `--head` takes any revision (default `HEAD`) and `results` never runs a tool.
 - The master passes them to joo with `--formal-result <path>`, repeatable, one
   per file; the verify packet lists the same paths for the verifier.
 - The review note cites the paths next to `engine:` as the record, not as
