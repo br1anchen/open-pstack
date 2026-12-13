@@ -15716,6 +15716,20 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertEqual(found[1]['command'], 'tools/ok')
 
+    def test_formal_run_result_hashes_are_the_fingerprint(self):
+        head = self.committed()
+        self.run_kitchen('formal', 'run')
+        found = self.written(head)
+        prop = kitchen.formal_module().plan(self.repo)[0]
+        print_ = kitchen.formal_fingerprint(self.repo, head, prop)
+        self.assertEqual(
+            print_, {k: found[k] for k in print_}, 'the result holds the fingerprint'
+        )
+        self.assertEqual(
+            sorted(print_),
+            ['covers_hash', 'covers_paths', 'manifest_hash', 'spec_hash', 'spec_paths'],
+        )
+
     def test_formal_run_results_lists_what_run_wrote_for_head(self):
         head = self.committed()
         self.assertEqual(self.run_kitchen('formal', 'results'), '')
