@@ -416,19 +416,27 @@ def outcome(command_exit: int, version_failed: bool, controls: list[str]) -> str
     return 'vacuous' if 'missed' in controls else 'pass'
 
 
+NOT_A_REJECTION = frozenset({0, 124, 126, 127})
+KILLED_UNDER_SHELL = frozenset({134, 137, 139, 143})
+
+
 def control_outcome(
     exit: int,
     output: str,
     expect_exit: list[int] | None,
     expect_output: str | None,
 ) -> str:
-    """`caught` when the control was rejected for the reason it names. With `expect_exit` or `expect_output` set, every one set must hold: the exit is in the list and the regular expression is found in the output. With neither, any exit but 0, 124 (timeout), 126, 127 (not run) and a negative one (killed by a signal) counts."""
-    if expect_exit is not None or expect_output is not None:
-        held = expect_exit is None or exit in expect_exit
-        if expect_output is not None and not re.search(expect_output, output):
-            held = False
-        return 'caught' if held else 'missed'
-    return 'missed' if exit < 0 or exit in (0, 124, 126, 127) else 'caught'
+    """`caught` when the control was rejected for the reason it names. An exit of 0, 124 (timeout), 126, 127 (not run) or a negative one (killed by a signal) is `missed` whatever the expectations say. With `expect_exit` set the exit must be in it; without it, 134, 137, 139 and 143 (a tool killed by a signal under `bash -c`) are `missed`. With `expect_output` set the regular expression must be found in the output. Expectations only narrow what counts."""
+    if exit < 0 or exit in NOT_A_REJECTION:
+        return 'missed'
+    if expect_exit is not None:
+        if exit not in expect_exit:
+            return 'missed'
+    elif exit in KILLED_UNDER_SHELL:
+        return 'missed'
+    if expect_output is not None and not re.search(expect_output, output):
+        return 'missed'
+    return 'caught'
 
 
 def marker_kind(marker: str) -> str:
