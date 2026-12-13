@@ -30,3 +30,14 @@ that is matched from the search root prints `warn: Verify glob ...` (write
 `!**/bin/**` to exclude at any depth). A "prints nothing" check should fail
 now when the unit is meant to remove the text, and pass now when it guards
 against a regression. Probes never stop classify, dispatch or queue.
+
+A `formal: <id> ...` escalate line means the change touches a formal property
+(covered code, spec, manifest, removal or a new trusted marker), or, from a
+Scope or the working tree, that a changed path is one the property covers. The
+unit is escalated: plan it with the consultant. Run `kitchen.py formal run
+--id <id>` at the landing head before landing, and hand the `formal results
+--head` paths to joo and the landing verifier. A `formal: manifest <path> does
+not parse` or `does not validate` line is a manifest to fix first; the
+properties in it were not read. A line with `(block = true: land-check
+refuses)` must be cleared (remove the marker, or lower `block` in a reviewed
+manifest change) before the stack can land.

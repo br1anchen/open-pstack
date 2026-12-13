@@ -25,7 +25,8 @@ Nothing in this document is enforced until its unit lands.
 | Covers from the manifest | A3 `fv-covers-from-manifest` | implemented (`maintenance`, `doctor`) |
 | `kitchen.py formal run` and the result file | A4 `fv-run-result` | implemented (`formal run`, `formal results`) |
 | Negative-control expectations (`expect_exit`, `expect_output`) | `fv-control-expect` | implemented (`formal validate`, `formal run`) |
-| Classify escalation and the land gate | A5 `fv-classify-land` | planned |
+| Classify escalation | A5 `fv-classify-land` | implemented (`classify`) |
+| The land gate | A5 `fv-classify-land` | planned (`land-check`) |
 
 ## Manifest: `formal.toml` v1
 
@@ -440,14 +441,54 @@ every result is `pass`, else 2. A second run at the same head replaces the file.
 
 ## Escalation (A5)
 
-`classify` escalates a unit when it:
+`classify` escalates a unit when it touches a property. It names each cause on
+an `escalate:` line, and `kitchen.sh dispatch` stamps them into the brief:
 
-- changes a manifest or a spec file;
-- removes or weakens anything the judge's manifest-diff list above names;
-- reduces a bound;
-- adds a `trusted_markers` string in covers or spec (it blocks instead when the
-  property sets `block = true`);
-- changes covered code.
+- `formal: <id> covered code changed`: a file the property's `covers` globs
+  match differs between the range's merge-base and its head, or a covered file
+  was added or removed;
+- `formal: <id> spec changed`: the same for `spec`;
+- `formal: <id> manifest changed`: the manifest that holds the property differs
+  (the whole `formal.toml` blob, so every property in it); a property new at
+  head counts all three;
+- `formal: <id> removed`: the property is at the base and not at the head;
+- `formal: <id> new trusted marker <kind> at <path>:<line>`: a `trusted_markers`
+  hit in a covered or spec file that the base tree does not hold, with
+  ` (block = true: land-check refuses)` when the property sets `block`;
+- `formal: manifest <path> does not parse at <sha12>` (or `property <n> is
+  malformed`): a manifest of either end that cannot be read. Nothing raises: a
+  wrongly typed value is read as absent.
+
+A property's weakening (a lower bound or floor, a changed `breaks`, a dropped
+control or expectation, a removed model or replay, an added assumption, a
+lowered `block`, a new `subsumes_tests` entry) is a manifest change, so it
+escalates as `manifest changed`; naming which weakening it is stays with the
+judge's list above. The kitchen keeps no second copy of that list.
+
+A hit is new by kind, path and line text, counted against the base tree: a line
+that only moved is no hit, three identical lines against two at the base are
+one hit, and a property new at head over code that already holds a marker has
+none. The markers searched are the union of the base's and the head's
+`trusted_markers`, so dropping an entry in the same range cannot hide a hit.
+`block` is read at head.
+
+In range mode (`--base`, `--head`) every read starts at the merge-base of the
+two, the commit the change is diffed from, so a trunk that moved a manifest is
+not the unit's change.
+
+A Scope (`--paths`) and the working tree (`--working-tree`) have no revision
+pair, so there are no fingerprints and no marker scan: `formal: <id> scope
+covers <path>` names the first changed path a property's `covers` or `spec`
+globs match (a glob for files that do not exist yet stands for one file it
+would match), and `formal: manifest <path> does not validate` stands for a
+manifest on disk that fails `formal validate`, whose properties are then not
+read. This is the rule that decides a unit's class: `kitchen.sh step` records
+the class of the range it runs and enforces nothing, so the class a unit runs
+under is the one dispatch gave its Scope. The result also carries
+`formal: {touched, new_markers}` as data.
+
+`classify` cannot block, so `block = true` is a landing rule: `land-check`
+refuses a stack with a new trusted-marker hit in a property that sets it.
 
 `land-check` works per property. For every property whose covered code, spec or
 manifest entry the unit changes, it needs a `pass` result for that property
