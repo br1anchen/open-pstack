@@ -311,9 +311,19 @@ treats every result as stale.
 property, or the named ones, at `HEAD` and writes one result file each. It
 refuses, with exit 1 and no file, a tree with uncommitted changes to tracked
 files, a manifest with problems, a manifest that is not in the commit, an `--id`
-no property has, `--at` and `--head`. The manifest blob, the `covers` and `spec`
-file lists and their oids all come from the commit's tree, never the working
-tree.
+no property has, `--at` and `--head`. Reads come from two places:
+
+- The manifest is parsed from the working tree, which the clean check holds
+  equal to the commit for tracked files.
+- The `covers` and `spec` file lists, their oids and hashes, and the text
+  scanned for `assumptions` come from the commit's tree. Symlinks and
+  submodules are hashed but not scanned.
+- Untracked files are not checked, since a tool's ignored build output is
+  needed there. A result is as reproducible as the tool's own inputs are
+  tracked.
+- A property whose `command` or controls leave tracked changes gets no result:
+  the run exits 1 with `formal run: <id> left uncommitted changes to tracked
+  files; no result written`. Results of earlier properties in the run stay.
 
 - `command` runs with `bash -c` in the repo root, then every negative control
   runs the same way, whatever the command exited. The output of all of them is
@@ -375,7 +385,6 @@ every result is `pass`, else 2. A second run at the same head replaces the file.
     {"name": "before_fix", "outcome": "fail", "violated": "no_stale_write", "bounds": {}}
   ],
   "assumptions": [],
-  "counterexample": null,
   "runtime_s": 1.4,
   "budget_s": 5,
   "over_budget_reason": ""
