@@ -55,35 +55,45 @@ the skill is named by its directory. A manifest holds `version` and one or more
 | `[[property.negative_control]]` | 0..n | table | a check that must fail |
 | `.id` | yes | string | stable; joo flags a dropped id |
 | `.command` | yes | string | must exit nonzero |
-| `[property.bounds]` | no | table, name to int | the limits the check explored, such as holders or max grants; floors go here |
+| `[property.bounds]` | no | table, name to int | the limits the check explored, such as holders or max grants |
+| `[property.floors]` | no | table, name to int | the declared minimum for each named bound; a bound below its floor is a validation problem |
 | `[[property.covered]]` | no | table | a covered file and what is checked in it |
 | `.file` | yes | path | the covered file |
-| `.functions` | yes | strings | each function must be defined exactly once in `file` |
+| `.functions` | yes | strings | the functions checked in `file`; entries are opaque strings, so `Type::name` is allowed, and the repo's own tool checks that each is defined once |
 | `[[property.model]]` | no | table | one model the command runs |
 | `.name` | yes | string | the model's name |
 | `.expect` | yes | `ok` or `bug` | `ok` must hold; `bug` must fail |
 | `.invariants` | yes | strings | the invariants the model protects |
+| `.breaks` | when `expect` is `bug` | string, one of `invariants` | the invariant the bug model must break; refused when `expect` is `ok` |
+| `[property.model.bounds]` | no | table, name to int | the limits this model explored |
+| `[property.model.floors]` | no | table, name to int | this model's minimums; each overrides the property's floor of the same name |
 | `[[property.replay]]` | no | table | a test that replays a counterexample or trace against the real code |
 | `.file` | yes | path | the test file |
 | `.test` | yes | string | the test's name |
 | `.command` | yes | string | the command that runs it |
+| `.test_path` | no | string | the test's full identifier, such as a nextest path ending in `::<test>` |
+| `.binary` | no | string | the test binary that holds it |
 
 A `bug` model is the natural negative control: a `negative_control` may run it.
 
-Example, for chenchess's `formal-daily-run-lease` skill:
+Example, for chenchess's `formal-daily-run-lease` skill (the registry in
+`tooling/scripts/promises.ts` at chenchess `12c90d79e`):
 
 ```toml
 version = 1
 
 [[property]]
 id = "daily-run-lease-fencing"
-statement = "A Daily Coaching Run's lease token rises with every grant, so a holder whose lease was replaced can no longer write."
+statement = "A write under a lease older than the run's newest grant is refused."
 tool = "spock"
 tool_version_cmd = "spock --version"
 kind = "model-check"
-covers = ["services/coach-engine/src/daily_coaching/runs.rs"]
+covers = [
+  "services/coach-engine/src/daily_coaching/runs.rs",
+  "services/coach-engine/src/daily_coaching/runs/lease.rs",
+]
 spec = ["services/coach-engine/specs/daily_run_lease.spock"]
-command = "spock test --no-cache services/coach-engine/specs"
+command = "./tooling/nix-develop --command spock test --no-cache services/coach-engine/specs"
 assumptions = ["Firestore txn atomic"]
 trusted_markers = []
 tier = "fast"
@@ -95,35 +105,120 @@ retained_tests = ["a_lease_from_before_a_reopen_is_fenced"]
 
 [[property.negative_control]]
 id = "before-fix"
-command = "spock check --model before_fix services/coach-engine/specs/daily_run_lease.spock"
-
-[property.bounds]
-holders = 2
-grants = 4
+command = "./tooling/nix-develop --command spock check --model before_fix services/coach-engine/specs/daily_run_lease.spock"
 
 [[property.covered]]
 file = "services/coach-engine/src/daily_coaching/runs.rs"
-functions = ["take_over", "reopen_for_regeneration"]
+functions = ["claimed", "take_over", "reopen_for_regeneration", "require_lease"]
+
+[[property.covered]]
+file = "services/coach-engine/src/daily_coaching/runs/lease.rs"
+functions = ["first", "takeover", "with_token"]
 
 [[property.model]]
 name = "fixed"
 expect = "ok"
-invariants = ["no_stale_write", "token_counts_grants"]
+invariants = ["no_stale_write"]
+
+[property.model.floors]
+MAX_GRANTS = 4
+holders = 2
+
+[[property.model]]
+name = "deploy_overlap"
+expect = "ok"
+invariants = ["new_build_not_stale"]
+
+[property.model.floors]
+MAX_GRANTS = 5
+holders = 2
 
 [[property.model]]
 name = "before_fix"
 expect = "bug"
 invariants = ["no_stale_write"]
+breaks = "no_stale_write"
 
 [[property.replay]]
-file = "services/coach-engine/src/daily_coaching/runs/conformance.rs"
+file = "services/coach-engine/src/daily_coaching/runs/tests.rs"
 test = "a_lease_from_before_a_reopen_is_fenced"
-command = "cargo nextest run -p chen-chess-coach-engine --all-features --lib -E 'test(a_lease_from_before_a_reopen_is_fenced)'"
+command = "./tooling/nix-develop --command ./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(a_lease_from_before_a_reopen_is_fenced)'"
+test_path = "daily_coaching::runs::tests::a_lease_from_before_a_reopen_is_fenced"
+binary = "chen-chess-coach-engine"
+
+[[property.replay]]
+file = "services/coach-engine/src/daily_coaching/runs/tests.rs"
+test = "a_takeover_after_a_legacy_reopen_fences_every_earlier_lease"
+command = "./tooling/nix-develop --command ./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(a_takeover_after_a_legacy_reopen_fences_every_earlier_lease)'"
+test_path = "daily_coaching::runs::tests::a_takeover_after_a_legacy_reopen_fences_every_earlier_lease"
+binary = "chen-chess-coach-engine"
+
+[[property.replay]]
+file = "services/coach-engine/src/daily_coaching/runs/firestore_tests/reopen_with_state.rs"
+test = "a_lease_from_before_a_reopen_is_fenced"
+command = "./tooling/nix-develop --command ./tooling/cargo-cached nextest run --no-tests=fail -p chen-chess-coach-engine --all-features --lib -E 'test(a_lease_from_before_a_reopen_is_fenced)'"
+test_path = "daily_coaching::runs::firestore::firestore_tests::reopen_with_state::a_lease_from_before_a_reopen_is_fenced"
+binary = "chen-chess-coach-engine"
+
+[[property]]
+id = "daily-run-lease-traced"
+statement = "Every committed step the lease tests log is a step the traced model allows."
+tool = "spock"
+tool_version_cmd = "spock --version"
+kind = "conformance"
+covers = [
+  "services/coach-engine/src/daily_coaching/runs.rs",
+  "services/coach-engine/src/daily_coaching/runs/lease.rs",
+]
+spec = ["services/coach-engine/specs/daily_run_lease.spock"]
+command = "bun tooling/scripts/spock-traces.ts --run"
+tier = "behavioral"
+sync = { subject = "Derive a takeover's fencing token from the run's counters" }
+
+[[property.negative_control]]
+id = "before-fix-traced"
+command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/before_fix.jsonl"
+
+[[property.negative_control]]
+id = "before-fix-model"
+command = "./tooling/nix-develop --command spock trace --model before_fix services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/before_fix.jsonl"
+
+[[property.negative_control]]
+id = "regen-only-reopen"
+command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/regen_only_reopen.jsonl"
+
+[[property.negative_control]]
+id = "wrong-takeover"
+command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/wrong_takeover.jsonl"
+
+[[property.negative_control]]
+id = "weak-require-lease"
+command = "./tooling/nix-develop --command spock trace --model traced services/coach-engine/specs/daily_run_lease.spock services/coach-engine/specs/traces/daily_run_lease/weak_require_lease.jsonl"
+
+[[property.model]]
+name = "traced"
+expect = "ok"
+invariants = ["no_stale_write"]
+
+[property.model.floors]
+MAX_GRANTS = 8
+holders = 3
 ```
 
 The sub-tables attach to the last `[[property]]` above them, so a property's
 scalar keys come before its `[[property.negative_control]]`, `[property.bounds]`,
 `[[property.covered]]`, `[[property.model]]` and `[[property.replay]]` tables.
+
+## Floors and bounds
+
+Floors are the primary rule: a floor is the minimum a check must explore, such
+as the holders and grants a lease model covers. `bounds` report what a run
+explored. A declared bound can drift from the spec, so a repo's own tool-side
+check must read the real value from the spec; in chenchess, `promise-checks.ts`
+reads `const MAX_GRANTS` and the `type Holder` inside the model block.
+`kitchen.py formal validate` checks only that declared bounds meet the floors,
+so a stale manifest bound cannot pass on its own. A model's floors override the
+property's floors key by key.
 
 ## Sync vs commit
 
@@ -160,9 +255,23 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
 | `result` | `pass`, `fail`, `vacuous`, `error` or `timeout` |
 | `negative_controls` | `[{id, outcome}]`, `outcome` is `caught` or `missed`; ids are the manifest's; `[]` for none |
 | `bounds` | `{name: int}`, the manifest's keys |
+| `models` | optional `[{name, outcome, violated?, bounds}]`, one per model the run checked (below) |
 | `assumptions` | `[{kind, path, line?}]`, `kind` is `assume`, `sorry`, `axiom`, `admit`, `external_body` or `trusted` |
 | `counterexample` | optional path to a trace file when `result` is `fail` |
 | `runtime_s`, `budget_s`, `over_budget_reason` | measured seconds, the manifest's target, and why a run over target was kept |
+
+`models` entries, as agreed with joo-maintainer:
+
+- `name` equals the manifest's `[[property.model]]` name, so joo matches by name
+  and flags a model the manifest lists but the result omits.
+- `outcome` is `pass`, `fail`, `vacuous`, `error` or `timeout`; `vacuous` never
+  counts as a pass.
+- `violated` (optional string) is set when `outcome` is `fail` and names the
+  invariant the failure broke. For a `bug` model it must equal the model's
+  `breaks`; a bug model failing on another invariant is not a valid negative
+  control.
+- `bounds` is `{name: int}`, what the model explored. joo compares it with the
+  manifest's effective floors for that model.
 
 Only `pass` passes. `vacuous` means the command passed and at least one negative
 control was `missed`. A file that does not decode never passes (joo says "result
@@ -192,7 +301,12 @@ treats every result as stale.
   "spec_hash": "<sha256 hex>",
   "result": "pass",
   "negative_controls": [{"id": "before-fix", "outcome": "caught"}],
-  "bounds": {"holders": 2, "grants": 4},
+  "bounds": {},
+  "models": [
+    {"name": "fixed", "outcome": "pass", "bounds": {"MAX_GRANTS": 4, "holders": 2}},
+    {"name": "deploy_overlap", "outcome": "pass", "bounds": {"MAX_GRANTS": 5, "holders": 2}},
+    {"name": "before_fix", "outcome": "fail", "violated": "no_stale_write", "bounds": {}}
+  ],
   "assumptions": [],
   "counterexample": null,
   "runtime_s": 1.4,
@@ -217,7 +331,9 @@ treats every result as stale.
 - joo diffs each manifest at base and head, and flags any change that removes or
   weakens a guarantee:
   - a weakened `statement` or spec;
-  - a reduced bound;
+  - a reduced bound, or a lowered or removed floor;
+  - a changed `breaks`;
+  - a model bound below its floor;
   - a removed negative control, model, model invariant, replay, `covered`
     function or `retained_tests` entry;
   - an added `assumptions` or `trusted_markers` entry;
