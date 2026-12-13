@@ -31,7 +31,7 @@ import tomllib
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple, TypedDict
+from typing import Any, NamedTuple, TypedDict, TypeGuard
 
 CONFIG = '.agents/kitchen.toml'
 STAGES = ('fast', 'behavioral', 'landing')
@@ -4978,6 +4978,109 @@ def formal_range(root: Path, base: str, head: str) -> dict:
         'problems': problems,
         'reasons': list(dict.fromkeys(reasons)),
     }
+
+
+def _number(value) -> TypeGuard[float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _seconds(value: float) -> str:
+    return f'{value:.3f}'.rstrip('0').rstrip('.')
+
+
+def _result_at(root: Path, prop_id: str, sha: str) -> dict | None:
+    """The result file `formal run` wrote for a property at a commit, or None when it is missing or is not a JSON object with the keys land-check reads."""
+    path = state_dir(root) / 'formal' / prop_id / f'{sha}.json'
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    texts = ('commit', 'covers_hash', 'spec_hash', 'manifest_hash', 'result')
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(k), str) for k in texts
+    ):
+        return None
+    if not _number(data.get('runtime_s')):
+        return None
+    return data
+
+
+def formal_landing(inv: Invocation, base: str, head: str) -> dict:
+    """What landing a stack from `base` to `head` asks of its formal properties, `formal-contract.md` "Escalation (A5)": `required`, each property the
+    stack touched that `head` still has; `lines` and `warnings` for those whose result file for `head` is a `pass` that matches the head's fingerprint;
+    `problems` for the rest, for a `block = true` property (at either end) with a new trusted-marker hit and for a manifest of `head` that does not read.
+    Nothing is run: a result is read, never trusted, and its hashes are recomputed from the head's tree."""
+    root = repo_root(inv.root)
+    found: dict[str, list[str]] = {
+        'lines': [],
+        'warnings': [],
+        'problems': [],
+        'required': [],
+    }
+    sha = _commit_of(root, head)
+    after, bad_head = formal_at(root, sha)
+    if not base:
+        if after or bad_head:
+            found['problems'].append(
+                'formal: no landing base; run verify --landing --parent REF'
+            )
+        return found
+    forked = git(root, 'merge-base', base, sha, check=False).strip() or base
+    ranged = formal_range(root, forked, sha)
+    entries = tree_entries(root, sha) if after else {}
+    short = sha[:12]
+    for t in ranged['touched']:
+        if t['removed']:
+            continue
+        pid = t['id']
+        found['required'].append(pid)
+        result = _result_at(root, pid, sha)
+        if result is None:
+            found['problems'].append(
+                f'formal: {pid} has no result at {short}; run kitchen.py formal run --id {pid}'
+            )
+            continue
+        print_ = formal_fingerprint(root, sha, after[pid], entries)
+        stale = [
+            name
+            for name, ok in (
+                ('commit', result['commit'] == sha),
+                ('covers', result['covers_hash'] == print_['covers_hash']),
+                ('spec', result['spec_hash'] == print_['spec_hash']),
+                ('manifest', result['manifest_hash'] == print_['manifest_hash']),
+            )
+            if not ok
+        ]
+        if stale:
+            found['problems'].append(
+                f'formal: {pid} result at {short} does not match the head ({", ".join(stale)})'
+            )
+        if result['result'] != 'pass':
+            found['problems'].append(
+                f'formal: {pid} result is {result["result"]} at {short}'
+            )
+        if stale or result['result'] != 'pass':
+            continue
+        runtime, budget = result['runtime_s'], result.get('budget_s')
+        line = f'formal: {pid} pass {_seconds(runtime)}s'
+        if _number(budget):
+            line += f' of {_seconds(budget)}s'
+            if runtime > budget:
+                reason = result.get('over_budget_reason')
+                if isinstance(reason, str) and reason:
+                    line += f' (over target: {reason})'
+                else:
+                    found['warnings'].append(
+                        f'formal: {pid} over target with no reason'
+                    )
+        found['lines'].append(line)
+    for m in ranged['new_markers']:
+        if m['block']:
+            found['problems'].append(
+                f'formal: {m["id"]} new trusted marker {m["kind"]} at {m["path"]}:{m["line"]} (block = true)'
+            )
+    found['problems'] += [f'formal: {p}' for p in bad_head]
+    return found
 
 
 def _run_property(

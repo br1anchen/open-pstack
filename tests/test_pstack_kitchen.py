@@ -15796,6 +15796,350 @@ class FormalClassifyWithoutManifestTests(KitchenTests):
         )
 
 
+class FormalLandTests(KitchenTests):
+    """`formal_landing` over result files that `formal run` wrote in a repo whose properties run real (fake-tool) commands."""
+
+    MANIFEST = '.agents/skills/formal-lease/formal.toml'
+
+    def setUp(self):
+        super().setUp()
+        for path, text in {
+            **FORMAL_FILES,
+            **FORMAL_TOOLS,
+            'src/other.rs': 'x\n',
+            'specs/other.spock': 'x\n',
+        }.items():
+            self.write(path, text)
+            if path.startswith('tools/'):
+                (self.repo / path).chmod(0o755)
+        self.write(self.MANIFEST, self.manifest())
+        self.start = self.commit('formal')
+        patcher = mock.patch.dict(
+            os.environ, {'XDG_STATE_HOME': self.env['XDG_STATE_HOME']}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def manifest(self, block=False, markers='[]', lease=True, other=True):
+        text = (
+            FORMAL_MANIFEST.replace('spock test specs', 'tools/ok', 1)
+            .replace('spock --version', 'tools/version', 1)
+            .replace('spock check --model before_fix specs/lease.spock', 'tools/reject')
+            .replace('trusted_markers = []', f'trusted_markers = {markers}')
+            .replace('block = false', f'block = {str(block).lower()}')
+        )
+        second = (
+            text.split('version = 1\n\n', 1)[1]
+            .replace('id = "lease-fencing"', 'id = "other"')
+            .replace('covers = ["src/lease.rs"]', 'covers = ["src/other.rs"]')
+            .replace('spec = ["specs/**/*.spock"]', 'spec = ["specs/other.spock"]')
+            .replace('file = "src/lease.rs"', 'file = "src/other.rs"')
+            .replace('block = true', 'block = false')
+            .replace('trusted_markers = ["assume("]', 'trusted_markers = []')
+        )
+        return '\n'.join(
+            [text if lease else 'version = 1\n', *([second] if other else [])]
+        )
+
+    def formal_run(self, *ids):
+        args = [x for i in ids for x in ('--id', i)]
+        return self.run_kitchen('formal', 'run', *args, code=None)
+
+    def result_path(self, pid, sha=None):
+        sha = sha or self.git('rev-parse', 'HEAD')
+        state = Path(self.run_kitchen('statedir').strip())
+        return state / 'formal' / pid / f'{sha}.json'
+
+    def edit_result(self, pid, **changes):
+        path = self.result_path(pid)
+        found = json.loads(path.read_text())
+        found.update(changes)
+        path.write_text(json.dumps(found))
+
+    def land(self, base=None, head='HEAD'):
+        return kitchen.formal_landing(
+            kitchen.Invocation(root=str(self.repo)),
+            self.start if base is None else base,
+            head,
+        )
+
+    def covered_edit(self):
+        return self.change({'src/lease.rs': 'y\n'})
+
+    def test_formal_land_a_passing_result_at_the_head_satisfies(self):
+        head = self.covered_edit()
+        self.formal_run()
+        found = self.land()
+        self.assertEqual(found['required'], ['lease-fencing'])
+        self.assertEqual(found['problems'], [])
+        self.assertEqual(found['warnings'], [])
+        self.assertRegex(
+            found['lines'][0], r'^formal: lease-fencing pass [0-9.]+s of 5s$'
+        )
+        self.assertEqual(len(found['lines']), 1)
+        self.assertEqual(self.land(head=head), found)
+
+    def test_formal_land_result_table(self):
+        missing = lambda: [  # noqa: E731
+            'formal: lease-fencing has no result at @; run kitchen.py formal run --id lease-fencing'
+        ]
+        mismatch = lambda what: [  # noqa: E731
+            f'formal: lease-fencing result at @ does not match the head ({what})'
+        ]
+        not_pass = lambda what: [  # noqa: E731
+            f'formal: lease-fencing result is {what} at @'
+        ]
+
+        def not_json():
+            self.result_path('lease-fencing').write_text('{"commit": ')
+
+        def a_list():
+            self.result_path('lease-fencing').write_text('[]')
+
+        def no_runtime():
+            path = self.result_path('lease-fencing')
+            found = json.loads(path.read_text())
+            del found['runtime_s']
+            path.write_text(json.dumps(found))
+
+        rows = [
+            (
+                'vacuous',
+                lambda: self.edit_result('lease-fencing', result='vacuous'),
+                not_pass('vacuous'),
+            ),
+            (
+                'fail',
+                lambda: self.edit_result('lease-fencing', result='fail'),
+                not_pass('fail'),
+            ),
+            (
+                'error',
+                lambda: self.edit_result('lease-fencing', result='error'),
+                not_pass('error'),
+            ),
+            (
+                'timeout',
+                lambda: self.edit_result('lease-fencing', result='timeout'),
+                not_pass('timeout'),
+            ),
+            (
+                'covers hash',
+                lambda: self.edit_result('lease-fencing', covers_hash='0' * 64),
+                mismatch('covers'),
+            ),
+            (
+                'spec hash',
+                lambda: self.edit_result('lease-fencing', spec_hash='0' * 64),
+                mismatch('spec'),
+            ),
+            (
+                'manifest hash',
+                lambda: self.edit_result('lease-fencing', manifest_hash='0' * 64),
+                mismatch('manifest'),
+            ),
+            (
+                'commit',
+                lambda: self.edit_result('lease-fencing', commit='0' * 40),
+                mismatch('commit'),
+            ),
+            (
+                'commit and a hash, and not a pass',
+                lambda: self.edit_result(
+                    'lease-fencing', commit='0' * 40, spec_hash='1', result='fail'
+                ),
+                mismatch('commit, spec') + not_pass('fail'),
+            ),
+            ('not JSON', not_json, missing()),
+            ('not an object', a_list, missing()),
+            ('a key missing', no_runtime, missing()),
+        ]
+        for name, damage, want in rows:
+            with self.subTest(name):
+                self.git('reset', '-q', '--hard', self.start)
+                self.covered_edit()
+                self.formal_run()
+                damage()
+                found = self.land()
+                head = self.git('rev-parse', 'HEAD')[:12]
+                self.assertEqual(
+                    found['problems'], [w.replace('@', head) for w in want]
+                )
+                self.assertEqual(found['lines'], [])
+                self.assertEqual(found['required'], ['lease-fencing'])
+
+    def test_formal_land_no_result_at_the_head_is_refused(self):
+        self.covered_edit()
+        found = self.land()
+        self.assertEqual(
+            found['problems'],
+            [
+                f'formal: lease-fencing has no result at {self.git("rev-parse", "HEAD")[:12]}; run kitchen.py formal run --id lease-fencing'
+            ],
+        )
+
+    def test_formal_land_a_pass_at_the_parent_does_not_satisfy_the_head(self):
+        parent = self.covered_edit()
+        self.formal_run()
+        self.assertTrue(self.result_path('lease-fencing', parent).exists())
+        self.git('commit', '-q', '--allow-empty', '-m', 'same tree')
+        head = self.git('rev-parse', 'HEAD')
+        self.assertEqual(
+            self.git('rev-parse', 'HEAD^{tree}'),
+            self.git('rev-parse', f'{parent}^{{tree}}'),
+        )
+        found = self.land()
+        self.assertEqual(found['lines'], [])
+        self.assertEqual(
+            found['problems'],
+            [
+                f'formal: lease-fencing has no result at {head[:12]}; run kitchen.py formal run --id lease-fencing'
+            ],
+        )
+
+    def test_formal_land_a_removed_property_needs_no_result(self):
+        self.write(self.MANIFEST, self.manifest(other=False))
+        self.commit('remove other')
+        self.formal_run('lease-fencing')
+        found = self.land()
+        self.assertEqual(found['required'], ['lease-fencing'])
+        self.assertEqual(found['problems'], [])
+
+    def test_formal_land_a_manifest_edit_requires_each_property_of_it(self):
+        self.write(self.MANIFEST, self.manifest().replace('rises', 'climbs'))
+        head = self.commit('edit the manifest')
+        self.formal_run('lease-fencing')
+        found = self.land()
+        self.assertEqual(found['required'], ['lease-fencing', 'other'])
+        self.assertEqual(
+            found['problems'],
+            [
+                f'formal: other has no result at {head[:12]}; run kitchen.py formal run --id other'
+            ],
+        )
+        self.formal_run('other')
+        self.assertEqual(self.land()['problems'], [])
+        self.assertEqual(len(self.land()['lines']), 2)
+
+    def test_formal_land_over_target(self):
+        self.covered_edit()
+        self.formal_run()
+        rows = [
+            ('with a reason', 'slow solver', ' (over target: slow solver)', []),
+            ('with none', '', '', ['formal: lease-fencing over target with no reason']),
+        ]
+        for name, reason, suffix, warnings in rows:
+            with self.subTest(name):
+                self.edit_result(
+                    'lease-fencing', runtime_s=9.5, over_budget_reason=reason
+                )
+                found = self.land()
+                self.assertEqual(
+                    found['lines'], [f'formal: lease-fencing pass 9.5s of 5s{suffix}']
+                )
+                self.assertEqual(found['warnings'], warnings)
+                self.assertEqual(found['problems'], [])
+        with self.subTest('at the target'):
+            self.edit_result('lease-fencing', runtime_s=5, over_budget_reason='')
+            found = self.land()
+            self.assertEqual(found['lines'], ['formal: lease-fencing pass 5s of 5s'])
+            self.assertEqual(found['warnings'], [])
+
+    def test_formal_land_block_with_a_new_marker(self):
+        marker = 'formal: lease-fencing new trusted marker assume at src/lease.rs:2 (block = true)'
+        rows = [
+            ('a new hit', True, '["assume("]', '["assume("]', True, [marker]),
+            (
+                'the entry dropped while its text is added',
+                True,
+                '["assume("]',
+                '[]',
+                True,
+                [marker],
+            ),
+            (
+                'block lowered at the head',
+                True,
+                '["assume("]',
+                '["assume("]',
+                False,
+                [marker],
+            ),
+            (
+                'block false at both ends',
+                False,
+                '["assume("]',
+                '["assume("]',
+                False,
+                [],
+            ),
+        ]
+        for name, base_block, base_markers, head_markers, head_block, want in rows:
+            with self.subTest(name):
+                self.git('reset', '-q', '--hard', self.start)
+                self.write(self.MANIFEST, self.manifest(base_block, base_markers))
+                base = self.commit('base')
+                self.write(self.MANIFEST, self.manifest(head_block, head_markers))
+                self.write('src/lease.rs', 'x\nassume(a)\n')
+                self.commit('head')
+                self.formal_run()
+                found = self.land(base)
+                self.assertEqual(found['problems'], want)
+
+    def test_formal_land_block_property_removed_at_the_head(self):
+        self.write(self.MANIFEST, self.manifest(True, '["assume("]'))
+        base = self.commit('blocking base')
+        self.write(self.MANIFEST, self.manifest(lease=False))
+        self.write('src/lease.rs', 'x\nassume(a)\n')
+        self.commit('remove, mark')
+        self.formal_run()
+        found = self.land(base)
+        self.assertEqual(
+            found['problems'],
+            [
+                'formal: lease-fencing new trusted marker assume at src/lease.rs:2 (block = true)'
+            ],
+        )
+        self.assertEqual(found['required'], ['other'])
+
+    def test_formal_land_block_manifest_broken_at_the_head(self):
+        self.write(self.MANIFEST, self.manifest(True, '["assume("]'))
+        base = self.commit('blocking base')
+        self.write(self.MANIFEST, 'version = [\n')
+        self.write('src/lease.rs', 'x\nassume(a)\n')
+        head = self.commit('break, mark')
+        found = self.land(base)
+        self.assertEqual(
+            found['problems'],
+            [
+                'formal: lease-fencing new trusted marker assume at src/lease.rs:2 (block = true)',
+                f'formal: manifest {self.MANIFEST} does not parse at {head[:12]}',
+            ],
+        )
+
+    def test_formal_land_an_empty_base_with_a_manifest_is_a_problem(self):
+        found = self.land(base='')
+        self.assertEqual(
+            found,
+            {
+                'lines': [],
+                'warnings': [],
+                'problems': [
+                    'formal: no landing base; run verify --landing --parent REF'
+                ],
+                'required': [],
+            },
+        )
+
+    def test_formal_land_no_manifest_asks_for_nothing(self):
+        self.git('rm', '-q', self.MANIFEST)
+        base = self.commit('no manifest')
+        self.change({'src/lease.rs': 'y\n'})
+        empty = {'lines': [], 'warnings': [], 'problems': [], 'required': []}
+        self.assertEqual(self.land(base), empty)
+        self.assertEqual(self.land(base=''), empty)
+
+
 class FormalRunCommandTests(KitchenTests):
     MANIFEST = '.agents/skills/formal-lease/formal.toml'
 
