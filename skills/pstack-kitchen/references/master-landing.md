@@ -83,13 +83,17 @@ The detail behind step 8 of [master.md](master.md).
    `<id> pass <n>s of <m>s` (no `of <m>s` when the result has no budget) the property has a matching `pass` (with `(over
    target: <reason>)`, or a `warn:` line `over target with no reason`, when it
    ran past its target; neither refuses); `<id> has no result at <sha>` run it at
-   this head; `<id> result is <result>` the run was not a `pass`, read its log;
-   `<id> result at <sha> does not match the head (<parts>)` the file is for
-   another tree, so run again; `<id> new trusted marker ... (block = true)`
+   this head; `<id> result at <sha> is unreadable (<path>)` the file is not a JSON
+   object with the result keys and `runtime_s`, so run it again; `<id> result is
+   <result> at <sha>` the run was not a `pass`, read its log; `<id> result at <sha>
+   does not match the head (<parts>)` the file is for another tree, so run again;
+   `manifest <path> does not parse at <sha>`, `manifest <path> property <n> is
+   malformed at <sha>`, `property <id> is in <a> and <b> at <sha>` or `property <id>
+   is defined twice in <path> at <sha>` fix the manifest at the head (the first
+   definition of an id is the one read); `<id> new trusted marker ... (block = true)`
    remove the marker (lowering `block` or removing the property takes effect at
    the next landing, not in this stack); `no landing base` run `verify --landing
-   --parent REF`; `manifest <path> does not parse`, `property <n> is malformed`
-   or `property <id> is in <a> and <b>` fix the manifest at the head. The landing's playbook
+   --parent REF`. The landing's playbook
    (`opening-a-pr` or
    `shipping`) goes as far as `[landing].mode` allows. It stops before
    shipping's merge step (merging bottom-up, then freezing writes while the

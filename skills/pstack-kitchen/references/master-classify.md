@@ -41,8 +41,7 @@ needs no run (the property is gone), only the judge's review. A `formal: manifes
 <path> in scope` line is a Scope or working-tree path that is itself a formal
 manifest. A `formal: scope <glob> may write a formal manifest` line is a Scope
 glob that could create or edit one, such as `.agents/skills/formal-new/**` or a
-leading-wildcard glob like `**/formal.toml` or `**/*.toml`; only a glob with no
-literal text (`**`, `*`, `**/*`, `*/**`) is skipped. Narrow the glob or plan the unit. A `formal: manifest <path> does not parse` or `does not validate` line
+leading-wildcard glob like `**/formal.toml` or `**/*.toml`. A glob escalates when it matches `.agents/skills/formal-x/formal.toml`, the manifest path under any of its own `formal-` segments, or `formal.toml` in its own directory, whatever its last segment is; only a glob with no
+literal text (`**`, `*`, `**/*`, `*/**`) is skipped. The rule is a heuristic over the glob's text, with land-check as the backstop: a manifest a unit creates is a touched property that needs a result before landing. Narrow the glob or plan the unit. A `formal: manifest <path> does not parse` or `does not validate` line
 is a manifest to fix first; the properties in it were not read. A line with `(block = true: land-check
-refuses)` must be cleared (remove the marker, or lower `block` in a reviewed
-manifest change) before the stack can land.
+refuses)` is cleared by removing the marker. Lowering `block` or removing the property takes effect only at the next landing (`block` counts at base or head), so it does not clear this stack.

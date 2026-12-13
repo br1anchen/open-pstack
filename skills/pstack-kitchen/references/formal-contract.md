@@ -490,8 +490,8 @@ would match), `formal: manifest <path> in scope` names a changed path that is
 itself a formal manifest (whether or not `[escalate].paths` lists it, so a
 manifest edit never classifies routine), `formal: scope <glob> may write a formal
 manifest` names a Scope glob (`--paths` only) that could match a formal manifest path, such as
-`.agents/skills/formal-new/**`, `**/formal.toml` or `**/*.toml`, where no
-manifest exists yet (a glob with no literal text once `*`, `?`, `/` and bracket classes are removed, like `**`, `**/*` or `*/**`, does not count, and a
+`.agents/skills/formal-new/**`, `.agents/skills/formal-new/*.toml`, `**/formal-new/*`, `**/formal.toml` or `**/*.toml`, where no
+manifest exists yet: a glob escalates when it matches the stock manifest path, the manifest path under one of its own `formal-` segments, or `formal.toml` in its own directory, whatever its last segment is. This is a heuristic over the glob's text with `land-check` as its backstop, since a manifest a unit creates is a touched property that needs a result before landing (a glob with no literal text once `*`, `?`, `/` and bracket classes are removed, like `**`, `**/*` or `*/**`, does not count, and a
 glob whose expansion already names a manifest gets the `in scope` line only), and `formal: manifest <path> does not
 validate` stands for a manifest on disk that fails `formal validate`, whose
 properties are then not read. This is the rule that decides a unit's class: `kitchen.sh step` records
