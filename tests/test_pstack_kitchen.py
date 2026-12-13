@@ -14975,6 +14975,21 @@ class FormalManifestTests(KitchenTests):
             [f'{self.MANIFEST}: property[0].model[1].invariants: required'],
         )
 
+    def test_formal_manifest_bug_model_with_empty_invariants_has_one_problem(self):
+        old = 'invariants = ["no_stale_write"]\nbreaks = "no_stale_write"'
+        self.write(
+            self.MANIFEST,
+            FORMAL_MANIFEST.replace(
+                old, 'invariants = []\nbreaks = "no_stale_write"', 1
+            ),
+        )
+        self.assertEqual(
+            self.problems(),
+            [
+                f'{self.MANIFEST}: property[0].model[1].invariants: expected a non-empty list'
+            ],
+        )
+
     def test_formal_manifest_duplicate_id_across_manifests(self):
         self.write(self.MANIFEST, FORMAL_MANIFEST)
         other = '.agents/skills/formal-other/formal.toml'
