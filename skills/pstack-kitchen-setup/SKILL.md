@@ -185,7 +185,8 @@ When the repo's riskiest promise (a race, an invariant, a state machine) is one
 tests rarely reach, run `create-formal-verification-skill` as an optional step
 here. It writes a `formal-<property>` skill that is never a `verify-*` driver;
 `maintain-formal-verification-skill` keeps it in line with the code and sits
-next to the maintain path in section 0.
+next to the maintain path in section 0. The `formal.toml` the kitchen reads
+is in [formal-contract.md](../pstack-kitchen/references/formal-contract.md).
 
 ## 5. Validate, format, commit
 

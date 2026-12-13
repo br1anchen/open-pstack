@@ -677,6 +677,8 @@ its children may do beyond these shared rules.
    `formal-*` skill whose covered code the run's steps touched
    (`maintain-verification-skill`, `maintain-formal-verification-skill`); the
    master asks the human once and each pass is a brief.
+   The manifest and result contract those checks follow is
+   [references/formal-contract.md](references/formal-contract.md).
    Trouble of one kind in one area across runs becomes a lesson:
    - **Propose:** retro lists the strongest candidates from the ledger,
      grouped by what failed (gate check, policy rule, steer kind); the master

@@ -1,0 +1,237 @@
+# Formal verification contract
+
+The evidence contract for repos that verify a promise with a model checker, a
+prover or a code verifier. A repo writes a manifest next to each `formal-*`
+skill, the kitchen turns a run of its command into a result file, and joo reads
+both as evidence.
+
+## Purpose and owners
+
+- open-pstack owns the schema: the manifest (`formal.toml` v1) and the result
+  (JSON v1).
+- It is tool-agnostic: `tool` is a free string, and any model checker, prover or
+  code verifier fits.
+- joo consumes the evidence. It runs no toolchain and recomputes hashes from
+  the head tree.
+- Result files are generated at the head and never committed.
+
+## Status
+
+Nothing in this document is enforced until its unit lands.
+
+| Part | Unit | State |
+| --- | --- | --- |
+| Manifest validation | A2 `fv-manifest-validate` | planned |
+| Covers from the manifest | A3 `fv-covers-from-manifest` | planned |
+| `kitchen.py formal run` and the result file | A4 `fv-run-result` | planned |
+| Classify escalation and the land gate | A5 `fv-classify-land` | planned |
+
+## Manifest: `formal.toml` v1
+
+One manifest per `formal-*` skill, at `.agents/skills/formal-<name>/formal.toml`;
+the skill is named by its directory. A manifest holds `version` and one or more
+`[[property]]` tables.
+
+| Field | Required | Type | Meaning |
+| --- | --- | --- | --- |
+| `version` | yes | `1` | manifest schema version |
+| `[[property]]` | at least one | table | one promise |
+| `.id` | yes | kebab-case string | unique in the repo |
+| `.statement` | yes | string | one plain sentence: the promise |
+| `.tool` | yes | string | the tool's name, free text |
+| `.tool_version_cmd` | no | string | command that prints the tool's version |
+| `.kind` | yes | `model-check`, `bounded`, `proof` or `conformance` | what the check establishes |
+| `.covers` | yes | globs, non-empty | the code the promise is about |
+| `.spec` | yes | globs, non-empty | the model, proof or spec files |
+| `.command` | yes | string | the one command that checks the property |
+| `.assumptions` | no | strings | what the check takes as given |
+| `.trusted_markers` | no | strings | text that marks trust without proof, such as `sorry`, `axiom`, `assume(` |
+| `.block` | no | bool, default `false` | `true`: a new `trusted_markers` hit blocks instead of escalating |
+| `.tier` | yes | `fast`, `behavioral`, `landing` or `scheduled` | where the command runs |
+| `.budget_s` | no | number | the runtime target in seconds |
+| `.sync` | yes | inline table | exactly one of `subject`, `change_id`, `sha`: the commit the check was last confirmed against |
+| `.subsumes_tests` | no | strings | tests this check makes redundant; recorded only (see Test subsumption) |
+| `.retained_tests` | no | strings | tests kept on purpose |
+| `[[property.negative_control]]` | 0..n | table | a check that must fail |
+| `.id` | yes | string | stable; joo flags a dropped id |
+| `.command` | yes | string | must exit nonzero |
+| `[property.bounds]` | no | table, name to int | the limits the check explored, such as holders or max grants; floors go here |
+| `[[property.covered]]` | no | table | a covered file and what is checked in it |
+| `.file` | yes | path | the covered file |
+| `.functions` | yes | strings | each function must be defined exactly once in `file` |
+| `[[property.model]]` | no | table | one model the command runs |
+| `.name` | yes | string | the model's name |
+| `.expect` | yes | `ok` or `bug` | `ok` must hold; `bug` must fail |
+| `.invariants` | yes | strings | the invariants the model protects |
+| `[[property.replay]]` | no | table | a test that replays a counterexample or trace against the real code |
+| `.file` | yes | path | the test file |
+| `.test` | yes | string | the test's name |
+| `.command` | yes | string | the command that runs it |
+
+A `bug` model is the natural negative control: a `negative_control` may run it.
+
+Example, for chenchess's `formal-daily-run-lease` skill:
+
+```toml
+version = 1
+
+[[property]]
+id = "daily-run-lease-fencing"
+statement = "A Daily Coaching Run's lease token rises with every grant, so a holder whose lease was replaced can no longer write."
+tool = "spock"
+tool_version_cmd = "spock --version"
+kind = "model-check"
+covers = ["services/coach-engine/src/daily_coaching/runs.rs"]
+spec = ["services/coach-engine/specs/daily_run_lease.spock"]
+command = "spock test --no-cache services/coach-engine/specs"
+assumptions = ["Firestore txn atomic"]
+trusted_markers = []
+tier = "fast"
+budget_s = 5
+block = false
+sync = { subject = "Derive a takeover's fencing token from the run's counters" }
+subsumes_tests = []
+retained_tests = ["a_lease_from_before_a_reopen_is_fenced"]
+
+[[property.negative_control]]
+id = "before-fix"
+command = "spock check --model before_fix services/coach-engine/specs/daily_run_lease.spock"
+
+[property.bounds]
+holders = 2
+grants = 4
+
+[[property.covered]]
+file = "services/coach-engine/src/daily_coaching/runs.rs"
+functions = ["take_over", "reopen_for_regeneration"]
+
+[[property.model]]
+name = "fixed"
+expect = "ok"
+invariants = ["no_stale_write", "token_counts_grants"]
+
+[[property.model]]
+name = "before_fix"
+expect = "bug"
+invariants = ["no_stale_write"]
+
+[[property.replay]]
+file = "services/coach-engine/src/daily_coaching/runs/conformance.rs"
+test = "a_lease_from_before_a_reopen_is_fenced"
+command = "cargo nextest run -p chen-chess-coach-engine --all-features --lib -E 'test(a_lease_from_before_a_reopen_is_fenced)'"
+```
+
+The sub-tables attach to the last `[[property]]` above them, so a property's
+scalar keys come before its `[[property.negative_control]]`, `[property.bounds]`,
+`[[property.covered]]`, `[[property.model]]` and `[[property.replay]]` tables.
+
+## Sync vs commit
+
+The manifest's `sync` must survive history rewrites (jj), so prefer `subject` or
+`change_id`; a bare `sha` is allowed only in repos that never rewrite. The
+result file's `commit` is a full sha because the file is generated at the
+reviewed head and never outlives it.
+
+## Path globs
+
+`covers` and `spec` use the kitchen's glob dialect, `glob_regex` in
+`skills/pstack-kitchen/scripts/kitchen.py`: a pattern is anchored to the whole
+path and matched against the tracked files in `commit`'s tree. `**/` matches
+zero or more directories; any other `**` matches any characters, `/` included;
+`*` matches any characters except `/`; `?` matches one character except `/`.
+Dotfiles are not special and matching is case-sensitive. There are no `[]`, `{}`
+or `!` negation.
+
+## Result file v1
+
+One JSON file per property run, generated at the reviewed head and never
+committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
+`kitchen.py formal results --head <sha>` lists the paths, one per line.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `"open-pstack.formal-result/1"`, fixed |
+| `property_id`, `tool`, `tool_version`, `command` | what ran |
+| `commit` | the full 40-character sha; a value other than the reviewed head means stale |
+| `manifest_path` | the `formal.toml` the run used |
+| `manifest_hash` | the git blob oid of that manifest at `commit` |
+| `covers_paths`, `spec_paths` | the expanded file lists, sorted bytewise, so joo does not expand globs |
+| `covers_hash`, `spec_hash` | hashes of those lists (below) |
+| `result` | `pass`, `fail`, `vacuous`, `error` or `timeout` |
+| `negative_controls` | `[{id, outcome}]`, `outcome` is `caught` or `missed`; ids are the manifest's; `[]` for none |
+| `bounds` | `{name: int}`, the manifest's keys |
+| `assumptions` | `[{kind, path, line?}]`, `kind` is `assume`, `sorry`, `axiom`, `admit`, `external_body` or `trusted` |
+| `counterexample` | optional path to a trace file when `result` is `fail` |
+| `runtime_s`, `budget_s`, `over_budget_reason` | measured seconds, the manifest's target, and why a run over target was kept |
+
+Only `pass` passes. `vacuous` means the command passed and at least one negative
+control was `missed`. A file that does not decode never passes (joo says "result
+unreadable"); unknown keys are ignored.
+
+`covers_hash` and `spec_hash` are sha256 (hex) over UTF-8 lines
+`<repo-relative path>\0<git blob oid>\n` for those lists; an empty set hashes the
+empty string. Oids are in the repo's object format (sha1 or sha256).
+`manifest_hash` is the git blob oid of the manifest at `commit`. joo recomputes
+them from the head tree (`git ls-tree -r`, or `git hash-object` for working-tree
+reviews) without running a tool; a mismatch means stale.
+
+```json
+{
+  "schema": "open-pstack.formal-result/1",
+  "property_id": "daily-run-lease-fencing",
+  "tool": "spock",
+  "tool_version": "<output of tool_version_cmd>",
+  "command": "spock test --no-cache services/coach-engine/specs",
+  "commit": "<40-character sha of the reviewed head>",
+  "manifest_path": ".agents/skills/formal-daily-run-lease/formal.toml",
+  "manifest_hash": "<git blob oid>",
+  "covers_paths": ["services/coach-engine/src/daily_coaching/runs.rs"],
+  "spec_paths": ["services/coach-engine/specs/daily_run_lease.spock"],
+  "covers_hash": "<sha256 hex>",
+  "spec_hash": "<sha256 hex>",
+  "result": "pass",
+  "negative_controls": [{"id": "before-fix", "outcome": "caught"}],
+  "bounds": {"holders": 2, "grants": 4},
+  "assumptions": [],
+  "counterexample": null,
+  "runtime_s": 1.4,
+  "budget_s": 5,
+  "over_budget_reason": null
+}
+```
+
+## Handoff to the judge
+
+- A4 writes `<statedir>/formal/<property-id>/<head>.json`.
+- `kitchen.py formal results --head <sha>` prints the paths, one per line.
+- The master passes them to joo with `--formal-result <path>`, repeatable, one
+  per file; the verify packet lists the same paths for the verifier.
+- The review note cites the paths next to `engine:` as the record, not as
+  transport.
+- With no flag joo checks the manifest diff only and says "result not supplied".
+
+## Escalation (A5)
+
+`classify` escalates a unit when it:
+
+- changes a manifest or a spec file;
+- removes a property, a negative control or a model;
+- reduces a bound;
+- adds a `trusted_markers` string in covers or spec (it blocks instead when the
+  property sets `block = true`);
+- changes covered code.
+
+`land-check` refuses a unit whose changed covers have no `pass` result whose
+`covers_hash` and `spec_hash` match the landing head.
+
+## Time budgets
+
+`budget_s` is a target, not a limit. The runtime is measured at landing; a run
+over target needs a stated `over_budget_reason`. A check over about 120 s moves
+to `behavioral` or `scheduled`; it is never dropped.
+
+## Test subsumption
+
+v1 is record-only: `subsumes_tests` is recorded and no test is deleted. v2 comes
+only after joo has reviewed at least 3 recorded cases. A model separate from the
+code never subsumes tests on that code.
