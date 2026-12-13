@@ -15330,10 +15330,15 @@ class FormalRunCommandTests(KitchenTests):
         self.assertEqual(self.written(head)['assumptions'], [])
 
     def test_formal_run_covered_symlink_is_hashed_not_scanned(self):
+        # A symlink's blob is its target path: the marker is a substring of it, so a scan would find a row for the link.
+        self.write('src/conformance.rs', 'x\nlease.rs\n')
         self.write(
             self.MANIFEST,
             self.manifest(
-                extra=[('covers = ["src/lease.rs"]', 'covers = ["src/*.rs"]')]
+                extra=[
+                    ('covers = ["src/lease.rs"]', 'covers = ["src/*.rs"]'),
+                    ('trusted_markers = []', 'trusted_markers = ["lease.rs"]'),
+                ]
             ),
         )
         (self.repo / 'src/link.rs').symlink_to('lease.rs')
@@ -15343,7 +15348,36 @@ class FormalRunCommandTests(KitchenTests):
         self.assertEqual(
             found['covers_paths'], ['src/conformance.rs', 'src/lease.rs', 'src/link.rs']
         )
-        self.assertEqual(found['assumptions'], [])
+        self.assertEqual(
+            found['assumptions'],
+            [{'kind': 'trusted', 'path': 'src/conformance.rs', 'line': 2}],
+        )
+
+    def test_formal_run_covered_gitlink_is_hashed_and_the_run_writes_a_result(self):
+        self.write(
+            self.MANIFEST,
+            self.manifest(
+                extra=[
+                    ('covers = ["src/lease.rs"]', 'covers = ["src/*", "vendor/*"]'),
+                    ('trusted_markers = []', 'trusted_markers = ["x"]'),
+                ]
+            ),
+        )
+        self.commit('formal')
+        # `add -A` would drop a gitlink whose directory is absent, so commit it by hand, then give it an empty directory so status reads clean.
+        self.git(
+            'update-index',
+            '--add',
+            '--cacheinfo',
+            f'160000,{self.git("rev-parse", "HEAD")},vendor/sub',
+        )
+        self.git('commit', '-q', '-m', 'gitlink')
+        (self.repo / 'vendor/sub').mkdir(parents=True)
+        head = self.git('rev-parse', 'HEAD')
+        self.run_kitchen('formal', 'run')
+        found = self.written(head)
+        self.assertIn('vendor/sub', found['covers_paths'])
+        self.assertNotIn('vendor/sub', [a['path'] for a in found['assumptions']])
 
     def test_formal_run_a_run_that_changes_tracked_files_writes_no_result(self):
         self.write(
