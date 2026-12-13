@@ -34,6 +34,7 @@ PROPERTY_KEYS = {
     'retained_tests',
     'negative_control',
     'bounds',
+    'floors',
     'covered',
     'model',
     'replay',
@@ -101,6 +102,28 @@ class _Check:
         elif table[key] not in allowed:
             self.add(f'{where}.{key}', f'expected one of {", ".join(allowed)}')
 
+    def int_table(self, where: str, table: dict, key: str) -> dict[str, int]:
+        if key not in table:
+            return {}
+        v = table[key]
+        if not isinstance(v, dict):
+            self.add(f'{where}.{key}', 'expected a table')
+            return {}
+        out = {}
+        for k, n in v.items():
+            if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+                self.add(f'{where}.{key}.{k}', 'expected an integer >= 0')
+            else:
+                out[k] = n
+        return out
+
+    def below_floor(
+        self, where: str, bounds: dict[str, int], floors: dict[str, int]
+    ) -> None:
+        for k, n in bounds.items():
+            if k in floors and n < floors[k]:
+                self.add(f'{where}.{k}', f'{n} is below floor {floors[k]}')
+
     def tables(self, where: str, table: dict, key: str) -> list[tuple[str, dict]]:
         if key not in table:
             return []
@@ -149,6 +172,18 @@ def _sync(c: _Check, where: str, table: dict) -> None:
         c.add(f'{where}.sync.sha', 'expected 7-64 hex characters')
 
 
+def _breaks(c: _Check, where: str, table: dict, invariants: list[str]) -> None:
+    expect = table.get('expect')
+    c.string(where, table, 'breaks', required=False)
+    if 'breaks' not in table:
+        if expect == 'bug':
+            c.add(f'{where}.breaks', 'required when expect is bug')
+    elif expect == 'ok':
+        c.add(f'{where}.breaks', 'only for expect = "bug"')
+    elif _is_str(table['breaks']) and table['breaks'] not in invariants:
+        c.add(f'{where}.breaks', f'{table["breaks"]} is not one of invariants')
+
+
 def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
     c.unknown(where, p, PROPERTY_KEYS)
     c.kebab_id(where, p, ids)
@@ -172,14 +207,9 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
         c.unknown(w, t, ('id', 'command'))
         c.kebab_id(w, t, controls)
         c.string(w, t, 'command')
-    if 'bounds' in p:
-        b = p['bounds']
-        if not isinstance(b, dict):
-            c.add(f'{where}.bounds', 'expected a table')
-        else:
-            for k, v in b.items():
-                if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-                    c.add(f'{where}.bounds.{k}', 'expected an integer >= 0')
+    bounds = c.int_table(where, p, 'bounds')
+    floors = c.int_table(where, p, 'floors')
+    c.below_floor(f'{where}.bounds', bounds, floors)
     for w, t in c.tables(where, p, 'covered'):
         c.unknown(w, t, ('file', 'functions'))
         c.string(w, t, 'file')
@@ -188,7 +218,7 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
         c.strings(w, t, 'functions', required=True)
     names: set[str] = set()
     for w, t in c.tables(where, p, 'model'):
-        c.unknown(w, t, ('name', 'expect', 'invariants'))
+        c.unknown(w, t, ('name', 'expect', 'invariants', 'breaks', 'bounds', 'floors'))
         if not _is_str(t.get('name')):
             c.add(f'{w}.name', 'expected a non-empty string')
         elif t['name'] in names:
@@ -196,11 +226,17 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
         else:
             names.add(t['name'])
         c.choice(w, t, 'expect', ('ok', 'bug'))
-        c.strings(w, t, 'invariants', required=True)
+        invariants = c.strings(w, t, 'invariants', required=True)
+        _breaks(c, w, t, invariants)
+        model_bounds = c.int_table(w, t, 'bounds')
+        model_floors = c.int_table(w, t, 'floors')
+        c.below_floor(f'{w}.bounds', model_bounds, {**floors, **model_floors})
     for w, t in c.tables(where, p, 'replay'):
-        c.unknown(w, t, ('file', 'test', 'command'))
+        c.unknown(w, t, ('file', 'test', 'command', 'test_path', 'binary'))
         for key in ('file', 'test', 'command'):
             c.string(w, t, key)
+        for key in ('test_path', 'binary'):
+            c.string(w, t, key, required=False)
         if _is_str(t.get('file')):
             c.tracked_match(f'{w}.file', t['file'])
 

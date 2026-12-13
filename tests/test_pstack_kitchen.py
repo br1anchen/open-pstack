@@ -14631,19 +14631,39 @@ FORMAL_MANIFEST = textwrap.dedent("""\
     [property.bounds]
     holders = 2
 
+    [property.floors]
+    holders = 2
+
     [[property.covered]]
     file = "src/lease.rs"
-    functions = ["take_over"]
+    functions = ["take_over", "Lease::first"]
 
     [[property.model]]
     name = "fixed"
     expect = "ok"
     invariants = ["no_stale_write"]
 
+    [property.model.bounds]
+    holders = 3
+
+    [[property.model]]
+    name = "before_fix"
+    expect = "bug"
+    invariants = ["no_stale_write"]
+    breaks = "no_stale_write"
+
+    [property.model.bounds]
+    holders = 1
+
+    [property.model.floors]
+    holders = 1
+
     [[property.replay]]
     file = "src/conformance.rs"
     test = "a_lease_is_fenced"
     command = "cargo test a_lease_is_fenced"
+    test_path = "lease::conformance::a_lease_is_fenced"
+    binary = "conformance"
     """)
 
 FORMAL_FILES = {
@@ -14733,6 +14753,41 @@ FORMAL_CASES = [
         'invariants = ["no_stale_write"]\n',
         '',
         'property[0].model[0].invariants: required',
+    ),
+    (
+        'holders = 2\n\n[property.floors]',
+        'holders = 1\n\n[property.floors]',
+        'property[0].bounds.holders: 1 is below floor 2',
+    ),
+    (
+        'holders = 3',
+        'holders = 1',
+        'property[0].model[0].bounds.holders: 1 is below floor 2',
+    ),
+    (
+        'holders = 1\n\n[property.model.floors]',
+        'holders = 0\n\n[property.model.floors]',
+        'property[0].model[1].bounds.holders: 0 is below floor 1',
+    ),
+    (
+        'breaks = "no_stale_write"\n',
+        '',
+        'property[0].model[1].breaks: required when expect is bug',
+    ),
+    (
+        'breaks = "no_stale_write"',
+        'breaks = "other"',
+        'property[0].model[1].breaks: other is not one of invariants',
+    ),
+    (
+        'name = "fixed"\nexpect = "ok"\ninvariants = ["no_stale_write"]',
+        'name = "fixed"\nexpect = "ok"\ninvariants = ["no_stale_write"]\nbreaks = "no_stale_write"',
+        'property[0].model[0].breaks: only for expect = "bug"',
+    ),
+    (
+        'test_path = "lease::conformance::a_lease_is_fenced"',
+        'test_path = ""',
+        'property[0].replay[0].test_path: expected a non-empty string',
     ),
     ('version = 1', 'version = = 1', 'parse error'),
 ]
