@@ -14827,6 +14827,41 @@ class FormalManifestTests(KitchenTests):
             ],
         )
 
+    def test_formal_coverage_unions_covers_spec_and_files(self):
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.assertEqual(
+            self.formal.coverage(self.repo),
+            {
+                '.agents/skills/formal-lease': {
+                    'manifest': [self.MANIFEST],
+                    'covers': ['src/lease.rs'],
+                    'spec': ['specs/**/*.spock'],
+                    'files': ['src/conformance.rs', 'src/lease.rs'],
+                }
+            },
+        )
+
+    def test_formal_coverage_is_none_for_a_manifest_that_does_not_parse(self):
+        self.write(self.MANIFEST, 'version = [\n')
+        self.assertEqual(
+            self.formal.coverage(self.repo), {'.agents/skills/formal-lease': None}
+        )
+        self.write(self.MANIFEST, 'version = 1\nproperty = "x"\n')
+        self.assertEqual(
+            self.formal.coverage(self.repo), {'.agents/skills/formal-lease': None}
+        )
+
+    def test_formal_coverage_skips_wrong_typed_values(self):
+        manifest = FORMAL_MANIFEST.replace(
+            'covers = ["src/lease.rs"]', 'covers = [1, "src/lease.rs"]', 1
+        ).replace('spec = ["specs/**/*.spock"]', 'spec = "specs"', 1)
+        manifest = manifest.replace('file = "src/lease.rs"\nfunctions', 'functions', 1)
+        self.write(self.MANIFEST, manifest)
+        found = self.formal.coverage(self.repo)['.agents/skills/formal-lease']
+        self.assertEqual(found['covers'], ['src/lease.rs'])
+        self.assertEqual(found['spec'], [])
+        self.assertEqual(found['files'], ['src/conformance.rs'])
+
     def test_formal_manifest_no_manifests_no_problems(self):
         self.assertEqual(self.problems(), [])
         self.assertEqual(self.formal.properties(self.repo), [])

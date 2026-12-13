@@ -288,3 +288,44 @@ def properties(root: Path) -> list[dict]:
                     }
                 )
     return rows
+
+
+def _strings(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [s for s in value if isinstance(s, str)]
+
+
+def coverage(root: Path) -> dict[str, dict[str, list[str]] | None]:
+    """What each manifest says it covers, by skill directory: `covers` and `spec` globs and the `covered` and `replay` files. A manifest that does
+    not load, or whose `property` is not a list of tables, maps to None; a wrongly typed value is skipped, since `problems` reports it."""
+    out: dict[str, dict[str, list[str]] | None] = {}
+    for path in manifests(root):
+        rel, data, _ = _load(root, path)
+        skill = path.parent.relative_to(root).as_posix()
+        props = data.get('property') if data else None
+        if (
+            not isinstance(props, list)
+            or not props
+            or not all(isinstance(p, dict) for p in props)
+        ):
+            out[skill] = None
+            continue
+        covers: set[str] = set()
+        spec: set[str] = set()
+        files: set[str] = set()
+        for p in props:
+            covers.update(_strings(p.get('covers')))
+            spec.update(_strings(p.get('spec')))
+            for key in ('covered', 'replay'):
+                rows = p.get(key)
+                for row in rows if isinstance(rows, list) else []:
+                    if isinstance(row, dict) and isinstance(row.get('file'), str):
+                        files.add(row['file'])
+        out[skill] = {
+            'manifest': [rel],
+            'covers': sorted(covers),
+            'spec': sorted(spec),
+            'files': sorted(files),
+        }
+    return out
