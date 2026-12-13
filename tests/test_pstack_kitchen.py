@@ -15309,6 +15309,35 @@ class FormalRunCommandTests(KitchenTests):
             [{'kind': 'assume', 'path': 'specs/lease.spock', 'line': 2}],
         )
 
+    def test_formal_run_assumptions_come_from_the_commit_not_the_tree(self):
+        self.write(
+            'tools/rewrite',
+            '#!/bin/sh\necho "assume(x)" >> specs/lease.spock\ngit update-index --assume-unchanged specs/lease.spock\nexit 1\n',
+        )
+        (self.repo / 'tools/rewrite').chmod(0o755)
+        head = self.committed(
+            controls=['tools/rewrite'],
+            extra=[('trusted_markers = []', 'trusted_markers = ["assume("]')],
+        )
+        self.run_kitchen('formal', 'run')
+        self.assertEqual(self.written(head)['assumptions'], [])
+
+    def test_formal_run_covered_symlink_is_hashed_not_scanned(self):
+        self.write(
+            self.MANIFEST,
+            self.manifest(
+                extra=[('covers = ["src/lease.rs"]', 'covers = ["src/*.rs"]')]
+            ),
+        )
+        (self.repo / 'src/link.rs').symlink_to('lease.rs')
+        head = self.commit('formal')
+        self.run_kitchen('formal', 'run')
+        found = self.written(head)
+        self.assertEqual(
+            found['covers_paths'], ['src/conformance.rs', 'src/lease.rs', 'src/link.rs']
+        )
+        self.assertEqual(found['assumptions'], [])
+
     def test_formal_run_over_budget_needs_a_reason(self):
         head = self.committed(extra=[('budget_s = 5', 'budget_s = 0.000001')])
         out = self.run_kitchen('formal', 'run')

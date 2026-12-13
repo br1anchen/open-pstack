@@ -4623,13 +4623,14 @@ def formal_module():
     return module
 
 
-def tree_oids(root: Path, rev: str) -> dict[str, str]:
-    """Path to blob oid for every file of a commit's tree."""
+def tree_entries(root: Path, rev: str) -> dict[str, tuple[str, str]]:
+    """Path to (mode, oid) for every entry of a commit's tree."""
     out = {}
     for entry in git(root, 'ls-tree', '-r', '-z', rev).split('\0'):
         meta, _, path = entry.partition('\t')
         if path:
-            out[path] = meta.split()[2]
+            mode, _, oid = meta.split()
+            out[path] = (mode, oid)
     return out
 
 
@@ -4655,11 +4656,25 @@ def _tool_version(root: Path, cmd: str | None, env: dict[str, str]) -> tuple[str
     return (text.strip(), False) if code == 0 else ('', True)
 
 
-def _read_text(root: Path, path: str) -> str | None:
+def _blob_text(root: Path, oid: str) -> str | None:
+    """The UTF-8 text of a blob, or None when its bytes are not UTF-8."""
+    result = subprocess.run(
+        ['git', '-C', str(root), 'cat-file', 'blob', oid],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise KitchenError(
+            f'git cat-file blob {oid}: {result.stderr.decode(errors="replace").strip()}'
+        )
     try:
-        return (root / path).read_text()
+        return result.stdout.decode()
     except UnicodeDecodeError:
         return None
+
+
+def _tracked_changes(root: Path) -> bool:
+    return bool(git(root, 'status', '--porcelain', '--untracked-files=no').strip())
 
 
 def formal_run(
@@ -4675,12 +4690,13 @@ def formal_run(
         )
     root = repo_root(inv.root)
     formal = formal_module()
-    if git(root, 'status', '--porcelain', '--untracked-files=no').strip():
+    if _tracked_changes(root):
         raise KitchenError(
             'formal run: uncommitted changes; a result describes a commit'
         )
     head = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').strip()
-    oids = tree_oids(root, head)
+    entries = tree_entries(root, head)
+    oids = {path: oid for path, (_, oid) in entries.items()}
     found = formal.problems(
         root,
         tracked(root, head),
@@ -4699,13 +4715,20 @@ def formal_run(
     for prop in plan:
         if ids and prop['id'] not in ids:
             continue
-        results.append(_run_property(root, formal, prop, head, oids, env, reason))
+        results.append(_run_property(root, formal, prop, head, entries, env, reason))
     return results
 
 
 def _run_property(
-    root: Path, formal, prop: dict, head: str, oids: dict[str, str], env, reason: str
+    root: Path,
+    formal,
+    prop: dict,
+    head: str,
+    entries: dict[str, tuple[str, str]],
+    env,
+    reason: str,
 ) -> dict:
+    oids = {path: oid for path, (_, oid) in entries.items()}
     files = sorted(oids, key=lambda f: f.encode())
 
     def expand(key: str) -> list[str]:
@@ -4713,6 +4736,12 @@ def _run_property(
         return [f for f in files if any(r.match(f) for r in regexes)]
 
     covers, spec = expand('covers'), expand('spec')
+    texts = {}
+    for path in sorted({*covers, *spec}):
+        if entries[path][0] not in ('160000', '120000'):
+            text = _blob_text(root, oids[path])
+            if text is not None:
+                texts[path] = text
     version, version_failed = _tool_version(root, prop.get('tool_version_cmd'), env)
     out_dir = state_dir(root) / 'formal' / prop['id']
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4728,11 +4757,6 @@ def _run_property(
                     'outcome': formal.control_outcome(control_code),
                 }
             )
-    texts = {}
-    for path in sorted({*covers, *spec}):
-        text = _read_text(root, path)
-        if text is not None:
-            texts[path] = text
     runtime = round(seconds, 3)
     budget = prop.get('budget_s')
     result = {
