@@ -14340,6 +14340,41 @@ esac
             self.stepped('001-u1', path, '# Changed\n')
             self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
 
+    def test_a_formal_skill_with_a_manifest_covers_what_the_manifest_names(self):
+        for path, text in FORMAL_FILES.items():
+            self.write(path, text)
+        self.write('docs/guide.md', '# Guide\n')
+        self.write(
+            '.agents/skills/formal-lease/SKILL.md',
+            '---\nname: formal-lease\n---\nCovers docs/guide.md.\n',
+        )
+        manifest = '.agents/skills/formal-lease/formal.toml'
+        self.write(manifest, FORMAL_MANIFEST)
+        self.commit('formal-lease')
+        due = '  .agents/skills/formal-lease: maintain-formal-verification-skill\n'
+        cases = [
+            ('covers', 'src/lease.rs', True),
+            ('spec', 'specs/lease.spock', True),
+            ('replay', 'src/conformance.rs', True),
+            ('cited by the prose only', 'docs/guide.md', False),
+        ]
+        for label, path, named in cases:
+            with self.subTest(label):
+                self.stepped('001-u1', path, f'# {label}\n')
+                out = self.run_sh('retro', str(self.store))
+                if named:
+                    self.assertTrue(out.endswith(self.MAINTAIN + due), out)
+                else:
+                    self.assertNotIn('maintenance', out)
+        with self.subTest('an unparsable manifest falls back to the prose'):
+            self.write(manifest, 'version = [\n')
+            self.commit('broken manifest')
+            self.stepped('001-u1', 'docs/guide.md', '# fallback\n')
+            out = self.run_sh('retro', str(self.store))
+            self.assertTrue(out.endswith(self.MAINTAIN + due), out)
+            self.stepped('001-u1', 'src/lease.rs', 'y\n')
+            self.assertNotIn('maintenance', self.run_sh('retro', str(self.store)))
+
     def test_a_step_that_changed_a_path_git_would_quote_still_counts(self):
         self.write('src/café.py', 'X = 1\n')
         self.write(

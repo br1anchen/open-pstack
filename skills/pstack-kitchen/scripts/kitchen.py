@@ -4513,7 +4513,8 @@ def cited_paths(root: Path, skill: str) -> list[str]:
 def maintenance(inv: Invocation, changed: list[str]) -> list[tuple[str, str]]:
     """(the repo's verification skill, the skill that keeps it in step with the code) for each `.agents/skills/verify-*` and `formal-*` whose
     covered code is among the changed paths. A verify-* skill covers the paths of the profiles whose `features` lie in it; a formal-* skill covers
-    the repo paths its documents name. A skill that names neither covers any change outside its own directory."""
+    the paths its `formal.toml` covers (`covers`, `spec`, `covered` and `replay` files) or, with no manifest that loads, the repo paths its documents
+    name. A skill that names neither covers any change outside its own directory."""
     root, kitchen, _ = open_kitchen(inv)
     due = []
     for pattern, maintainer in MAINTAINERS:
@@ -4530,6 +4531,11 @@ def maintenance(inv: Invocation, changed: list[str]) -> list[tuple[str, str]]:
                     any(matches(f, p.path_res) for f in outside for p in profiles)
                     if profiles
                     else bool(outside)
+                )
+            elif covered := formal_module().coverage(root).get(skill):
+                globs = [glob_regex(g) for g in covered['covers'] + covered['spec']]
+                touched = any(
+                    matches(f, globs) or f in covered['files'] for f in outside
                 )
             else:
                 cited = cited_paths(root, skill)
