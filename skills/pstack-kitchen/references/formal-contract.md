@@ -24,6 +24,7 @@ Nothing in this document is enforced until its unit lands.
 | Manifest validation | A2 `fv-manifest-validate` | implemented (`kitchen.py formal validate`, `doctor`) |
 | Covers from the manifest | A3 `fv-covers-from-manifest` | implemented (`maintenance`, `doctor`) |
 | `kitchen.py formal run` and the result file | A4 `fv-run-result` | implemented (`formal run`, `formal results`) |
+| Negative-control expectations (`expect_exit`, `expect_output`) | `fv-control-expect` | implemented (`formal validate`, `formal run`) |
 | Classify escalation and the land gate | A5 `fv-classify-land` | planned |
 
 ## Manifest: `formal.toml` v1
@@ -55,6 +56,8 @@ the skill is named by its directory. A manifest holds `version` and one or more
 | `[[property.negative_control]]` | 0..n | table | a check that must fail |
 | `.id` | yes | string | stable; joo flags a dropped id |
 | `.command` | yes | string | must exit nonzero (the minimum) |
+| `.expect_exit` | no | int 1 to 255, or a non-empty list of them | the exit codes that count as a rejection; `0` is refused, since a control that expects success is no control |
+| `.expect_output` | no | non-empty string, a Python regular expression | must be found (`re.search`, default flags) in the control's combined stdout and stderr |
 | `[property.bounds]` | no | table, name to int | the limits the check explored, such as holders or max grants |
 | `[property.floors]` | no | table, name to int | the declared minimum for each named bound; a bound below its floor is a validation problem |
 | `[[property.covered]]` | no | table | a covered file and what is checked in it |
@@ -76,7 +79,7 @@ the skill is named by its directory. A manifest holds `version` and one or more
 
 A `bug` model is the natural negative control: a `negative_control` may run it.
 
-A negative control's "exits nonzero" is the minimum. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`, so a fixture rejected earlier for another reason does not count; that pinning lives in the tool, not the manifest.
+A negative control's "exits nonzero" is the minimum. A control that names `expect_exit`, `expect_output` or both is `caught` only when every one it names holds, so a spec that no longer parses, a mutant that no longer builds or a crash reads `missed`, not `caught`. spock 0.13.0, for example, exits 12 when the invariant broke and 150 for a syntax error, so `expect_exit = 12` tells them apart. A Verus-style tool that always exits 1 is pinned by its output: `expect_output = "verification results:: \\d+ verified, [1-9]\\d* errors"`. A control with neither key is `caught` unconfirmed: any rejection counts. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`; that pinning lives in the tool, not the manifest.
 
 Example, for chenchess's `formal-daily-run-lease` skill (the registry in
 `tooling/scripts/promises.ts` at chenchess `12c90d79e`):
@@ -110,6 +113,7 @@ retained_tests = ["a_lease_from_before_a_reopen_is_fenced"]
 [[property.negative_control]]
 id = "before-fix"
 command = "spock check --model before_fix services/coach-engine/specs/daily_run_lease.spock"
+expect_exit = 12
 
 [[property.covered]]
 file = "services/coach-engine/src/daily_coaching/runs.rs"
@@ -273,7 +277,7 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
 | `covers_paths`, `spec_paths` | the expanded file lists, sorted bytewise, so joo does not expand globs |
 | `covers_hash`, `spec_hash` | hashes of those lists (below) |
 | `result` | `pass`, `fail`, `vacuous`, `error` or `timeout` |
-| `negative_controls` | `[{id, outcome}]`, `outcome` is `caught` or `missed`; ids are the manifest's; `[]` for none |
+| `negative_controls` | `[{id, outcome, exit}]`, `outcome` is `caught` or `missed`, `exit` the control's exit code as an integer (a signal death is negative); ids are the manifest's; `[]` for none. joo ignores unknown keys, so `exit` is additive to v1 |
 | `bounds` | `{name: int}`, the manifest's keys |
 | `models` | optional `[{name, outcome, violated?, bounds}]`, one per model the run checked (below) |
 | `assumptions` | `[{kind, path, line?}]`, `kind` is `assume`, `sorry`, `axiom`, `admit`, `external_body` or `trusted` |
@@ -318,16 +322,24 @@ no property has, `--at` and `--head`. Reads come from two places:
 - The `covers` and `spec` file lists, their oids and hashes, and the text
   scanned for `assumptions` come from the commit's tree. Symlinks and
   submodules are hashed but not scanned.
+- Files hidden from `git status` (`assume-unchanged`, `skip-worktree`) are
+  outside the clean check, so a run can change them without a refusal.
 - Untracked files are not checked, since a tool's ignored build output is
   needed there. A result is as reproducible as the tool's own inputs are
   tracked.
 - A property whose `command` or controls leave tracked changes gets no result:
   the run exits 1 with `formal run: <id> left uncommitted changes to tracked
-  files; no result written`. Results of earlier properties in the run stay.
+  files; no result written`. One that moves `HEAD` gets none either
+  (`formal run: <id> moved HEAD to <sha>; no result written`). Results of
+  earlier properties in the run stay.
+- The newest attempt is the only one that counts: before a property runs, the
+  run removes that property's existing `<head>.json`, so a run that is refused
+  or dies leaves no result at that head.
 
 - `command` runs with `bash -c` in the repo root, then every negative control
   runs the same way, whatever the command exited. The output of all of them is
-  in `<head>.log` beside the result.
+  in `<head>.log` beside the result, and each control's own output is also in
+  `<head>.<control-id>.log`.
 - `result` follows the exits. The kitchen sets no time limit: a manifest that
   wants one wraps its `command` in `timeout`, and exit 124, the `timeout(1)`
   convention, reads as `timeout`.
@@ -340,9 +352,16 @@ no property has, `--at` and `--head`. Reads come from two places:
   | 0 and some control `missed` | `vacuous` |
   | 0 and every control `caught` (or none) | `pass` |
 
-- A control's `outcome` is `missed` when it exits 0, 124, 126 or 127 (it did not
-  run to a rejection, so it proves nothing) and `caught` otherwise. Every
-  manifest control is listed, in manifest order, even when `command` failed.
+- A control's `outcome` is `caught` or `missed`; `exit` is its exit code, always.
+  Every manifest control is listed, in manifest order, even when `command`
+  failed.
+  - With `expect_exit` or `expect_output` set, it is `caught` only when every
+    one set holds: the exit is in `expect_exit`, and `re.search(expect_output,
+    output)` finds a match in the control's combined stdout and stderr (bytes
+    that do not decode are replaced), else `missed`.
+  - With neither, it is `missed` when it exits 0, 124, 126 or 127 (it did not
+    run to a rejection, so it proves nothing) or with a negative status (the
+    process was killed by a signal), and `caught` otherwise.
 - `tool_version` is the stripped stdout of `tool_version_cmd`; it is empty when
   the manifest has none or when the version command failed.
 - `bounds` is copied from the manifest, `{}` without one.
@@ -377,13 +396,8 @@ every result is `pass`, else 2. A second run at the same head replaces the file.
   "covers_hash": "<sha256 hex>",
   "spec_hash": "<sha256 hex>",
   "result": "pass",
-  "negative_controls": [{"id": "before-fix", "outcome": "caught"}],
+  "negative_controls": [{"id": "before-fix", "outcome": "caught", "exit": 12}],
   "bounds": {},
-  "models": [
-    {"name": "fixed", "outcome": "pass", "bounds": {"MAX_GRANTS": 4, "holders": 2}},
-    {"name": "deploy_overlap", "outcome": "pass", "bounds": {"MAX_GRANTS": 5, "holders": 2}},
-    {"name": "before_fix", "outcome": "fail", "violated": "no_stale_write", "bounds": {}}
-  ],
   "assumptions": [],
   "runtime_s": 1.4,
   "budget_s": 5,
@@ -410,7 +424,10 @@ every result is `pass`, else 2. A second run at the same head replaces the file.
   - a reduced bound, or a lowered or removed floor;
   - a changed `breaks`;
   - a model bound below its floor;
-  - a removed negative control, model, model invariant, replay, `covered`
+  - a removed negative control, or a control that drops `expect_exit` or
+    `expect_output`, which weakens it as a dropped id does (a control with
+    neither is `caught` unconfirmed);
+  - a removed model, model invariant, replay, `covered`
     function or `retained_tests` entry;
   - an added `assumptions` or `trusted_markers` entry;
   - `block` turned from true to false;
