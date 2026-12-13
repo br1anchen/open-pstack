@@ -1905,6 +1905,33 @@ def doctor(
         f'{len(formal_problems)} problems' if formal_problems else 'none or clean',
         formal_problems,
     )
+    # The manifest names no profile, so the kitchen has to list what it covers: every covered, replayed or spec file in a profile's paths, every
+    # spec and the manifest itself in [escalate].paths.
+    declared = {skill: c for skill, c in formal_module().coverage(root).items() if c}
+    unlisted = []
+    for c in declared.values():
+        manifest = c['manifest'][0]
+        specs = [glob_regex(g) for g in c['spec']]
+        globs = specs + [glob_regex(g) for g in c['covers']]
+        for f in files:
+            if matches(f, globs) or f in c['files']:
+                if not any(matches(f, p.path_res) for p in kitchen.profiles.values()):
+                    unlisted.append(f"{manifest}: {f}: in no profile's paths")
+            if matches(f, specs) and not matches(f, kitchen.escalate['paths']):
+                unlisted.append(f'{manifest}: {f}: not in [escalate].paths')
+        if not matches(manifest, kitchen.escalate['paths']):
+            unlisted.append(f'{manifest}: {manifest}: not in [escalate].paths')
+    unlisted.sort()
+    add(
+        'formal coverage',
+        'fail' if unlisted else 'ok',
+        f'{len(unlisted)} files the kitchen does not list'
+        if unlisted
+        else f'{len(declared)} manifests checked'
+        if declared
+        else 'no formal manifests',
+        unlisted,
+    )
     # Each command's program must exist where it runs: on PATH or in the repo,
     # or, for a wrapped profile, inside its wrap, asked once per wrap.
     missing, inside = [], {}

@@ -2723,6 +2723,7 @@ class DoctorTests(KitchenTests):
                 'fast gates': 'ok',
                 'features': 'ok',
                 'formal manifests': 'ok',
+                'formal coverage': 'ok',
                 'verification skill': 'warn',
                 'scratch setup': 'ok',
                 'verifier routine': 'ok',
@@ -2730,6 +2731,54 @@ class DoctorTests(KitchenTests):
                 'verifier escalated': 'ok',
             },
         )
+
+    def test_doctor_formal_coverage_names_what_the_kitchen_does_not_list(self):
+        manifest = '.agents/skills/formal-lease/formal.toml'
+        for path, text in FORMAL_FILES.items():
+            self.write(path, text)
+        self.write(manifest, FORMAL_MANIFEST)
+        listed = KITCHEN.replace(
+            '"src/**", "tests/**"', '"src/**", "tests/**", "specs/**"'
+        ).replace(
+            'paths = ["contracts/**"]\nmanifests',
+            f'paths = ["contracts/**", "specs/**", "{manifest}"]\nmanifests',
+        )
+        self.assertIn('specs/**', listed)
+        self.assertIn(manifest, listed)
+        cases = [
+            ('all listed', listed, 'ok', []),
+            (
+                'covered file in no profile',
+                listed.replace('"src/**", ', '"src/app.py", "src/conformance.rs", ', 1),
+                'fail',
+                [f"{manifest}: src/lease.rs: in no profile's paths"],
+            ),
+            (
+                'replay file in no profile',
+                listed.replace('"src/**", ', '"src/app.py", "src/lease.rs", ', 1),
+                'fail',
+                [f"{manifest}: src/conformance.rs: in no profile's paths"],
+            ),
+            (
+                'spec outside escalate',
+                listed.replace('"specs/**", "', '"', 1),
+                'fail',
+                [f'{manifest}: specs/lease.spock: not in [escalate].paths'],
+            ),
+            (
+                'manifest outside escalate',
+                listed.replace(f', "{manifest}"', ''),
+                'fail',
+                [f'{manifest}: {manifest}: not in [escalate].paths'],
+            ),
+        ]
+        for label, toml, status, items in cases:
+            with self.subTest(label):
+                self.write('.agents/kitchen.toml', toml)
+                code = 0 if status == 'ok' else 3
+                c = self.checks(code=code)['formal coverage']
+                self.assertEqual((c['status'], c['items']), (status, items))
+        self.assertEqual(c['status'], 'fail')
 
     def test_doctor_names_the_resolved_verifier_for_each_class(self):
         c = self.checks()
