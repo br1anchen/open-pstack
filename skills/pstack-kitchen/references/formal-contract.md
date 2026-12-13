@@ -214,24 +214,32 @@ treats every result as stale.
   key.
 - joo's run manifest records the result paths and their hashes, so a resumed
   review is deterministic.
-- joo diffs each manifest at base and head, and flags weakened statements or
-  spec, reduced bounds, removed negative controls or models, and new
-  `subsumes_tests` entries.
+- joo diffs each manifest at base and head, and flags any change that removes or
+  weakens a guarantee:
+  - a weakened `statement` or spec;
+  - a reduced bound;
+  - a removed negative control, model, model invariant, replay, `covered`
+    function or `retained_tests` entry;
+  - an added `assumptions` or `trusted_markers` entry;
+  - `block` turned from true to false;
+  - a new `subsumes_tests` entry.
 
 ## Escalation (A5)
 
 `classify` escalates a unit when it:
 
 - changes a manifest or a spec file;
-- removes a property, a negative control or a model;
+- removes or weakens anything the judge's manifest-diff list above names;
 - reduces a bound;
 - adds a `trusted_markers` string in covers or spec (it blocks instead when the
   property sets `block = true`);
 - changes covered code.
 
-`land-check` refuses a unit that changes covered code, a spec file or a manifest
-unless a `pass` result exists whose `covers_hash`, `spec_hash` and
-`manifest_hash` all match the landing head.
+`land-check` works per property. For every property whose covered code, spec or
+manifest entry the unit changes, it needs a `pass` result for that property
+whose `covers_hash`, `spec_hash` and `manifest_hash` all match the landing head.
+A property the unit removes, or whose manifest it deletes, needs no result. Its
+removal escalates, and the judge reviews it.
 
 ## Time budgets
 
