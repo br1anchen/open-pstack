@@ -14777,6 +14777,40 @@ class FormalManifestTests(KitchenTests):
             [f'{other}: property[0].id: duplicate id lease-fencing'],
         )
 
+    def test_formal_manifest_validate_with_none_is_ok(self):
+        self.assertEqual(
+            self.run_kitchen('formal', 'validate').strip(), 'ok: no formal manifests'
+        )
+
+    def test_formal_manifest_validate_clean_and_broken(self):
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.commit('manifest')
+        self.assertEqual(
+            self.run_kitchen('formal', 'validate').strip(),
+            'ok: 1 properties in 1 manifests',
+        )
+        self.assertEqual(self.doctor_check('formal manifests')['status'], 'ok')
+        self.write(self.MANIFEST, FORMAL_MANIFEST.replace('version = 1', 'version = 2'))
+        self.assertEqual(
+            self.run_kitchen('formal', 'validate', code=1).strip(),
+            f'formal: {self.MANIFEST}: version: expected 1',
+        )
+        check = self.doctor_check('formal manifests')
+        self.assertEqual(check['status'], 'fail')
+        self.assertEqual(check['items'], [f'{self.MANIFEST}: version: expected 1'])
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.assertEqual(self.doctor_check('formal manifests')['status'], 'ok')
+
+    def test_formal_manifest_list_prints_each_property(self):
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.commit('manifest')
+        self.assertEqual(
+            self.run_kitchen('formal', 'list').strip(),
+            f'lease-fencing  spock  model-check  fast  {self.MANIFEST}',
+        )
+        rows = self.data('formal', 'list')
+        self.assertEqual([r['id'] for r in rows], ['lease-fencing'])
+
     def test_formal_manifest_does_not_import_outside_the_standard_library(self):
         tree = (script.with_name('formal.py')).read_text()
         imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))

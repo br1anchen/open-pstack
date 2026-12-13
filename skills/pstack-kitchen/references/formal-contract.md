@@ -21,7 +21,7 @@ Nothing in this document is enforced until its unit lands.
 
 | Part | Unit | State |
 | --- | --- | --- |
-| Manifest validation | A2 `fv-manifest-validate` | planned |
+| Manifest validation | A2 `fv-manifest-validate` | implemented (`kitchen.py formal validate`, `doctor`) |
 | Covers from the manifest | A3 `fv-covers-from-manifest` | planned |
 | `kitchen.py formal run` and the result file | A4 `fv-run-result` | planned |
 | Classify escalation and the land gate | A5 `fv-classify-land` | planned |

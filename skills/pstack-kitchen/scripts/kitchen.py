@@ -1896,6 +1896,13 @@ def doctor(
             f'{len(overlays)} overlays: {len(problems)} problems, {len(dead)} unmatched globs',
             problems + dead,
         )
+    formal_problems = formal_module().problems(root, files)
+    add(
+        'formal manifests',
+        'fail' if formal_problems else 'ok',
+        f'{len(formal_problems)} problems' if formal_problems else 'none or clean',
+        formal_problems,
+    )
     # Each command's program must exist where it runs: on PATH or in the repo,
     # or, for a wrapped profile, inside its wrap, asked once per wrap.
     missing, inside = [], {}
@@ -5285,6 +5292,10 @@ def build_parser() -> argparse.ArgumentParser:
         'review', help='the parts of one playbook that changed since they were reviewed'
     )
     pbr.add_argument('name')
+    fm = sub.add_parser(
+        'formal', help='list and validate formal verification manifests'
+    )
+    fm.add_argument('formal_cmd', choices=['list', 'validate'])
     cx = sub.add_parser(
         'context', help="move sections of a repo's Markdown into new modules"
     )
@@ -5485,6 +5496,30 @@ def main(argv: list[str] | None = None) -> int:
                 print(warning, file=sys.stderr)
             emit(r.as_dict(), args.json, r.text())
             return 0
+        if args.cmd == 'formal':
+            formal = formal_module()
+            if args.formal_cmd == 'list':
+                rows = formal.properties(root)
+                emit(
+                    rows,
+                    args.json,
+                    '\n'.join(
+                        f'{r["id"]}  {r["tool"]}  {r["kind"]}  {r["tier"]}  {r["manifest"]}'
+                        for r in rows
+                    ),
+                )
+                return 0
+            found = formal.problems(root, tracked(root, None))
+            n_manifests = len(formal.manifests(root))
+            n_props = len(formal.properties(root))
+            if not n_manifests:
+                text = 'ok: no formal manifests'
+            elif not found:
+                text = f'ok: {n_props} properties in {n_manifests} manifests'
+            else:
+                text = '\n'.join(f'formal: {p}' for p in found)
+            emit({'ok': not found, 'problems': found}, args.json, text)
+            return 1 if found else 0
         if args.cmd == 'checkout':
             record_checkout(inv, args.file)
             return 0
