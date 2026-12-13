@@ -1896,7 +1896,9 @@ def doctor(
             f'{len(overlays)} overlays: {len(problems)} problems, {len(dead)} unmatched globs',
             problems + dead,
         )
-    formal_problems = formal_module().problems(root, files)
+    formal_problems = formal_module().problems(
+        root, files, lambda glob, path: bool(glob_regex(glob).match(path))
+    )
     add(
         'formal manifests',
         'fail' if formal_problems else 'ok',
@@ -5509,7 +5511,11 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 )
                 return 0
-            found = formal.problems(root, tracked(root, None))
+            found = formal.problems(
+                root,
+                tracked(root, None),
+                lambda glob, path: bool(glob_regex(glob).match(path)),
+            )
             n_manifests = len(formal.manifests(root))
             n_props = len(formal.properties(root))
             if not n_manifests:

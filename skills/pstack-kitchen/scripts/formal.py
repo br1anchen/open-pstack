@@ -1,11 +1,13 @@
 """Validate and list the formal-verification manifests (`formal.toml` v1).
 
 The contract is skills/pstack-kitchen/references/formal-contract.md. This
-module is stdlib-only and standalone: kitchen.py loads it by path.
+module is stdlib-only and standalone: kitchen.py loads it by path and hands
+`problems` its glob matcher, so there is one glob dialect.
 """
 
 import re
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 KEBAB = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
@@ -38,23 +40,6 @@ PROPERTY_KEYS = {
 }
 
 
-def glob_regex(pattern: str) -> re.Pattern:
-    # Copied from kitchen.py glob_regex so this module stays standalone.
-    out, i = '', 0
-    while i < len(pattern):
-        if pattern.startswith('**/', i):
-            out, i = out + '(?:.*/)?', i + 3
-        elif pattern.startswith('**', i):
-            out, i = out + '.*', i + 2
-        elif pattern[i] == '*':
-            out, i = out + '[^/]*', i + 1
-        elif pattern[i] == '?':
-            out, i = out + '[^/]', i + 1
-        else:
-            out, i = out + re.escape(pattern[i]), i + 1
-    return re.compile(out + r'\Z')
-
-
 def manifests(root: Path) -> list[Path]:
     return sorted(root.glob('.agents/skills/formal-*/formal.toml'))
 
@@ -76,9 +61,10 @@ def _is_number(v) -> bool:
 
 
 class _Check:
-    def __init__(self, rel: str, tracked: list[str]):
+    def __init__(self, rel: str, tracked: list[str], match: Callable[[str, str], bool]):
         self.rel = rel
         self.tracked = tracked
+        self.match = match
         self.out: list[str] = []
 
     def add(self, where: str, what: str):
@@ -126,8 +112,7 @@ class _Check:
         return [(f'{name}[{i}]', t) for i, t in enumerate(v)]
 
     def tracked_match(self, where: str, glob: str) -> None:
-        rx = glob_regex(glob)
-        if not any(rx.match(p) for p in self.tracked):
+        if not any(self.match(glob, p) for p in self.tracked):
             self.add(where, f'matches no tracked file: {glob}')
 
     def globs(self, where: str, table: dict, key: str) -> None:
@@ -220,7 +205,9 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
             c.tracked_match(f'{w}.file', t['file'])
 
 
-def problems(root: Path, tracked: list[str]) -> list[str]:
+def problems(
+    root: Path, tracked: list[str], match: Callable[[str, str], bool]
+) -> list[str]:
     out: list[str] = []
     ids: set[str] = set()
     for path in manifests(root):
@@ -228,7 +215,7 @@ def problems(root: Path, tracked: list[str]) -> list[str]:
         if data is None:
             out.append(f'{rel}: parse error: {error}')
             continue
-        c = _Check(rel, tracked)
+        c = _Check(rel, tracked, match)
         c.unknown('', data, ('version', 'property'))
         version = data.get('version')
         if type(version) is not int or version != 1:

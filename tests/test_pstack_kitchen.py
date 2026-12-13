@@ -14749,7 +14749,11 @@ class FormalManifestTests(KitchenTests):
 
     def problems(self):
         files = self.git('ls-files', '--cached', '--others', '--exclude-standard')
-        return self.formal.problems(self.repo, files.splitlines())
+        return self.formal.problems(
+            self.repo,
+            files.splitlines(),
+            lambda glob, path: bool(kitchen.glob_regex(glob).match(path)),
+        )
 
     def test_formal_manifest_valid_has_no_problems(self):
         self.write(self.MANIFEST, FORMAL_MANIFEST)
@@ -14832,7 +14836,8 @@ class FormalManifestTests(KitchenTests):
     def test_formal_manifest_does_not_import_outside_the_standard_library(self):
         tree = (script.with_name('formal.py')).read_text()
         imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))
-        self.assertLessEqual(imports, {'re', 'tomllib', 'pathlib'})
+        self.assertLessEqual(imports, {'re', 'tomllib', 'pathlib', 'collections'})
+        self.assertNotIn('def glob_regex', tree)
 
 
 class SubagentKitchenTests(KitchenScriptTests):
