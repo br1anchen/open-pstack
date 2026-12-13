@@ -4438,6 +4438,34 @@ def manifests(inv: Invocation, paths: list[str]) -> list[str]:
     return [x for x in paths if x and matches(x, kitchen.escalate['manifests'])]
 
 
+def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, list]:
+    """What a Scope or the working tree does to the formal properties on disk, where there is no revision pair to fingerprint: for each property a
+    changed path matches under `covers` or `spec`, its first such path (`touched`, `changed: ['scope']`), and `problems` for each manifest that
+    does not validate, whose properties are not read."""
+    formal = formal_module()
+    manifests = [m.relative_to(root).as_posix() for m in formal.manifests(root)]
+    if not manifests:
+        return {'touched': [], 'problems': []}
+    found = formal.problems(
+        root, files, lambda glob, path: bool(glob_regex(glob).match(path))
+    )
+    broken = [m for m in manifests if any(p.startswith(f'{m}:') for p in found)]
+    touched = []
+    for prop in formal.plan(root):
+        if prop['manifest'] in broken:
+            continue
+        regexes = [glob_regex(g) for g in [*prop['covers'], *prop['spec']]]
+        hit = next((c for c in changed if any(r.match(c) for r in regexes)), None)
+        if hit:
+            touched.append(
+                {'id': prop['id'], 'removed': False, 'changed': ['scope'], 'path': hit}
+            )
+    return {
+        'touched': touched,
+        'problems': [f'manifest {m} does not validate' for m in broken],
+    }
+
+
 def classify_change(
     inv: Invocation,
     base: str | None = None,
@@ -4451,7 +4479,28 @@ def classify_change(
     engine, warnings. A Scope path under a `bookkeeping` directory (the run's store) is outside the change, wherever that directory lives."""
     root, kitchen, _ = open_kitchen(inv)
     change = changes(root, inv.at, paths, working_tree, base, head, bookkeeping)
-    r = classify(kitchen, change.files, change.outside, list(escalate))
+    formal = {'touched': [], 'new_markers': []}
+    reasons = list(escalate)
+    if paths or working_tree:
+        scope = formal_scope(
+            root, tracked(root, inv.at), [path for path, _, _ in change.files]
+        )
+        formal['touched'] = scope['touched']
+        reasons += [
+            f'formal: {t["id"]} scope covers {t["path"]}' for t in scope['touched']
+        ]
+        reasons += [f'formal: {p}' for p in scope['problems']]
+    else:
+        head_rev = head or 'HEAD'
+        forked = git(root, 'merge-base', base or '', head_rev, check=False).strip()
+        ranged = formal_range(root, forked or base or '', head_rev)
+        formal['touched'], formal['new_markers'] = (
+            ranged['touched'],
+            ranged['new_markers'],
+        )
+        reasons += ranged['reasons']
+    r = classify(kitchen, change.files, change.outside, list(dict.fromkeys(reasons)))
+    r['formal'] = formal
     r['review_engine'] = kitchen.review['engine']
     if kitchen.generated:
         r['warnings'] = generated_warnings(

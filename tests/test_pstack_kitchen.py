@@ -15309,7 +15309,7 @@ FORMAL_OTHER = textwrap.dedent("""\
     """)
 
 
-class FormalClassifyTests(KitchenTests):
+class FormalClassifyFixture(KitchenTests):
     MANIFEST = '.agents/skills/formal-lease/formal.toml'
 
     def setUp(self):
@@ -15341,6 +15341,8 @@ class FormalClassifyTests(KitchenTests):
             for h in kitchen.formal_new_markers(self.repo, base, head, pid)
         ]
 
+
+class FormalClassifyTests(FormalClassifyFixture):
     def test_formal_classify_touched_names_what_changed(self):
         def touch(files):
             return self.touched(self.start, self.change(files))
@@ -15532,6 +15534,183 @@ class FormalClassifyTests(KitchenTests):
         self.write('specs/lease.spock', 'assume(b)\n')
         later = self.commit('spec marker')
         self.assertEqual(self.hits(head, later), [('assume', 'specs/lease.spock', 1)])
+
+
+class FormalClassifyCliTests(FormalClassifyFixture):
+    """The `classify` command over the same repo: the reasons a change to a formal property escalates with."""
+
+    def formal_reasons(self, data):
+        return [x for x in data['escalate'] if x.startswith('formal:')]
+
+    def ranged(self, files, base=None):
+        head = self.change(files)
+        return self.data('classify', '--base', base or self.start, '--head', head)
+
+    def test_formal_classify_range_reasons(self):
+        manifest = (self.repo / self.MANIFEST).read_text()
+        marked = manifest.replace(
+            'trusted_markers = []', 'trusted_markers = ["assume("]'
+        )
+        rows = [
+            (
+                {'src/lease.rs': 'y\n'},
+                ['formal: lease-fencing covered code changed'],
+            ),
+            (
+                {'specs/lease.spock': 'y\n'},
+                ['formal: lease-fencing spec changed'],
+            ),
+            (
+                {self.MANIFEST: manifest.replace('rises', 'climbs')},
+                [
+                    'formal: lease-fencing manifest changed',
+                    'formal: other manifest changed',
+                ],
+            ),
+            (
+                {self.MANIFEST: manifest.split('[[property]]\nid = "other"')[0]},
+                [
+                    'formal: lease-fencing manifest changed',
+                    'formal: other removed',
+                ],
+            ),
+            ({'src/app.py': 'y = 2\n'}, []),
+        ]
+        for files, want in rows:
+            with self.subTest(files=list(files)):
+                self.git('reset', '-q', '--hard', self.start)
+                data = self.ranged(files)
+                self.assertEqual(self.formal_reasons(data), want)
+                if want:
+                    self.assertEqual(data['risk'], 'escalated')
+        with self.subTest('new trusted marker'):
+            self.git('reset', '-q', '--hard', self.start)
+            self.write(self.MANIFEST, marked)
+            base = self.commit('markers named')
+            data = self.ranged({'src/lease.rs': 'x\nassume(a)\n'}, base)
+            self.assertEqual(
+                self.formal_reasons(data),
+                [
+                    'formal: lease-fencing covered code changed',
+                    'formal: lease-fencing new trusted marker assume at src/lease.rs:2',
+                ],
+            )
+            self.assertEqual(
+                data['formal']['new_markers'],
+                [
+                    {
+                        'id': 'lease-fencing',
+                        'kind': 'assume',
+                        'path': 'src/lease.rs',
+                        'line': 2,
+                        'block': False,
+                    }
+                ],
+            )
+        with self.subTest('a marker under block says land-check refuses'):
+            self.write(self.MANIFEST, marked.replace('block = false', 'block = true'))
+            base = self.commit('block')
+            data = self.ranged({'src/lease.rs': 'x\nassume(a)\nassume(b)\n'}, base)
+            self.assertIn(
+                'formal: lease-fencing new trusted marker assume at src/lease.rs:3 (block = true: land-check refuses)',
+                data['escalate'],
+            )
+            self.assertTrue(data['formal']['new_markers'][-1]['block'])
+        with self.subTest('a marker line that only moved'):
+            self.write('src/lease.rs', 'assume(a)\nx\n')
+            base = self.commit('marked')
+            data = self.ranged({'src/lease.rs': 'x\nassume(a)\n'}, base)
+            self.assertEqual(
+                self.formal_reasons(data),
+                ['formal: lease-fencing covered code changed'],
+            )
+            self.assertEqual(data['formal']['new_markers'], [])
+
+    def test_formal_classify_range_names_a_manifest_that_does_not_parse(self):
+        self.write(self.MANIFEST, 'version = [\n')
+        base = self.commit('broken')
+        data = self.ranged({self.MANIFEST: FORMAL_MANIFEST}, base)
+        self.assertIn(
+            f'formal: manifest {self.MANIFEST} does not parse at {base[:12]}',
+            self.formal_reasons(data),
+        )
+        self.assertEqual(data['risk'], 'escalated')
+
+    def test_formal_classify_range_starts_at_the_merge_base(self):
+        trunk_default = self.git('rev-parse', '--abbrev-ref', 'HEAD')
+        manifest = (self.repo / self.MANIFEST).read_text()
+        self.git('checkout', '-q', '-b', 'trunk')
+        self.write(self.MANIFEST, manifest.replace('rises', 'climbs'))
+        trunk = self.commit('trunk edits the manifest')
+        self.git('checkout', '-q', '-b', 'unit', self.start)
+        unit = self.change({'src/app.py': 'y = 2\n'})
+        data = self.data('classify', '--base', trunk, '--head', unit)
+        self.assertEqual(self.formal_reasons(data), [])
+        self.assertEqual(data['formal'], {'touched': [], 'new_markers': []})
+        self.git('checkout', '-q', trunk_default)
+
+    def test_formal_classify_scope_covers(self):
+        self.write(
+            self.MANIFEST,
+            FORMAL_MANIFEST.replace('["src/lease.rs"]', '["src/gen/**"]', 1),
+        )
+        self.write('src/gen/a.rs', 'x\n')
+        self.commit('generated covers')
+
+        def scoped(*args, code=0):
+            return self.data('classify', *args, code=code)
+
+        rows = [
+            (['--paths', 'src/gen/a.rs'], 'src/gen/a.rs'),
+            (['--paths', 'specs/lease.spock'], 'specs/lease.spock'),
+            (['--paths', 'src/gen/new/**'], 'src/gen/new/x'),
+        ]
+        for args, path in rows:
+            with self.subTest(args=args):
+                data = scoped(*args)
+                self.assertIn(
+                    f'formal: lease-fencing scope covers {path}', data['escalate']
+                )
+                self.assertEqual(data['risk'], 'escalated')
+                self.assertEqual(data['formal']['touched'][0]['path'], path)
+        with self.subTest('a Scope outside covers and spec'):
+            self.assertEqual(self.formal_reasons(scoped('--paths', 'src/app.py')), [])
+        with self.subTest('working tree'):
+            self.write('src/gen/a.rs', 'y\n')
+            data = scoped('--working-tree')
+            self.assertEqual(
+                self.formal_reasons(data),
+                ['formal: lease-fencing scope covers src/gen/a.rs'],
+            )
+            self.assertEqual(data['risk'], 'escalated')
+
+    def test_formal_classify_scope_with_a_manifest_that_does_not_validate(self):
+        for name, text in [
+            ('does not parse', 'version = [\n'),
+            ('misses a field', FORMAL_MANIFEST.replace('tool = "spock"\n', '', 1)),
+        ]:
+            with self.subTest(name):
+                self.write(self.MANIFEST, text)
+                out = self.run_kitchen('classify', '--paths', 'src/lease.rs')
+                self.assertNotIn('Traceback', out)
+                self.assertIn(
+                    f'escalate: formal: manifest {self.MANIFEST} does not validate', out
+                )
+                self.assertNotIn('scope covers', out)
+
+
+class FormalClassifyWithoutManifestTests(KitchenTests):
+    def test_formal_classify_a_repo_with_no_manifest_prints_what_it_printed(self):
+        head = self.change({'src/app.py': 'def main():\n    return 2\n'})
+        out = self.run_kitchen('classify', '--base', self.base, '--head', head)
+        self.assertEqual(
+            out,
+            'risk: routine\nprofiles: app\ndiff_lines: 2\nverify: batch by routine verifier\nsample: 0.2\n',
+        )
+        self.assertEqual(
+            self.data('classify', '--base', self.base, '--head', head)['formal'],
+            {'touched': [], 'new_markers': []},
+        )
 
 
 class FormalRunCommandTests(KitchenTests):
