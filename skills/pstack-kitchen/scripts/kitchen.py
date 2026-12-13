@@ -4744,6 +4744,8 @@ def _run_property(
     log_path = out_dir / f'{head}.log'
     # The newest attempt is the only one that counts: a run that ends in a refusal or dies leaves no result.
     (out_dir / f'{head}.json').unlink(missing_ok=True)
+    for stale in out_dir.glob(f'{head}.*.log'):
+        stale.unlink()
     with open(log_path, 'wb') as log:
         code, seconds, _ = _timed(root, prop['command'], log, env)
         controls = []

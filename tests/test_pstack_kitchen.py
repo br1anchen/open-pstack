@@ -15541,12 +15541,14 @@ class FormalRunCommandTests(KitchenTests):
         )
 
     def test_formal_run_covered_gitlink_is_hashed_and_the_run_writes_a_result(self):
+        # A scan that read the gitlink would find the commit sha its index entry holds.
+        gitlink_sha = self.git('rev-parse', 'HEAD')
         self.write(
             self.MANIFEST,
             self.manifest(
                 extra=[
                     ('covers = ["src/lease.rs"]', 'covers = ["src/*", "vendor/*"]'),
-                    ('trusted_markers = []', 'trusted_markers = ["x"]'),
+                    ('trusted_markers = []', f'trusted_markers = ["{gitlink_sha}"]'),
                 ]
             ),
         )
@@ -15556,7 +15558,7 @@ class FormalRunCommandTests(KitchenTests):
             'update-index',
             '--add',
             '--cacheinfo',
-            f'160000,{self.git("rev-parse", "HEAD")},vendor/sub',
+            f'160000,{gitlink_sha},vendor/sub',
         )
         self.git('commit', '-q', '-m', 'gitlink')
         (self.repo / 'vendor/sub').mkdir(parents=True)
@@ -15596,6 +15598,16 @@ class FormalRunCommandTests(KitchenTests):
         self.run_kitchen('formal', 'run', code=1)
         self.assertFalse(self.result_path(head).exists())
         self.assertEqual(self.run_kitchen('formal', 'results'), '')
+
+    def test_formal_run_a_new_attempt_removes_per_control_logs_it_did_not_write(self):
+        head = self.committed(controls=['tools/exitwith 1'])
+        out_dir = self.statedir() / 'formal' / 'lease-fencing'
+        out_dir.mkdir(parents=True)
+        stale = out_dir / f'{head}.zz.log'
+        stale.write_text('old')
+        self.run_kitchen('formal', 'run')
+        self.assertFalse(stale.exists())
+        self.assertTrue((out_dir / f'{head}.log').is_file())
 
     def test_formal_run_a_run_that_moves_head_writes_no_result(self):
         self.write(
