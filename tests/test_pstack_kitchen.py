@@ -15143,6 +15143,258 @@ class FormalRunTests(KitchenTests):
         self.assertEqual(self.formal.markers({'f': 'x\n'}, []), [])
 
 
+FORMAL_TOOLS = {
+    'tools/ok': '#!/bin/sh\nexit 0\n',
+    'tools/reject': '#!/bin/sh\nexit 1\n',
+    'tools/exitwith': '#!/bin/sh\nexit "$1"\n',
+    'tools/version': "#!/bin/sh\necho '  spock 1.2  '\n",
+}
+
+
+class FormalRunCommandTests(KitchenTests):
+    MANIFEST = '.agents/skills/formal-lease/formal.toml'
+
+    def setUp(self):
+        super().setUp()
+        for path, text in FORMAL_FILES.items():
+            self.write(path, text)
+        for path, text in FORMAL_TOOLS.items():
+            self.write(path, text)
+            (self.repo / path).chmod(0o755)
+
+    def manifest(
+        self,
+        command='tools/ok',
+        controls=('tools/reject',),
+        version='tools/version',
+        extra=(),
+    ):
+        text = FORMAL_MANIFEST.replace('spock test specs', command, 1)
+        text = text.replace(
+            'tool_version_cmd = "spock --version"', f'tool_version_cmd = "{version}"', 1
+        )
+        block = textwrap.dedent("""\
+            [[property.negative_control]]
+            id = "before-fix"
+            command = "spock check --model before_fix specs/lease.spock"
+            """)
+        self.assertIn(block, text)
+        blocks = ''.join(
+            f'[[property.negative_control]]\nid = "c{i}"\ncommand = "{c}"\n\n'
+            for i, c in enumerate(controls)
+        )
+        text = text.replace(block + '\n', blocks, 1)
+        for old, new in extra:
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        return text
+
+    def committed(self, **kw):
+        self.write(self.MANIFEST, self.manifest(**kw))
+        return self.commit('formal')
+
+    def statedir(self):
+        return Path(self.run_kitchen('statedir').strip())
+
+    def result_path(self, head):
+        return self.statedir() / 'formal' / 'lease-fencing' / f'{head}.json'
+
+    def written(self, head):
+        return json.loads(self.result_path(head).read_text())
+
+    def test_formal_run_result_follows_the_exits(self):
+        rows = [
+            ('0', ['1'], 'pass', ['caught'], 0),
+            ('1', ['1'], 'fail', ['caught'], 2),
+            ('0', ['0'], 'vacuous', ['missed'], 2),
+            ('124', ['1'], 'timeout', ['caught'], 2),
+            ('127', ['1'], 'error', ['caught'], 2),
+            ('126', ['1'], 'error', ['caught'], 2),
+            ('0', ['127'], 'vacuous', ['missed'], 2),
+            ('0', ['124'], 'vacuous', ['missed'], 2),
+            ('1', ['0', '1'], 'fail', ['missed', 'caught'], 2),
+            ('0', [], 'pass', [], 0),
+        ]
+        for command, controls, result, outcomes, code in rows:
+            with self.subTest(command=command, controls=controls):
+                head = self.committed(
+                    command=f'tools/exitwith {command}',
+                    controls=[f'tools/exitwith {c}' for c in controls],
+                )
+                self.run_kitchen('formal', 'run', code=code)
+                found = self.written(head)
+                self.assertEqual(found['result'], result)
+                self.assertEqual(
+                    found['negative_controls'],
+                    [{'id': f'c{i}', 'outcome': o} for i, o in enumerate(outcomes)],
+                )
+
+    def test_formal_run_writes_the_contract_fields(self):
+        head = self.committed()
+        out = self.run_kitchen('formal', 'run')
+        path = self.result_path(head)
+        self.assertRegex(
+            out.strip(),
+            rf'^formal: lease-fencing pass [0-9.]+s \(budget 5s\) {re.escape(str(path))}$',
+        )
+        found = self.written(head)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        tree = {}
+        for line in self.git('ls-tree', '-r', 'HEAD').splitlines():
+            meta, name = line.split('\t')
+            tree[name] = meta.split()[2]
+
+        def digest(names):
+            lines = ''.join(f'{n}\0{tree[n]}\n' for n in sorted(names))
+            return hashlib.sha256(lines.encode()).hexdigest()
+
+        self.assertEqual(found['schema'], 'open-pstack.formal-result/1')
+        self.assertEqual(found['commit'], head)
+        self.assertEqual(found['property_id'], 'lease-fencing')
+        self.assertEqual(found['tool'], 'spock')
+        self.assertEqual(found['command'], 'tools/ok')
+        self.assertEqual(found['manifest_path'], self.MANIFEST)
+        self.assertEqual(
+            found['manifest_hash'], self.git('rev-parse', f'HEAD:{self.MANIFEST}')
+        )
+        self.assertEqual(found['covers_paths'], ['src/lease.rs'])
+        self.assertEqual(found['spec_paths'], ['specs/lease.spock'])
+        self.assertEqual(found['covers_hash'], digest(['src/lease.rs']))
+        self.assertEqual(found['spec_hash'], digest(['specs/lease.spock']))
+        self.assertEqual(found['bounds'], {'holders': 2})
+        self.assertEqual(found['assumptions'], [])
+        self.assertEqual(found['budget_s'], 5)
+        self.assertEqual(found['over_budget_reason'], '')
+        self.assertIsInstance(found['runtime_s'], float)
+        self.assertNotIn('models', found)
+        self.assertNotIn('counterexample', found)
+        raw = self.result_path(head).read_text()
+        self.assertTrue(raw.endswith('}\n'))
+        self.assertEqual(raw, json.dumps(found, indent=2, sort_keys=True) + '\n')
+        log = self.statedir() / 'formal' / 'lease-fencing' / f'{head}.log'
+        self.assertIn('$ tools/ok\n', log.read_text())
+        self.assertIn('$ tools/reject\n', log.read_text())
+
+    def test_formal_run_tool_version_is_the_stripped_stdout(self):
+        head = self.committed()
+        self.run_kitchen('formal', 'run')
+        self.assertEqual(self.written(head)['tool_version'], 'spock 1.2')
+
+    def test_formal_run_failed_version_command_is_an_error(self):
+        head = self.committed(version='tools/exitwith 3')
+        self.run_kitchen('formal', 'run', code=2)
+        found = self.written(head)
+        self.assertEqual(found['result'], 'error')
+        self.assertEqual(found['tool_version'], '')
+
+    def test_formal_run_no_version_command_gives_an_empty_version(self):
+        self.write(
+            self.MANIFEST,
+            self.manifest(extra=[('tool_version_cmd = "tools/version"\n', '')]),
+        )
+        head = self.commit('formal')
+        self.run_kitchen('formal', 'run')
+        found = self.written(head)
+        self.assertEqual(found['tool_version'], '')
+        self.assertEqual(found['result'], 'pass')
+
+    def test_formal_run_trusted_marker_in_a_spec_file_is_an_assumption(self):
+        self.write('specs/lease.spock', 'x\nassume(token > 0)\n')
+        head = self.committed(
+            extra=[('trusted_markers = []', 'trusted_markers = ["assume("]')]
+        )
+        self.run_kitchen('formal', 'run')
+        self.assertEqual(
+            self.written(head)['assumptions'],
+            [{'kind': 'assume', 'path': 'specs/lease.spock', 'line': 2}],
+        )
+
+    def test_formal_run_over_budget_needs_a_reason(self):
+        head = self.committed(extra=[('budget_s = 5', 'budget_s = 0.000001')])
+        out = self.run_kitchen('formal', 'run')
+        self.assertIn(
+            'formal: lease-fencing over target with no --over-budget-reason', out
+        )
+        self.assertEqual(self.written(head)['over_budget_reason'], '')
+        out = self.run_kitchen('formal', 'run', '--over-budget-reason', 'cold cache')
+        self.assertNotIn('over target', out)
+        self.assertEqual(self.written(head)['over_budget_reason'], 'cold cache')
+
+    def test_formal_run_refuses_uncommitted_changes(self):
+        self.committed()
+        self.write('src/lease.rs', 'changed\n')
+        out = self.run_kitchen('formal', 'run', code=1)
+        self.assertIn(
+            'formal run: uncommitted changes; a result describes a commit', out
+        )
+        self.assertFalse((self.statedir() / 'formal').exists())
+
+    def test_formal_run_refuses_an_unknown_id(self):
+        self.committed()
+        out = self.run_kitchen('formal', 'run', '--id', 'nope', code=1)
+        self.assertIn('no property nope', out)
+        self.assertFalse((self.statedir() / 'formal').exists())
+
+    def test_formal_run_refuses_a_manifest_with_problems(self):
+        self.write(
+            self.MANIFEST, self.manifest().replace('version = 1', 'version = 2', 1)
+        )
+        self.commit('formal')
+        out = self.run_kitchen('formal', 'run', code=1)
+        self.assertIn(f'formal: {self.MANIFEST}: version: expected 1', out)
+        self.assertFalse((self.statedir() / 'formal').exists())
+
+    def test_formal_run_refuses_a_manifest_that_is_not_committed(self):
+        self.commit('tools')
+        self.write(self.MANIFEST, self.manifest())
+        out = self.run_kitchen('formal', 'run', code=1)
+        self.assertIn(f'formal run: {self.MANIFEST} is not in commit', out)
+        self.assertFalse((self.statedir() / 'formal').exists())
+
+    def test_formal_run_id_runs_only_that_property(self):
+        other = '.agents/skills/formal-other/formal.toml'
+        self.write(self.MANIFEST, self.manifest())
+        self.write(other, self.manifest().replace('lease-fencing', 'other-fencing', 1))
+        head = self.commit('formal')
+        rows = self.data('formal', 'run', '--id', 'other-fencing')
+        self.assertEqual([r['property_id'] for r in rows], ['other-fencing'])
+        self.assertEqual(
+            Path(rows[0]['path']),
+            self.statedir() / 'formal' / 'other-fencing' / f'{head}.json',
+        )
+        self.assertFalse(self.result_path(head).exists())
+        rows = self.data('formal', 'run')
+        self.assertEqual(
+            sorted(r['property_id'] for r in rows), ['lease-fencing', 'other-fencing']
+        )
+        self.assertTrue(self.result_path(head).is_file())
+
+    def test_formal_run_second_run_at_the_same_head_replaces_the_file(self):
+        head = self.committed()
+        self.run_kitchen('formal', 'run')
+        self.result_path(head).write_text('stale\n')
+        self.run_kitchen('formal', 'run')
+        self.assertEqual(self.written(head)['schema'], 'open-pstack.formal-result/1')
+        names = sorted(p.name for p in self.result_path(head).parent.iterdir())
+        self.assertEqual(names, [f'{head}.json', f'{head}.log'])
+
+    def test_formal_run_plan_lists_properties_in_manifest_then_file_order(self):
+        self.write(self.MANIFEST, self.manifest())
+        self.write(
+            '.agents/skills/formal-a/formal.toml',
+            self.manifest().replace('lease-fencing', 'a-first', 1),
+        )
+        found = kitchen.formal_module().plan(self.repo)
+        self.assertEqual(
+            [(p['id'], p['manifest']) for p in found],
+            [
+                ('a-first', '.agents/skills/formal-a/formal.toml'),
+                ('lease-fencing', self.MANIFEST),
+            ],
+        )
+        self.assertEqual(found[1]['command'], 'tools/ok')
+
+
 class SubagentKitchenTests(KitchenScriptTests):
     """The kitchen with no multiplexer: every role is a subagent of the master's session. Each prompt is a `subagent NAME (KIND): TEXT` line
     for the master to hand to its host's subagent tool, nothing waits, and the files the subagents write carry the run."""

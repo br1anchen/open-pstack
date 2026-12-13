@@ -4623,6 +4623,160 @@ def formal_module():
     return module
 
 
+def tree_oids(root: Path, rev: str) -> dict[str, str]:
+    """Path to blob oid for every file of a commit's tree."""
+    out = {}
+    for entry in git(root, 'ls-tree', '-r', '-z', rev).split('\0'):
+        meta, _, path = entry.partition('\t')
+        if path:
+            out[path] = meta.split()[2]
+    return out
+
+
+def _timed(root: Path, cmd: str, log, env: dict[str, str]) -> tuple[int, float]:
+    """Run one manifest command through `run_command` and append its output to the open binary `log` under a `$ <cmd>` line."""
+    with tempfile.TemporaryDirectory() as tmp:
+        part = Path(tmp) / 'out'
+        start = time.monotonic()
+        code = run_command(root, cmd, part, env)
+        seconds = time.monotonic() - start
+        log.write(f'$ {cmd}\n'.encode() + part.read_bytes())
+    return code, seconds
+
+
+def _tool_version(root: Path, cmd: str | None, env: dict[str, str]) -> tuple[str, bool]:
+    """The stripped stdout of the version command; a nonzero exit gives no version and counts as failed. stderr goes to /dev/null."""
+    if not cmd:
+        return '', False
+    with tempfile.TemporaryDirectory() as tmp:
+        part = Path(tmp) / 'out'
+        code = run_command(root, f'{{\n{cmd}\n}} 2>/dev/null', part, env)
+        text = part.read_text(errors='replace')
+    return (text.strip(), False) if code == 0 else ('', True)
+
+
+def _read_text(root: Path, path: str) -> str | None:
+    try:
+        return (root / path).read_text()
+    except UnicodeDecodeError:
+        return None
+
+
+def formal_run(
+    inv: Invocation, ids: list[str], env: dict[str, str], reason: str
+) -> list[dict]:
+    """Run each formal property (all, or the `ids`) at HEAD and write its result file, `formal-contract.md` "Result file v1". The result
+    describes a commit, so the tree must be clean and the manifest and the file lists come from the commit's tree. Returns the result objects,
+    each with its `path`."""
+    if inv.at:
+        raise KitchenError(
+            'formal: --at is not supported; formal manifests are read from the working tree',
+            1,
+        )
+    root = repo_root(inv.root)
+    formal = formal_module()
+    if git(root, 'status', '--porcelain', '--untracked-files=no').strip():
+        raise KitchenError(
+            'formal run: uncommitted changes; a result describes a commit'
+        )
+    head = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').strip()
+    oids = tree_oids(root, head)
+    found = formal.problems(
+        root,
+        tracked(root, head),
+        lambda glob, path: bool(glob_regex(glob).match(path)),
+    )
+    if found:
+        raise KitchenError('\n'.join(f'formal: {p}' for p in found))
+    plan = formal.plan(root)
+    for manifest in sorted({p['manifest'] for p in plan}):
+        if manifest not in oids:
+            raise KitchenError(f'formal run: {manifest} is not in commit {head[:12]}')
+    unknown = [i for i in ids if i not in {p['id'] for p in plan}]
+    if unknown:
+        raise KitchenError(f'formal run: no property {", ".join(unknown)}')
+    results = []
+    for prop in plan:
+        if ids and prop['id'] not in ids:
+            continue
+        results.append(_run_property(root, formal, prop, head, oids, env, reason))
+    return results
+
+
+def _run_property(
+    root: Path, formal, prop: dict, head: str, oids: dict[str, str], env, reason: str
+) -> dict:
+    files = sorted(oids, key=lambda f: f.encode())
+
+    def expand(key: str) -> list[str]:
+        regexes = [glob_regex(g) for g in prop[key]]
+        return [f for f in files if any(r.match(f) for r in regexes)]
+
+    covers, spec = expand('covers'), expand('spec')
+    version, version_failed = _tool_version(root, prop.get('tool_version_cmd'), env)
+    out_dir = state_dir(root) / 'formal' / prop['id']
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / f'{head}.log'
+    with open(log_path, 'wb') as log:
+        code, seconds = _timed(root, prop['command'], log, env)
+        controls = []
+        for control in prop.get('negative_control', []):
+            control_code, _ = _timed(root, control['command'], log, env)
+            controls.append(
+                {
+                    'id': control['id'],
+                    'outcome': formal.control_outcome(control_code),
+                }
+            )
+    texts = {}
+    for path in sorted({*covers, *spec}):
+        text = _read_text(root, path)
+        if text is not None:
+            texts[path] = text
+    runtime = round(seconds, 3)
+    budget = prop.get('budget_s')
+    result = {
+        'schema': formal.SCHEMA,
+        'property_id': prop['id'],
+        'tool': prop['tool'],
+        'tool_version': version,
+        'command': prop['command'],
+        'commit': head,
+        'manifest_path': prop['manifest'],
+        'manifest_hash': oids[prop['manifest']],
+        'covers_paths': covers,
+        'spec_paths': spec,
+        'covers_hash': formal.paths_hash([(f, oids[f]) for f in covers]),
+        'spec_hash': formal.paths_hash([(f, oids[f]) for f in spec]),
+        'result': formal.outcome(
+            code, version_failed, [c['outcome'] for c in controls]
+        ),
+        'negative_controls': controls,
+        'bounds': prop.get('bounds', {}),
+        'assumptions': formal.markers(texts, prop.get('trusted_markers', [])),
+        'runtime_s': runtime,
+        'budget_s': budget,
+        'over_budget_reason': reason if budget is not None and runtime > budget else '',
+    }
+    path = out_dir / f'{head}.json'
+    tmp = out_dir / f'{head}.json.tmp'
+    tmp.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+    os.replace(tmp, path)
+    return {**result, 'path': str(path)}
+
+
+def formal_results(inv: Invocation, head: str | None) -> list[str]:
+    """The result files `formal run` wrote for a commit, sorted."""
+    root = repo_root(inv.root)
+    rev = head or 'HEAD'
+    sha = git(
+        root, 'rev-parse', '--verify', '--quiet', f'{rev}^{{commit}}', check=False
+    ).strip()
+    if not sha:
+        raise KitchenError(f'formal results: {rev} is not a commit')
+    return sorted(str(p) for p in (state_dir(root) / 'formal').glob(f'*/{sha}.json'))
+
+
 def overlay_dir(root: Path, source: Source) -> Path:
     """Where the kitchen's playbook overlays live: `.agents/playbooks` in the
     repo for a repo kitchen, else `<kitchen-file-stem>.playbooks/` beside the
@@ -5330,7 +5484,20 @@ def build_parser() -> argparse.ArgumentParser:
     fm = sub.add_parser(
         'formal', help='list and validate formal verification manifests'
     )
-    fm.add_argument('formal_cmd', choices=['list', 'validate'])
+    fm.add_argument('formal_cmd', choices=['list', 'validate', 'run', 'results'])
+    fm.add_argument(
+        '--id',
+        action='append',
+        default=[],
+        dest='ids',
+        help='run: only this property (repeatable)',
+    )
+    fm.add_argument('--head', help='results: the commit (default HEAD)')
+    fm.add_argument(
+        '--over-budget-reason',
+        default='',
+        help='run: why a run over its budget is kept',
+    )
     cx = sub.add_parser(
         'context', help="move sections of a repo's Markdown into new modules"
     )
@@ -5537,6 +5704,39 @@ def main(argv: list[str] | None = None) -> int:
                     'formal: --at is not supported; formal manifests are read from the working tree',
                     1,
                 )
+            if args.head and args.formal_cmd != 'results':
+                raise KitchenError('formal: --head is only for results', 1)
+            if args.formal_cmd == 'run':
+                results = formal_run(
+                    inv,
+                    args.ids,
+                    child_env(root, os.environ.get(ROLE) or 'sidekick', None),
+                    args.over_budget_reason,
+                )
+                lines = []
+                for r in results:
+                    budget = r['budget_s']
+                    lines.append(
+                        f'formal: {r["property_id"]} {r["result"]} {r["runtime_s"]}s '
+                        f'(budget {"none" if budget is None else f"{budget}s"}) {r["path"]}'
+                    )
+                    if (
+                        budget is not None
+                        and r['runtime_s'] > budget
+                        and not r['over_budget_reason']
+                    ):
+                        lines.append(
+                            f'formal: {r["property_id"]} over target with no --over-budget-reason'
+                        )
+                emit(results, args.json, '\n'.join(lines))
+                return 0 if all(r['result'] == 'pass' for r in results) else 2
+            if args.formal_cmd == 'results':
+                paths = formal_results(inv, args.head)
+                if args.json:
+                    emit(paths, True, '')
+                elif paths:
+                    print('\n'.join(paths))
+                return 0
             formal = formal_module()
             found = formal.problems(
                 root,
