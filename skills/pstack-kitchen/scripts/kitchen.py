@@ -5500,7 +5500,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == 'formal':
             formal = formal_module()
+            found = formal.problems(
+                root,
+                tracked(root, None),
+                lambda glob, path: bool(glob_regex(glob).match(path)),
+            )
+            broken = '\n'.join(f'formal: {p}' for p in found)
             if args.formal_cmd == 'list':
+                if found:
+                    emit({'ok': False, 'problems': found}, args.json, broken)
+                    return 1
                 rows = formal.properties(root)
                 emit(
                     rows,
@@ -5511,19 +5520,13 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 )
                 return 0
-            found = formal.problems(
-                root,
-                tracked(root, None),
-                lambda glob, path: bool(glob_regex(glob).match(path)),
-            )
             n_manifests = len(formal.manifests(root))
-            n_props = len(formal.properties(root))
             if not n_manifests:
                 text = 'ok: no formal manifests'
             elif not found:
-                text = f'ok: {n_props} properties in {n_manifests} manifests'
+                text = f'ok: {len(formal.properties(root))} properties in {n_manifests} manifests'
             else:
-                text = '\n'.join(f'formal: {p}' for p in found)
+                text = broken
             emit({'ok': not found, 'problems': found}, args.json, text)
             return 1 if found else 0
         if args.cmd == 'checkout':

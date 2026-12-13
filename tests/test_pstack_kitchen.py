@@ -14833,6 +14833,16 @@ class FormalManifestTests(KitchenTests):
         rows = self.data('formal', 'list')
         self.assertEqual([r['id'] for r in rows], ['lease-fencing'])
 
+    def test_formal_manifest_list_refuses_a_broken_manifest(self):
+        self.write(
+            self.MANIFEST, FORMAL_MANIFEST.replace('version = 1', 'version = = 1')
+        )
+        out = self.run_kitchen('formal', 'list', code=1)
+        self.assertIn(f'formal: {self.MANIFEST}: parse error', out)
+        self.assertNotIn('lease-fencing', out)
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.assertIn('lease-fencing', self.run_kitchen('formal', 'list'))
+
     def test_formal_manifest_does_not_import_outside_the_standard_library(self):
         tree = (script.with_name('formal.py')).read_text()
         imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))
