@@ -172,7 +172,7 @@ def _sync(c: _Check, where: str, table: dict) -> None:
         c.add(f'{where}.sync.sha', 'expected 7-64 hex characters')
 
 
-def _breaks(c: _Check, where: str, table: dict, invariants: list[str]) -> None:
+def _breaks(c: _Check, where: str, table: dict, invariants: list[str] | None) -> None:
     expect = table.get('expect')
     c.string(where, table, 'breaks', required=False)
     if 'breaks' not in table:
@@ -180,7 +180,11 @@ def _breaks(c: _Check, where: str, table: dict, invariants: list[str]) -> None:
             c.add(f'{where}.breaks', 'required when expect is bug')
     elif expect == 'ok':
         c.add(f'{where}.breaks', 'only for expect = "bug"')
-    elif _is_str(table['breaks']) and table['breaks'] not in invariants:
+    elif (
+        invariants is not None
+        and _is_str(table['breaks'])
+        and table['breaks'] not in invariants
+    ):
         c.add(f'{where}.breaks', f'{table["breaks"]} is not one of invariants')
 
 
@@ -227,7 +231,7 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
             names.add(t['name'])
         c.choice(w, t, 'expect', ('ok', 'bug'))
         invariants = c.strings(w, t, 'invariants', required=True)
-        _breaks(c, w, t, invariants)
+        _breaks(c, w, t, invariants or None)
         model_bounds = c.int_table(w, t, 'bounds')
         model_floors = c.int_table(w, t, 'floors')
         c.below_floor(f'{w}.bounds', model_bounds, {**floors, **model_floors})
