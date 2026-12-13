@@ -31,7 +31,7 @@ import tomllib
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NamedTuple, TypedDict
 
 CONFIG = '.agents/kitchen.toml'
 STAGES = ('fast', 'behavioral', 'landing')
@@ -4441,11 +4441,12 @@ def manifests(inv: Invocation, paths: list[str]) -> list[str]:
 def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, list]:
     """What a Scope or the working tree does to the formal properties on disk, where there is no revision pair to fingerprint: for each property a
     changed path matches under `covers` or `spec`, its first such path (`touched`, `changed: ['scope']`), and `problems` for each manifest that
-    does not validate, whose properties are not read."""
+    does not validate, whose properties are not read. `manifests` holds each changed path that is itself a formal manifest."""
     formal = formal_module()
+    edited = [c for c in changed if formal.MANIFEST_PATH.match(c)]
     manifests = [m.relative_to(root).as_posix() for m in formal.manifests(root)]
     if not manifests:
-        return {'touched': [], 'problems': []}
+        return {'touched': [], 'problems': [], 'manifests': edited}
     found = formal.problems(
         root, files, lambda glob, path: bool(glob_regex(glob).match(path))
     )
@@ -4463,6 +4464,7 @@ def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, 
     return {
         'touched': touched,
         'problems': [f'manifest {m} does not validate' for m in broken],
+        'manifests': edited,
     }
 
 
@@ -4490,10 +4492,12 @@ def classify_change(
             f'formal: {t["id"]} scope covers {t["path"]}' for t in scope['touched']
         ]
         reasons += [f'formal: {p}' for p in scope['problems']]
+        reasons += [f'formal: manifest {m} in scope' for m in scope['manifests']]
     else:
         head_rev = head or 'HEAD'
-        forked = git(root, 'merge-base', base or '', head_rev, check=False).strip()
-        ranged = formal_range(root, forked or base or '', head_rev)
+        assert base is not None  # changes() refused a range with no base
+        forked = git(root, 'merge-base', base, head_rev, check=False).strip()
+        ranged = formal_range(root, forked or base, head_rev)
         formal['touched'], formal['new_markers'] = (
             ranged['touched'],
             ranged['new_markers'],
@@ -4791,6 +4795,13 @@ def formal_fingerprint(
     }
 
 
+class Trees(NamedTuple):
+    """The tree entries (`tree_entries`) of the two ends of a range."""
+
+    base: dict[str, tuple[str, str]]
+    head: dict[str, tuple[str, str]]
+
+
 @dataclass(frozen=True)
 class FormalRev:
     """The formal properties a commit holds, by id, and the problems reading its manifests gave."""
@@ -4832,7 +4843,13 @@ def _formal_read(root: Path, sha: str) -> FormalRev:
             f'manifest {path} property {"list" if n < 0 else n} is malformed at {sha[:12]}'
             for n in bad
         ]
-        props.update(found)
+        for pid, prop in found.items():
+            if pid in props:
+                problems.append(
+                    f'property {pid} is in {props[pid]["manifest"]} and {path} at {sha[:12]}'
+                )
+            else:
+                props[pid] = prop
     return FormalRev(props, problems)
 
 
@@ -4843,15 +4860,25 @@ def formal_at(root: Path, rev: str) -> tuple[dict[str, dict], list[str]]:
     return read.props, read.problems
 
 
-def formal_touched(root: Path, base: str, head: str) -> list[dict]:
+def _trees(root: Path, base: str, head: str) -> Trees:
+    return Trees(
+        tree_entries(root, _commit_of(root, base)),
+        tree_entries(root, _commit_of(root, head)),
+    )
+
+
+def formal_touched(
+    root: Path, base: str, head: str, trees: Trees | None = None
+) -> list[dict]:
     """For each property at `base` or `head` whose covered files, spec files or manifest differ between them: `{id, removed, changed}`, `changed`
-    naming which of `covers`, `spec` and `manifest` differ (all three for a property new at head, none for one gone at head)."""
+    naming which of `covers`, `spec` and `manifest` differ (all three for a property new at head, none for one gone at head). `trees` is the
+    two commits' tree entries when the caller has read them."""
     before, _ = formal_at(root, base)
     after, _ = formal_at(root, head)
     if not before and not after:
         return []
-    old = tree_entries(root, _commit_of(root, base)) if before else {}
-    new = tree_entries(root, _commit_of(root, head)) if after else {}
+    trees = trees or _trees(root, base, head)
+    old, new = trees.base, trees.head
     keys = (
         ('covers', 'covers_hash'),
         ('spec', 'spec_hash'),
@@ -4885,7 +4912,9 @@ def _texts_at(root: Path, entries: dict[str, tuple[str, str]], paths) -> dict[st
     return out
 
 
-def formal_new_markers(root: Path, base: str, head: str, prop_id: str) -> list[dict]:
+def formal_new_markers(
+    root: Path, base: str, head: str, prop_id: str, trees: Trees | None = None
+) -> list[dict]:
     """The trusted-marker hits in a property's covers and spec files at `head` that the `base` tree does not already hold: the markers are the union
     of the base and head property's `trusted_markers` (dropping an entry cannot hide a hit) and a hit is new by kind, path and line text, counted.
     The base tree is read for the same paths whether or not the property existed there."""
@@ -4904,8 +4933,8 @@ def formal_new_markers(root: Path, base: str, head: str, prop_id: str) -> list[d
     )
     if not markers:
         return []
-    old = tree_entries(root, _commit_of(root, base))
-    new = tree_entries(root, _commit_of(root, head))
+    trees = trees or _trees(root, base, head)
+    old, new = trees.base, trees.head
     paths = set()
     for prop, rev, entries in ((new_prop, head, new), (old_prop, base, old)):
         if prop:
@@ -4918,10 +4947,11 @@ def formal_new_markers(root: Path, base: str, head: str, prop_id: str) -> list[d
 
 def formal_range(root: Path, base: str, head: str) -> dict:
     """What a commit range does to the formal properties, from the merge-base `base`: `touched`, `new_markers` (each with its property `id` and
-    `block`), the manifest `problems` of either end and the `reasons` classify escalates with, one line each."""
-    touched = formal_touched(root, base, head)
+    `block`, true when the property blocks at `base` or at `head`, so lowering `block` or removing the property takes effect at the next landing), the manifest `problems` of either end and the `reasons` classify escalates with, one line each."""
+    before, bad_base = formal_at(root, base)
     after, bad_head = formal_at(root, head)
-    _, bad_base = formal_at(root, base)
+    trees = _trees(root, base, head) if before or after else None
+    touched = formal_touched(root, base, head, trees)
     reasons = []
     for t in touched:
         if t['removed']:
@@ -4932,12 +4962,13 @@ def formal_range(root: Path, base: str, head: str) -> dict:
             ]
             reasons.append(f'formal: {t["id"]} {label} changed')
     new_markers = []
-    for pid, prop in sorted(after.items()):
-        for hit in formal_new_markers(root, base, head, pid):
-            new_markers.append({'id': pid, **hit, 'block': prop['block']})
+    for pid in sorted({*before, *after}):
+        blocks = before.get(pid, {}).get('block') or after.get(pid, {}).get('block')
+        for hit in formal_new_markers(root, base, head, pid, trees):
+            new_markers.append({'id': pid, **hit, 'block': bool(blocks)})
             reasons.append(
                 f'formal: {pid} new trusted marker {hit["kind"]} at {hit["path"]}:{hit["line"]}'
-                + (' (block = true: land-check refuses)' if prop['block'] else '')
+                + (' (block = true: land-check refuses)' if blocks else '')
             )
     problems = list(dict.fromkeys([*bad_base, *bad_head]))
     reasons += [f'formal: {p}' for p in problems]

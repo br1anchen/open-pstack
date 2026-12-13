@@ -15506,6 +15506,7 @@ class FormalClassifyTests(FormalClassifyFixture):
         ]
         for name, before, after, markers, head_markers, want in rows:
             with self.subTest(name):
+                self.git('reset', '-q', '--hard', self.start)
                 base = self.marked(before, markers)
                 self.write('src/lease.rs', after)
                 if head_markers is not None:
@@ -15517,7 +15518,6 @@ class FormalClassifyTests(FormalClassifyFixture):
                     )
                 head = self.commit('head')
                 self.assertEqual(self.hits(base, head), want)
-                self.git('reset', '-q', '--hard', self.start)
 
     def test_formal_classify_new_property_over_marked_code_has_no_hit(self):
         self.git('rm', '-q', self.MANIFEST)
@@ -15534,6 +15534,68 @@ class FormalClassifyTests(FormalClassifyFixture):
         self.write('specs/lease.spock', 'assume(b)\n')
         later = self.commit('spec marker')
         self.assertEqual(self.hits(head, later), [('assume', 'specs/lease.spock', 1)])
+
+
+class FormalClassifyBlockTests(FormalClassifyFixture):
+    """`block` counts when true at the base or at the head, and the marker scan visits every property of either end."""
+
+    def blocking(self, text='x\n'):
+        manifest = FORMAL_MANIFEST.replace(
+            'trusted_markers = []', 'trusted_markers = ["assume("]'
+        ).replace('block = false', 'block = true')
+        self.write(self.MANIFEST, manifest)
+        self.write('src/lease.rs', text)
+        return self.commit('blocking base')
+
+    def blocks(self, base, head):
+        return [
+            (m['id'], m['kind'], m['block'])
+            for m in kitchen.formal_range(self.repo, base, head)['new_markers']
+        ]
+
+    def test_formal_classify_block_lowered_at_head_still_blocks(self):
+        base = self.blocking()
+        self.write(
+            self.MANIFEST,
+            (self.repo / self.MANIFEST)
+            .read_text()
+            .replace('block = true', 'block = false'),
+        )
+        self.write('src/lease.rs', 'x\nassume(a)\n')
+        head = self.commit('lower block, add marker')
+        self.assertEqual(self.blocks(base, head), [('lease-fencing', 'assume', True)])
+
+    def test_formal_classify_block_removed_property_is_still_scanned(self):
+        base = self.blocking()
+        self.write(self.MANIFEST, 'version = 1\n\n' + FORMAL_OTHER)
+        self.write('src/lease.rs', 'x\nassume(a)\n')
+        head = self.commit('remove property, add marker')
+        self.assertNotIn('lease-fencing', kitchen.formal_at(self.repo, head)[0])
+        self.assertEqual(self.blocks(base, head), [('lease-fencing', 'assume', True)])
+
+    def test_formal_classify_block_manifest_broken_at_head_is_still_scanned(self):
+        base = self.blocking()
+        self.write(self.MANIFEST, 'version = [\n')
+        self.write('src/lease.rs', 'x\nassume(a)\n')
+        head = self.commit('break manifest, add marker')
+        self.assertEqual(self.blocks(base, head), [('lease-fencing', 'assume', True)])
+
+    def test_formal_classify_block_false_at_both_ends_does_not_block(self):
+        base = self.marked()
+        self.write('src/lease.rs', 'x\nassume(a)\n')
+        head = self.commit('marker')
+        self.assertEqual(self.blocks(base, head), [('lease-fencing', 'assume', False)])
+
+    def test_formal_classify_a_property_id_in_two_manifests_is_a_problem(self):
+        other = '.agents/skills/formal-other/formal.toml'
+        self.write(other, 'version = 1\n\n' + FORMAL_OTHER)
+        head = self.commit('duplicate id')
+        props, problems = kitchen.formal_at(self.repo, head)
+        self.assertEqual(props['other']['manifest'], self.MANIFEST)
+        self.assertEqual(
+            problems,
+            [f'property other is in {self.MANIFEST} and {other} at {head[:12]}'],
+        )
 
 
 class FormalClassifyCliTests(FormalClassifyFixture):
@@ -15683,6 +15745,27 @@ class FormalClassifyCliTests(FormalClassifyFixture):
                 ['formal: lease-fencing scope covers src/gen/a.rs'],
             )
             self.assertEqual(data['risk'], 'escalated')
+
+    def test_formal_classify_scope_naming_a_manifest_escalates(self):
+        want = f'formal: manifest {self.MANIFEST} in scope'
+        with self.subTest('scope'):
+            data = self.data('classify', '--paths', self.MANIFEST)
+            self.assertIn(want, data['escalate'])
+            self.assertEqual(data['risk'], 'escalated')
+        with self.subTest('working tree'):
+            self.write(self.MANIFEST, FORMAL_MANIFEST.replace('rises', 'climbs'))
+            data = self.data('classify', '--working-tree')
+            self.assertIn(want, data['escalate'])
+            self.assertEqual(data['risk'], 'escalated')
+        with self.subTest('a manifest that does not exist yet'):
+            self.git('reset', '-q', '--hard', self.start)
+            data = self.data(
+                'classify', '--paths', '.agents/skills/formal-new/formal.toml'
+            )
+            self.assertIn(
+                'formal: manifest .agents/skills/formal-new/formal.toml in scope',
+                data['escalate'],
+            )
 
     def test_formal_classify_scope_with_a_manifest_that_does_not_validate(self):
         for name, text in [
@@ -16146,6 +16229,15 @@ class FormalRunCommandTests(KitchenTests):
             sorted(print_),
             ['covers_hash', 'covers_paths', 'manifest_hash', 'spec_hash', 'spec_paths'],
         )
+        tree = {}
+        for line in self.git('ls-tree', '-r', 'HEAD').splitlines():
+            meta, name = line.split('\t')
+            tree[name] = meta.split()[2]
+        lines = ''.join(f'{n}\0{tree[n]}\n' for n in print_['covers_paths'])
+        self.assertEqual(
+            print_['covers_hash'], hashlib.sha256(lines.encode()).hexdigest()
+        )
+        self.assertEqual(print_['manifest_hash'], tree[self.MANIFEST])
 
     def test_formal_run_results_lists_what_run_wrote_for_head(self):
         head = self.committed()
