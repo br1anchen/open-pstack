@@ -67,7 +67,24 @@ The detail behind step 8 of [master.md](master.md).
    (read, with its head, from its packet's `range:`, the same range coverage
    uses) and the current base, whichever side changed them; a verdict verified
    on a base inside the stack does not warn of the stack's own lower commits;
-   re-verify the landing before trusting it. The landing's playbook
+   re-verify the landing before trusting it. When the stack touches a formal
+   property (the `formal:` reasons of [master-classify.md](master-classify.md)),
+   run `kitchen.py formal run` at the landing head, last, after the final commit,
+   and before `land-check`: a result describes one commit, so any later commit
+   asks for a new run. Run every property the stack touched, a `scheduled` or
+   `behavioral` one included, since no tier is exempt; a manifest edit touches
+   each property of that manifest. Hand the paths `kitchen.py formal results
+   --head HEAD` prints to joo (`--formal-result`) and to the landing verifier.
+   land-check then reads those files and runs nothing. Its `formal:` lines mean:
+   `<id> pass <n>s of <m>s` the property has a matching `pass` (with `(over
+   target: <reason>)`, or a `warn:` line `over target with no reason`, when it
+   ran past its target; neither refuses); `<id> has no result at <sha>` run it at
+   this head; `<id> result is <result>` the run was not a `pass`, read its log;
+   `<id> result at <sha> does not match the head (<parts>)` the file is for
+   another tree, so run again; `<id> new trusted marker ... (block = true)`
+   remove the marker (lowering `block` or removing the property takes effect at
+   the next landing, not in this stack); `no landing base` run `verify --landing
+   --parent REF`. The landing's playbook
    (`opening-a-pr` or
    `shipping`) goes as far as `[landing].mode` allows. It stops before
    shipping's merge step (merging bottom-up, then freezing writes while the

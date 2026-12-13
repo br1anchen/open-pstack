@@ -26,7 +26,7 @@ Nothing in this document is enforced until its unit lands.
 | `kitchen.py formal run` and the result file | A4 `fv-run-result` | implemented (`formal run`, `formal results`) |
 | Negative-control expectations (`expect_exit`, `expect_output`) | `fv-control-expect` | implemented (`formal validate`, `formal run`) |
 | Classify escalation | A5 `fv-classify-land` | implemented (`classify`) |
-| The land gate | A5 `fv-classify-land` | planned (`land-check`) |
+| The land gate | A5 `fv-classify-land` | implemented (`land-check`) |
 
 ## Manifest: `formal.toml` v1
 
@@ -454,10 +454,12 @@ an `escalate:` line, and `kitchen.sh dispatch` stamps them into the brief:
 - `formal: <id> removed`: the property is at the base and not at the head;
 - `formal: <id> new trusted marker <kind> at <path>:<line>`: a `trusted_markers`
   hit in a covered or spec file that the base tree does not hold, with
-  ` (block = true: land-check refuses)` when the property sets `block`;
+  ` (block = true: land-check refuses)` when the property blocks (below);
 - `formal: manifest <path> does not parse at <sha12>` (or `property <n> is
-  malformed`): a manifest of either end that cannot be read. Nothing raises: a
-  wrongly typed value is read as absent.
+  malformed`, or `property <id> is in <a> and <b>`): a manifest of either end
+  that cannot be read, or a property id that two manifests of one revision both
+  define (the first path keeps it). Nothing raises: a wrongly typed value is
+  read as absent.
 
 A property's weakening (a lower bound or floor, a changed `breaks`, a dropped
 control or expectation, a removed model or replay, an added assumption, a
@@ -470,7 +472,11 @@ that only moved is no hit, three identical lines against two at the base are
 one hit, and a property new at head over code that already holds a marker has
 none. The markers searched are the union of the base's and the head's
 `trusted_markers`, so dropping an entry in the same range cannot hide a hit.
-`block` is read at head.
+A property blocks when `block` is true at the base or at the head, and the scan
+visits every property of either end: one removed at the head, or whose manifest
+no longer parses there, is still scanned over its base covers and spec paths
+with its base markers. So lowering `block`, or removing a blocking property,
+takes effect at the next landing, not in the stack that does it.
 
 In range mode (`--base`, `--head`) every read starts at the merge-base of the
 two, the commit the change is diffed from, so a trunk that moved a manifest is
@@ -480,26 +486,63 @@ A Scope (`--paths`) and the working tree (`--working-tree`) have no revision
 pair, so there are no fingerprints and no marker scan: `formal: <id> scope
 covers <path>` names the first changed path a property's `covers` or `spec`
 globs match (a glob for files that do not exist yet stands for one file it
-would match), and `formal: manifest <path> does not validate` stands for a
-manifest on disk that fails `formal validate`, whose properties are then not
-read. This is the rule that decides a unit's class: `kitchen.sh step` records
+would match), `formal: manifest <path> in scope` names a changed path that is
+itself a formal manifest (whether or not `[escalate].paths` lists it, so a
+manifest edit never classifies routine), and `formal: manifest <path> does not
+validate` stands for a manifest on disk that fails `formal validate`, whose
+properties are then not read. This is the rule that decides a unit's class: `kitchen.sh step` records
 the class of the range it runs and enforces nothing, so the class a unit runs
 under is the one dispatch gave its Scope. The result also carries
 `formal: {touched, new_markers}` as data.
 
-`classify` cannot block, so `block = true` is a landing rule: `land-check`
-refuses a stack with a new trusted-marker hit in a property that sets it.
+`classify` cannot block, so `block = true` is a landing rule, and `land-check`
+is where it is enforced. It makes one pass over the stack, from the landing base
+(the recorded `.landing.parent`, else the merge-base with trunk) to HEAD, and
+runs no tool:
 
-`land-check` works per property. For every property whose covered code, spec or
-manifest entry the unit changes, it needs a `pass` result for that property
-whose `covers_hash`, `spec_hash` and `manifest_hash` all match the landing head.
-A property the unit removes, or whose manifest it deletes, needs no result. Its
-removal escalates, and the judge reviews it.
+- A property the stack touches (`formal_touched`: its covered code, spec or
+  manifest differs from the base) needs a result file for exactly the landing
+  head, `<statedir>/formal/<id>/<head sha>.json`, that `formal run` wrote. It
+  satisfies the property when it reads as a result object, its `commit` is the
+  head, its `covers_hash`, `spec_hash` and `manifest_hash` equal the hashes
+  recomputed from the head's tree, and its `result` is `pass`. A `pass` of an
+  earlier commit with the same hashes does not count, so a commit on top of a
+  passing run asks for a new run.
+- `manifest_hash` is the whole `formal.toml`, so editing one property of a
+  manifest requires a result for each property in it. No tier exempts a
+  property: a touched `scheduled` or `behavioral` property is run before landing
+  too.
+- A property the stack removes needs no result; its removal escalates and the
+  judge reviews it.
+- A property that blocks (true at the base or at the head) and has a new
+  trusted-marker hit refuses, whether the same stack drops the marker entry,
+  lowers `block` or removes the property.
+- A manifest of the head that does not parse, or a manifest at the head with no
+  landing base, refuses.
+- Result files are unsigned state a role can write, so `land-check` never trusts
+  one: it recomputes the three hashes and the commit and refuses a file that does
+  not match, naming which part differs.
+- A repo with no formal manifest prints and refuses nothing.
+
+The output is one line per touched property that is satisfied, and a problem
+line (exit 2) for each that is not:
+
+| Line | Meaning |
+| --- | --- |
+| `formal: <id> pass <n>s of <m>s` | a matching `pass`: its runtime against `budget_s` |
+| `formal: <id> has no result at <sha12>; run kitchen.py formal run --id <id>` | no readable result for the head |
+| `formal: <id> result is <result> at <sha12>` | `vacuous`, `fail`, `error` or `timeout` |
+| `formal: <id> result at <sha12> does not match the head (<parts>)` | `commit`, `covers`, `spec` or `manifest` differs |
+| `formal: <id> new trusted marker <kind> at <path>:<line> (block = true)` | a blocking property gained a hit |
+| `formal: no landing base; run verify --landing --parent REF` | a manifest at the head and nothing to diff from |
 
 ## Time budgets
 
 `budget_s` is a target, not a limit. The runtime is measured at landing; a run
-over target needs a stated `over_budget_reason`. A check over about 120 s moves
+over target needs a stated `over_budget_reason`. `land-check` prints each
+touched property's runtime against its target (`formal: <id> pass 9.5s of 5s`),
+adds ` (over target: <reason>)` when the result records a reason, and warns
+`formal: <id> over target with no reason` when it records none. Neither refuses. A check over about 120 s moves
 to `behavioral` or `scheduled`; it is never dropped.
 
 ## Test subsumption
