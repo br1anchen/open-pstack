@@ -210,8 +210,9 @@ pausing, approval dialogs, Devin sessions, waits, and recovery.
    `retro` ends with a `maintenance` section when the run's recorded steps
    touched code that a `.agents/skills/verify-*` or `formal-*` skill covers.
    A `verify-*` skill covers the paths of the profiles whose `features` lie
-   in it; a `formal-*` skill covers the repo paths its documents name; a
-   skill that names neither covers any change outside its own directory.
+   in it; a `formal-*` skill covers the paths its `formal.toml` names (`covers`,
+   `spec`, `covered` and `replay` files) and, with no manifest that loads, the
+   repo paths its documents name; a skill that names neither covers any change outside its own directory.
    Each line names the skill and the pass that keeps it in step with the code
    ([maintain-verification-skill](../../maintain-verification-skill/SKILL.md)
    for an app driver and its feature map,

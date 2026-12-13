@@ -22,7 +22,7 @@ Nothing in this document is enforced until its unit lands.
 | Part | Unit | State |
 | --- | --- | --- |
 | Manifest validation | A2 `fv-manifest-validate` | implemented (`kitchen.py formal validate`, `doctor`) |
-| Covers from the manifest | A3 `fv-covers-from-manifest` | planned |
+| Covers from the manifest | A3 `fv-covers-from-manifest` | implemented (`maintenance`, `doctor`) |
 | `kitchen.py formal run` and the result file | A4 `fv-run-result` | planned |
 | Classify escalation and the land gate | A5 `fv-classify-land` | planned |
 
@@ -242,6 +242,20 @@ zero or more directories; any other `**` matches any characters, `/` included;
 `*` matches any characters except `/`; `?` matches one character except `/`.
 Dotfiles are not special and matching is case-sensitive. There are no `[]`, `{}`
 or `!` negation.
+
+## Covers in the kitchen
+
+When a `formal-*` skill has a manifest that loads, retro's maintain pass for
+that skill is decided by the manifest alone: a changed path outside the skill
+counts when it matches a property's `covers` or `spec` glob or is a
+`covered[].file` or `replay[].file`. A manifest that covers nothing the run
+touched names no pass. The skill's documents decide only when there is no
+manifest or it does not load.
+
+The manifest declares no profile, so the repo's `kitchen.toml` lists the paths.
+`kitchen.py doctor` fails its `formal coverage` check when a file the manifest
+names is in no profile's `paths`, or when a `spec` file or the manifest itself
+is not in `[escalate].paths`.
 
 ## Result file v1
 
