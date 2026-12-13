@@ -10171,6 +10171,7 @@ class CoreTests(unittest.TestCase):
         )
         self.assertEqual(formal('run').returncode, 0)
         again = dispatch()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertNotIn('landing refused', again.stdout + again.stderr)
 
     def test_formal_land_check_is_head_only(self):
