@@ -5,6 +5,7 @@ module is stdlib-only and standalone: kitchen.py loads it by path and hands
 `problems` its glob matcher, so there is one glob dialect.
 """
 
+import hashlib
 import re
 import tomllib
 from collections.abc import Callable
@@ -337,3 +338,60 @@ def coverage(root: Path) -> dict[str, Coverage | None]:
             'files': sorted(files),
         }
     return out
+
+
+SCHEMA = 'open-pstack.formal-result/1'
+MARKER_KINDS = ('assume', 'sorry', 'axiom', 'admit', 'external_body')
+LEADING_IDENTIFIER = re.compile(r'[A-Za-z_]\w*')
+
+
+def plan(root: Path) -> list[dict]:
+    """Every property of every manifest that loads, as its table plus `manifest`, the repo-relative manifest path, in manifest then file order.
+    Callers run `problems` first."""
+    rows = []
+    for path in manifests(root):
+        rel, data, _ = _load(root, path)
+        props = data.get('property') if data else None
+        for p in props if isinstance(props, list) else []:
+            if isinstance(p, dict):
+                rows.append({**p, 'manifest': rel})
+    return rows
+
+
+def paths_hash(pairs: list[tuple[str, str]]) -> str:
+    """sha256 over the lines `<path>\\0<oid>\\n` of the pairs sorted bytewise by path."""
+    h = hashlib.sha256()
+    for path, oid in sorted(pairs, key=lambda pair: pair[0].encode()):
+        h.update(f'{path}\0{oid}\n'.encode())
+    return h.hexdigest()
+
+
+def outcome(command_exit: int, version_failed: bool, controls: list[str]) -> str:
+    if version_failed or command_exit in (126, 127):
+        return 'error'
+    if command_exit == 124:
+        return 'timeout'
+    if command_exit != 0:
+        return 'fail'
+    return 'vacuous' if 'missed' in controls else 'pass'
+
+
+def control_outcome(exit_code: int) -> str:
+    """A control that did not run to a rejection proves nothing."""
+    return 'missed' if exit_code in (0, 124, 126, 127) else 'caught'
+
+
+def marker_kind(marker: str) -> str:
+    m = LEADING_IDENTIFIER.match(marker)
+    return m.group(0) if m and m.group(0) in MARKER_KINDS else 'trusted'
+
+
+def markers(text_by_path: dict[str, str], trusted_markers: list[str]) -> list[dict]:
+    """One row for each line of a file and kind of marker the line contains, sorted by path, line and kind."""
+    rows = set()
+    for path, text in text_by_path.items():
+        for number, line in enumerate(text.splitlines(), 1):
+            for marker in trusted_markers:
+                if marker and marker in line:
+                    rows.add((path, number, marker_kind(marker)))
+    return [{'kind': k, 'path': p, 'line': n} for p, n, k in sorted(rows)]

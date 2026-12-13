@@ -15058,9 +15058,89 @@ class FormalManifestTests(KitchenTests):
         tree = (script.with_name('formal.py')).read_text()
         imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))
         self.assertLessEqual(
-            imports, {'re', 'tomllib', 'pathlib', 'collections', 'typing'}
+            imports, {'re', 'tomllib', 'pathlib', 'collections', 'typing', 'hashlib'}
         )
         self.assertNotIn('def glob_regex', tree)
+
+
+class FormalRunTests(KitchenTests):
+    def setUp(self):
+        super().setUp()
+        self.formal = kitchen.formal_module()
+
+    def test_formal_run_paths_hash_sorts_bytewise_and_hashes_the_recipe(self):
+        pairs = [('b/x', 'bbb'), ('B/y', 'aaa'), ('a.txt', 'ccc')]
+        lines = ''.join(f'{p}\0{o}\n' for p, o in [pairs[1], pairs[2], pairs[0]])
+        want = hashlib.sha256(lines.encode()).hexdigest()
+        self.assertEqual(self.formal.paths_hash(pairs), want)
+        self.assertEqual(self.formal.paths_hash(pairs[::-1]), want)
+
+    def test_formal_run_paths_hash_of_no_pairs_is_the_empty_hash(self):
+        self.assertEqual(self.formal.paths_hash([]), hashlib.sha256(b'').hexdigest())
+
+    def test_formal_run_outcome_table(self):
+        rows = [
+            ((0, False, []), 'pass'),
+            ((0, False, ['caught', 'caught']), 'pass'),
+            ((0, False, ['caught', 'missed']), 'vacuous'),
+            ((0, True, []), 'error'),
+            ((126, False, []), 'error'),
+            ((127, False, ['caught']), 'error'),
+            ((124, False, ['missed']), 'timeout'),
+            ((1, False, []), 'fail'),
+            ((2, False, ['missed']), 'fail'),
+            ((137, False, []), 'fail'),
+            ((124, True, []), 'error'),
+        ]
+        for args, want in rows:
+            with self.subTest(args=args):
+                self.assertEqual(self.formal.outcome(*args), want)
+
+    def test_formal_run_control_outcome_table(self):
+        for code, want in [
+            (0, 'missed'),
+            (124, 'missed'),
+            (126, 'missed'),
+            (127, 'missed'),
+            (1, 'caught'),
+            (2, 'caught'),
+            (101, 'caught'),
+        ]:
+            with self.subTest(code=code):
+                self.assertEqual(self.formal.control_outcome(code), want)
+
+    def test_formal_run_marker_kinds_and_lines(self):
+        texts = {
+            'b.rs': 'x\n#[verifier::external_body]\nassume(x)\n',
+            'a.v': 'Lemma l.\nAdmitted. sorry\n',
+            'c.txt': 'nothing\n',
+        }
+        found = self.formal.markers(
+            texts, ['assume', 'sorry', '#[verifier::external_body]', 'Admitted']
+        )
+        self.assertEqual(
+            found,
+            [
+                {'kind': 'sorry', 'path': 'a.v', 'line': 2},
+                {'kind': 'trusted', 'path': 'a.v', 'line': 2},
+                {'kind': 'trusted', 'path': 'b.rs', 'line': 2},
+                {'kind': 'assume', 'path': 'b.rs', 'line': 3},
+            ],
+        )
+
+    def test_formal_run_marker_leading_identifier_picks_the_kind(self):
+        for marker, kind in [
+            ('assume(', 'assume'),
+            ('axiom foo', 'axiom'),
+            ('external_body', 'external_body'),
+            ('admit.', 'admit'),
+            ('#[verifier::external_body]', 'trusted'),
+            ('unsafe', 'trusted'),
+        ]:
+            with self.subTest(marker=marker):
+                found = self.formal.markers({'f': f'{marker}\n'}, [marker])
+                self.assertEqual(found, [{'kind': kind, 'path': 'f', 'line': 1}])
+        self.assertEqual(self.formal.markers({'f': 'x\n'}, []), [])
 
 
 class SubagentKitchenTests(KitchenScriptTests):
