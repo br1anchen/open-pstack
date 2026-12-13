@@ -9,6 +9,7 @@ import re
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 KEBAB = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
 HEX = re.compile(r'^[0-9a-fA-F]{7,64}$')
@@ -296,10 +297,17 @@ def _strings(value) -> list[str]:
     return [s for s in value if isinstance(s, str)]
 
 
-def coverage(root: Path) -> dict[str, dict[str, list[str]] | None]:
+class Coverage(TypedDict):
+    manifest: str
+    covers: list[str]
+    spec: list[str]
+    files: list[str]
+
+
+def coverage(root: Path) -> dict[str, Coverage | None]:
     """What each manifest says it covers, by skill directory: `covers` and `spec` globs and the `covered` and `replay` files. A manifest that does
     not load, or whose `property` is not a list of tables, maps to None; a wrongly typed value is skipped, since `problems` reports it."""
-    out: dict[str, dict[str, list[str]] | None] = {}
+    out: dict[str, Coverage | None] = {}
     for path in manifests(root):
         rel, data, _ = _load(root, path)
         skill = path.parent.relative_to(root).as_posix()
@@ -323,7 +331,7 @@ def coverage(root: Path) -> dict[str, dict[str, list[str]] | None]:
                     if isinstance(row, dict) and isinstance(row.get('file'), str):
                         files.add(row['file'])
         out[skill] = {
-            'manifest': [rel],
+            'manifest': rel,
             'covers': sorted(covers),
             'spec': sorted(spec),
             'files': sorted(files),

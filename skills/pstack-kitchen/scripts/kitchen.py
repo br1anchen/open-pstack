@@ -1910,7 +1910,7 @@ def doctor(
     declared = {skill: c for skill, c in formal_module().coverage(root).items() if c}
     unlisted = []
     for c in declared.values():
-        manifest = c['manifest'][0]
+        manifest = c['manifest']
         specs = [glob_regex(g) for g in c['spec']]
         globs = specs + [glob_regex(g) for g in c['covers']]
         for f in files:

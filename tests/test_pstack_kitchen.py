@@ -14917,7 +14917,7 @@ class FormalManifestTests(KitchenTests):
             self.formal.coverage(self.repo),
             {
                 '.agents/skills/formal-lease': {
-                    'manifest': [self.MANIFEST],
+                    'manifest': self.MANIFEST,
                     'covers': ['src/lease.rs'],
                     'spec': ['specs/**/*.spock'],
                     'files': ['src/conformance.rs', 'src/lease.rs'],
@@ -15057,7 +15057,9 @@ class FormalManifestTests(KitchenTests):
     def test_formal_manifest_does_not_import_outside_the_standard_library(self):
         tree = (script.with_name('formal.py')).read_text()
         imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))
-        self.assertLessEqual(imports, {'re', 'tomllib', 'pathlib', 'collections'})
+        self.assertLessEqual(
+            imports, {'re', 'tomllib', 'pathlib', 'collections', 'typing'}
+        )
         self.assertNotIn('def glob_regex', tree)
 
 
