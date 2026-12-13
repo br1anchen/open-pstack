@@ -4468,6 +4468,25 @@ def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, 
     }
 
 
+def formal_scope_globs(globs: list[str], named: list[str]) -> list[str]:
+    """The raw Scope globs that could write a formal manifest that no changed path already names: a glob with a literal prefix that matches a
+    manifest path, either the stock probe or the glob's own directory with `formal.toml` where the glob ends in a wildcard. A glob that is all
+    wildcard (`**`) says nothing about formal skills."""
+    formal = formal_module()
+    out = []
+    for glob in globs:
+        literal = re.split(r'[*?\[]', glob, maxsplit=1)[0]
+        rx = glob_regex(glob)
+        stem = re.sub(r'\*\*/?|[*?]', 'x', glob)
+        probes = ['.agents/skills/formal-x/formal.toml']
+        if glob.endswith('*') and '/' in stem:
+            probes.append(stem.rsplit('/', 1)[0] + '/formal.toml')
+        hit = any(rx.match(c) and formal.MANIFEST_PATH.match(c) for c in probes)
+        if literal and hit and not any(rx.match(m) for m in named):
+            out.append(glob)
+    return out
+
+
 def classify_change(
     inv: Invocation,
     base: str | None = None,
@@ -4493,6 +4512,11 @@ def classify_change(
         ]
         reasons += [f'formal: {p}' for p in scope['problems']]
         reasons += [f'formal: manifest {m} in scope' for m in scope['manifests']]
+        if paths:
+            reasons += [
+                f'formal: scope {g} may write a formal manifest'
+                for g in formal_scope_globs(change.scope_globs, scope['manifests'])
+            ]
     else:
         head_rev = head or 'HEAD'
         assert base is not None  # changes() refused a range with no base

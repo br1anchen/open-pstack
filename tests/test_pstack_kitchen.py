@@ -15766,6 +15766,34 @@ class FormalClassifyCliTests(FormalClassifyFixture):
                 'formal: manifest .agents/skills/formal-new/formal.toml in scope',
                 data['escalate'],
             )
+        self.git('reset', '-q', '--hard', self.start)
+        rows = [
+            ('.agents/skills/formal-new/**', True),
+            ('.agents/skills/formal-new/*', True),
+            ('.agents/**', True),
+            ('.agents/skills/formal-*/formal.toml', True),
+            ('**', False),
+            ('docs/**', False),
+            ('.agents/skills/verify-app/**', False),
+        ]
+        for glob, escalates in rows:
+            with self.subTest(glob=glob):
+                data = self.data('classify', '--paths', glob)
+                reasons = self.formal_reasons(data)
+                if escalates:
+                    self.assertTrue(reasons, glob)
+                    self.assertEqual(data['risk'], 'escalated')
+                else:
+                    self.assertFalse(
+                        [r for r in reasons if 'may write a formal manifest' in r], glob
+                    )
+        with self.subTest('reason'):
+            glob = '.agents/skills/formal-new/**'
+            data = self.data('classify', '--paths', glob)
+            self.assertIn(
+                f'formal: scope {glob} may write a formal manifest',
+                self.formal_reasons(data),
+            )
 
     def test_formal_classify_scope_with_a_manifest_that_does_not_validate(self):
         for name, text in [
