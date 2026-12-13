@@ -370,6 +370,21 @@ MARKER_KINDS = ('assume', 'sorry', 'axiom', 'admit', 'external_body')
 LEADING_IDENTIFIER = re.compile(r'[A-Za-z_]\w*')
 
 
+def _normal_controls(p: dict) -> dict:
+    """The property's negative controls with `expect_exit` always a list when present."""
+    controls = p.get('negative_control')
+    if not isinstance(controls, list):
+        return {}
+    return {
+        'negative_control': [
+            {**c, 'expect_exit': [c['expect_exit']]}
+            if isinstance(c, dict) and isinstance(c.get('expect_exit'), int)
+            else c
+            for c in controls
+        ]
+    }
+
+
 def plan(root: Path) -> list[dict]:
     """Every property of every manifest that loads, as its table plus `manifest`, the repo-relative manifest path, in manifest then file order.
     Callers run `problems` first."""
@@ -379,7 +394,7 @@ def plan(root: Path) -> list[dict]:
         props = data.get('property') if data else None
         for p in props if isinstance(props, list) else []:
             if isinstance(p, dict):
-                rows.append({**p, 'manifest': rel})
+                rows.append({**p, 'manifest': rel, **_normal_controls(p)})
     return rows
 
 
@@ -401,9 +416,19 @@ def outcome(command_exit: int, version_failed: bool, controls: list[str]) -> str
     return 'vacuous' if 'missed' in controls else 'pass'
 
 
-def control_outcome(exit_code: int) -> str:
-    """A control that did not run to a rejection proves nothing."""
-    return 'missed' if exit_code in (0, 124, 126, 127) else 'caught'
+def control_outcome(
+    exit: int,
+    output: str,
+    expect_exit: list[int] | None,
+    expect_output: str | None,
+) -> str:
+    """`caught` when the control was rejected for the reason it names. With `expect_exit` or `expect_output` set, every one set must hold: the exit is in the list and the regular expression is found in the output. With neither, any exit but 0, 124 (timeout), 126, 127 (not run) and a negative one (killed by a signal) counts."""
+    if expect_exit is not None or expect_output is not None:
+        held = expect_exit is None or exit in expect_exit
+        if expect_output is not None and not re.search(expect_output, output):
+            held = False
+        return 'caught' if held else 'missed'
+    return 'missed' if exit < 0 or exit in (0, 124, 126, 127) else 'caught'
 
 
 def marker_kind(marker: str) -> str:

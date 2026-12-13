@@ -15157,17 +15157,62 @@ class FormalRunTests(KitchenTests):
                 self.assertEqual(self.formal.outcome(*args), want)
 
     def test_formal_run_control_outcome_table(self):
-        for code, want in [
-            (0, 'missed'),
-            (124, 'missed'),
-            (126, 'missed'),
-            (127, 'missed'),
-            (1, 'caught'),
-            (2, 'caught'),
-            (101, 'caught'),
-        ]:
-            with self.subTest(code=code):
-                self.assertEqual(self.formal.control_outcome(code), want)
+        rows = [
+            ((0, '', None, None), 'missed'),
+            ((124, '', None, None), 'missed'),
+            ((126, '', None, None), 'missed'),
+            ((127, '', None, None), 'missed'),
+            ((-9, '', None, None), 'missed'),
+            ((-9, '', [9], None), 'missed'),
+            ((1, '', None, None), 'caught'),
+            ((2, '', None, None), 'caught'),
+            ((101, '', None, None), 'caught'),
+            ((123, '', None, None), 'caught'),
+            ((125, '', None, None), 'caught'),
+            ((128, '', None, None), 'caught'),
+            ((255, '', None, None), 'caught'),
+            ((12, '', [12], None), 'caught'),
+            ((150, '', [12], None), 'missed'),
+            ((14, '', [12, 14], None), 'caught'),
+            (
+                (
+                    1,
+                    'verification results:: 0 verified, 2 errors',
+                    None,
+                    r'[1-9]\d* errors',
+                ),
+                'caught',
+            ),
+            (
+                (
+                    1,
+                    'verification results:: 3 verified, 0 errors',
+                    None,
+                    r'[1-9]\d* errors',
+                ),
+                'missed',
+            ),
+            ((1, 'syntax error', None, 'errors'), 'missed'),
+            ((0, 'errors', None, 'errors'), 'caught'),
+            ((12, 'broke', [12], 'broke'), 'caught'),
+            ((12, 'fine', [12], 'broke'), 'missed'),
+            ((150, 'broke', [12], 'broke'), 'missed'),
+        ]
+        for args, want in rows:
+            with self.subTest(args=args):
+                self.assertEqual(self.formal.control_outcome(*args), want)
+
+    def test_formal_run_plan_makes_expect_exit_a_list(self):
+        self.write(
+            '.agents/skills/formal-lease/formal.toml',
+            FORMAL_MANIFEST.replace(
+                'command = "spock check --model before_fix specs/lease.spock"\n',
+                'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 12\n',
+                1,
+            ),
+        )
+        found = self.formal.plan(self.repo)
+        self.assertEqual(found[0]['negative_control'][0]['expect_exit'], [12])
 
     def test_formal_run_marker_kinds_and_lines(self):
         texts = {

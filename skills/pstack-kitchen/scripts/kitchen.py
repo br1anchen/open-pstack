@@ -4751,7 +4751,7 @@ def _run_property(
             controls.append(
                 {
                     'id': control['id'],
-                    'outcome': formal.control_outcome(control_code),
+                    'outcome': formal.control_outcome(control_code, '', None, None),
                 }
             )
     if _tracked_changes(root):
