@@ -15790,9 +15790,15 @@ class FormalClassifyCliTests(FormalClassifyFixture):
             ('*/skills/formal-*/formal.toml', True),
             ('**/*.toml', True),
             ('.agents/skills/formal-new/formal.toml', True),
+            ('.agents/skills/formal-new/*.toml', True),
+            ('.agents/skills/formal-new/formal.*', True),
+            ('**/formal-new/*', True),
+            ('.agents/*/formal-new/**', True),
             ('**', False),
             ('docs/**', False),
             ('.agents/skills/verify-app/**', False),
+            ('.agents/skills/verify-app/*.toml', False),
+            ('docs/formal-notes/*.md', False),
         ]
         for glob, escalates in rows:
             with self.subTest(glob=glob):

@@ -4469,19 +4469,26 @@ def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, 
 
 
 def formal_scope_globs(globs: list[str], named: list[str]) -> list[str]:
-    """The raw Scope globs that could write a formal manifest that no changed path already names: a glob that matches a manifest path, either the
-    stock probe or the glob's own directory with `formal.toml` where the glob ends in a wildcard. A glob with no literal text once `*`, `?`, `/` and
-    bracket classes are removed (`**`, `*`, `**/*`, `*/**`) says nothing about formal skills and is skipped; every other glob that matches a probe
-    escalates, a leading wildcard (`**/formal.toml`, `**/*.toml`) included."""
+    """The raw Scope globs that could write a formal manifest that no changed path already names. A heuristic over the glob's text, with land-check
+    as the backstop: a manifest a unit creates is, in range mode, a touched property that needs a result before landing. A glob escalates when it
+    matches a probe path that is a manifest path: the stock `.agents/skills/formal-x/formal.toml`, `.agents/skills/<segment>/formal.toml` for each
+    `/`-separated segment that starts with `formal-`, and the glob's own directory with `formal.toml`, whatever the glob's last segment is. A glob
+    with no literal text once `*`, `?`, `/` and bracket classes are removed (`**`, `*`, `**/*`, `*/**`) says nothing about formal skills and is
+    skipped; a leading wildcard (`**/formal.toml`, `**/*.toml`) escalates like any other."""
     formal = formal_module()
     out = []
     for glob in globs:
         if not re.sub(r'\[[^\]]*\]|[*?/]', '', glob):
             continue
         rx = glob_regex(glob)
-        stem = re.sub(r'\*\*/?|[*?]', 'x', glob)
+        stem = re.sub(r'\[[^\]]*\]|[*?]+', 'x', glob)
         probes = ['.agents/skills/formal-x/formal.toml']
-        if glob.endswith('*') and '/' in stem:
+        probes += [
+            f'.agents/skills/{seg}/formal.toml'
+            for seg in stem.split('/')
+            if seg.startswith('formal-')
+        ]
+        if '/' in stem:
             probes.append(stem.rsplit('/', 1)[0] + '/formal.toml')
         hit = any(rx.match(c) and formal.MANIFEST_PATH.match(c) for c in probes)
         if hit and not any(rx.match(m) for m in named):
