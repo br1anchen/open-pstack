@@ -14818,6 +14818,51 @@ FORMAL_CASES = [
         'property[0].negative_control[1].id: duplicate id before-fix',
     ),
     (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 0\n',
+        'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = []\n',
+        'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = "12"\n',
+        'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = true\n',
+        'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 256\n',
+        'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = [12, true]\n',
+        'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_output = ""\n',
+        'property[0].negative_control[0].expect_output: expected a non-empty string',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_output = 3\n',
+        'property[0].negative_control[0].expect_output: expected a non-empty string',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_output = "(unclosed"\n',
+        'property[0].negative_control[0].expect_output: not a regular expression: ',
+    ),
+    (
         'holders = 2',
         'holders = -1',
         'property[0].bounds.holders: expected an integer >= 0',
@@ -14945,6 +14990,21 @@ class FormalManifestTests(KitchenTests):
         self.assertEqual(found['covers'], ['src/lease.rs'])
         self.assertEqual(found['spec'], [])
         self.assertEqual(found['files'], ['src/conformance.rs'])
+
+    def test_formal_manifest_accepts_control_expectations(self):
+        command = 'command = "spock check --model before_fix specs/lease.spock"\n'
+        for extra in (
+            'expect_exit = 12',
+            'expect_exit = [12, 14, 255]',
+            'expect_output = "errors: [1-9]"',
+            'expect_exit = 1\nexpect_output = "x"',
+        ):
+            with self.subTest(extra=extra):
+                self.write(
+                    self.MANIFEST,
+                    FORMAL_MANIFEST.replace(command, command + extra + '\n', 1),
+                )
+                self.assertEqual(self.problems(), [])
 
     def test_formal_manifest_no_manifests_no_problems(self):
         self.assertEqual(self.problems(), [])

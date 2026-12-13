@@ -190,6 +190,30 @@ def _breaks(c: _Check, where: str, table: dict, invariants: list[str]) -> None:
         c.add(f'{where}.breaks', f'{table["breaks"]} is not one of invariants')
 
 
+def _expectations(c: _Check, where: str, table: dict) -> None:
+    """`expect_exit` (an int or a non-empty list of ints, 1 to 255) and `expect_output` (a regular expression) of a negative control."""
+    if 'expect_exit' in table:
+        v = table['expect_exit']
+        codes = v if isinstance(v, list) else [v]
+        if not codes or not all(
+            isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 255
+            for n in codes
+        ):
+            c.add(
+                f'{where}.expect_exit',
+                'expected an integer 1 to 255 or a non-empty list of them',
+            )
+    if 'expect_output' in table:
+        v = table['expect_output']
+        if not isinstance(v, str) or not v:
+            c.add(f'{where}.expect_output', 'expected a non-empty string')
+        else:
+            try:
+                re.compile(v)
+            except re.error as e:
+                c.add(f'{where}.expect_output', f'not a regular expression: {e}')
+
+
 def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
     c.unknown(where, p, PROPERTY_KEYS)
     c.kebab_id(where, p, ids)
@@ -210,9 +234,10 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
 
     controls: set[str] = set()
     for w, t in c.tables(where, p, 'negative_control'):
-        c.unknown(w, t, ('id', 'command'))
+        c.unknown(w, t, ('id', 'command', 'expect_exit', 'expect_output'))
         c.kebab_id(w, t, controls)
         c.string(w, t, 'command')
+        _expectations(c, w, t)
     bounds = c.int_table(where, p, 'bounds')
     floors = c.int_table(where, p, 'floors')
     c.below_floor(f'{where}.bounds', bounds, floors)
