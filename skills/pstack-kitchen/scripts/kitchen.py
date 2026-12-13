@@ -4683,11 +4683,6 @@ def formal_run(
     """Run each formal property (all, or the `ids`) at HEAD and write its result file, `formal-contract.md` "Result file v1". The result
     describes a commit, so the tree must be clean and the manifest and the file lists come from the commit's tree. Returns the result objects,
     each with its `path`."""
-    if inv.at:
-        raise KitchenError(
-            'formal: --at is not supported; formal manifests are read from the working tree',
-            1,
-        )
     root = repo_root(inv.root)
     formal = formal_module()
     if _tracked_changes(root):

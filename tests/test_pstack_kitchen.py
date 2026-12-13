@@ -15046,7 +15046,7 @@ class FormalManifestTests(KitchenTests):
     def test_formal_manifest_refuses_at(self):
         self.write(self.MANIFEST, FORMAL_MANIFEST)
         self.commit('manifest')
-        for sub in ('list', 'validate'):
+        for sub in ('list', 'validate', 'run'):
             with self.subTest(sub=sub):
                 out = self.run_kitchen('--at', 'HEAD', 'formal', sub, code=1)
                 self.assertIn(
@@ -15471,6 +15471,23 @@ class FormalRunCommandTests(KitchenTests):
         self.assertEqual(
             self.run_kitchen('formal', 'results', '--head', head[:8]), want
         )
+
+    def test_formal_run_head_is_only_for_results(self):
+        self.committed()
+        out = self.run_kitchen('formal', 'run', '--head', 'HEAD', code=1)
+        self.assertIn('formal: --head is only for results', out)
+        self.assertFalse((self.statedir() / 'formal').exists())
+
+    def test_formal_run_results_lists_two_properties_sorted(self):
+        other = '.agents/skills/formal-other/formal.toml'
+        self.write(self.MANIFEST, self.manifest())
+        self.write(other, self.manifest().replace('lease-fencing', 'a-fencing', 1))
+        head = self.commit('formal')
+        self.run_kitchen('formal', 'run')
+        root = self.statedir() / 'formal'
+        want = [str(root / 'a-fencing' / f'{head}.json'), str(self.result_path(head))]
+        self.assertEqual(self.run_kitchen('formal', 'results').splitlines(), want)
+        self.assertEqual(self.data('formal', 'results'), want)
 
     def test_formal_run_results_unknown_rev_exits_one(self):
         self.committed()
