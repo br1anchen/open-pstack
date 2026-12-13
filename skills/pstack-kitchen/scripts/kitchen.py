@@ -4757,6 +4757,11 @@ def _run_property(
                     'outcome': formal.control_outcome(control_code),
                 }
             )
+    if _tracked_changes(root):
+        raise KitchenError(
+            f'formal run: {prop["id"]} left uncommitted changes to tracked files; no result written',
+            1,
+        )
     runtime = round(seconds, 3)
     budget = prop.get('budget_s')
     result = {

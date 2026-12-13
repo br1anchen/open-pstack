@@ -15338,6 +15338,20 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertEqual(found['assumptions'], [])
 
+    def test_formal_run_a_run_that_changes_tracked_files_writes_no_result(self):
+        self.write(
+            'tools/dirty',
+            '#!/bin/sh\necho more >> src/lease.rs\nexit 1\n',
+        )
+        (self.repo / 'tools/dirty').chmod(0o755)
+        head = self.committed(controls=['tools/dirty'])
+        out = self.run_kitchen('formal', 'run', code=1)
+        self.assertIn(
+            'formal run: lease-fencing left uncommitted changes to tracked files; no result written',
+            out,
+        )
+        self.assertFalse(self.result_path(head).exists())
+
     def test_formal_run_over_budget_needs_a_reason(self):
         head = self.committed(extra=[('budget_s = 5', 'budget_s = 0.000001')])
         out = self.run_kitchen('formal', 'run')
