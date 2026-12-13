@@ -5030,8 +5030,7 @@ def _result_at(root: Path, prop_id: str, sha: str) -> dict | None:
 
 
 def formal_landing(inv: Invocation, base: str, head: str) -> dict:
-    """What landing a stack from `base` to `head` asks of its formal properties, `formal-contract.md` "Escalation (A5)": `required`, each property the
-    stack touched that `head` still has; `lines` and `warnings` for those whose result file for `head` is a `pass` that matches the head's fingerprint;
+    """What landing a stack from `base` to `head` asks of its formal properties, `formal-contract.md` "Escalation (A5)": `lines` and `warnings` for those whose result file for `head` is a `pass` that matches the head's fingerprint;
     `problems` for the rest, for a `block = true` property (at either end) with a new trusted-marker hit and for a manifest of `head` that does not read.
     Nothing is run: a result is read, never trusted, and its hashes are recomputed from the head's tree."""
     root = repo_root(inv.root)
@@ -5039,7 +5038,6 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
         'lines': [],
         'warnings': [],
         'problems': [],
-        'required': [],
     }
     sha = _commit_of(root, head)
     after, bad_head = formal_at(root, sha)
@@ -5057,7 +5055,6 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
         if t['removed']:
             continue
         pid = t['id']
-        found['required'].append(pid)
         result = _result_at(root, pid, sha)
         if result is None:
             found['problems'].append(

@@ -15898,7 +15898,7 @@ class FormalLandTests(KitchenTests):
         head = self.covered_edit()
         self.formal_run()
         found = self.land()
-        self.assertEqual(found['required'], ['lease-fencing'])
+        self.assertEqual([x.split()[1] for x in found['lines']], ['lease-fencing'])
         self.assertEqual(found['problems'], [])
         self.assertEqual(found['warnings'], [])
         self.assertRegex(
@@ -15994,7 +15994,6 @@ class FormalLandTests(KitchenTests):
                     found['problems'], [w.replace('@', head) for w in want]
                 )
                 self.assertEqual(found['lines'], [])
-                self.assertEqual(found['required'], ['lease-fencing'])
 
     def test_formal_land_no_result_at_the_head_is_refused(self):
         self.covered_edit()
@@ -16030,7 +16029,7 @@ class FormalLandTests(KitchenTests):
         self.commit('remove other')
         self.formal_run('lease-fencing')
         found = self.land()
-        self.assertEqual(found['required'], ['lease-fencing'])
+        self.assertEqual([x.split()[1] for x in found['lines']], ['lease-fencing'])
         self.assertEqual(found['problems'], [])
 
     def test_formal_land_a_manifest_edit_requires_each_property_of_it(self):
@@ -16038,7 +16037,7 @@ class FormalLandTests(KitchenTests):
         head = self.commit('edit the manifest')
         self.formal_run('lease-fencing')
         found = self.land()
-        self.assertEqual(found['required'], ['lease-fencing', 'other'])
+        self.assertEqual([x.split()[1] for x in found['lines']], ['lease-fencing'])
         self.assertEqual(
             found['problems'],
             [
@@ -16128,7 +16127,6 @@ class FormalLandTests(KitchenTests):
                 'formal: lease-fencing new trusted marker assume at src/lease.rs:2 (block = true)'
             ],
         )
-        self.assertEqual(found['required'], ['other'])
 
     def test_formal_land_block_manifest_broken_at_the_head(self):
         self.write(self.MANIFEST, self.manifest(True, '["assume("]'))
@@ -16155,7 +16153,6 @@ class FormalLandTests(KitchenTests):
                 'problems': [
                     'formal: no landing base; run verify --landing --parent REF'
                 ],
-                'required': [],
             },
         )
 
@@ -16163,7 +16160,7 @@ class FormalLandTests(KitchenTests):
         self.git('rm', '-q', self.MANIFEST)
         base = self.commit('no manifest')
         self.change({'src/lease.rs': 'y\n'})
-        empty = {'lines': [], 'warnings': [], 'problems': [], 'required': []}
+        empty = {'lines': [], 'warnings': [], 'problems': []}
         self.assertEqual(self.land(base), empty)
         self.assertEqual(self.land(base=''), empty)
 
