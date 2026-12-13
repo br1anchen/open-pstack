@@ -15597,6 +15597,19 @@ class FormalClassifyBlockTests(FormalClassifyFixture):
             [f'property other is in {self.MANIFEST} and {other} at {head[:12]}'],
         )
 
+    def test_formal_classify_a_property_id_twice_in_one_manifest_is_a_problem(self):
+        self.write(
+            self.MANIFEST, FORMAL_MANIFEST + '\n' + FORMAL_MANIFEST.split('\n', 2)[2]
+        )
+        head = self.commit('duplicate id in one manifest')
+        _, problems = kitchen.formal_at(self.repo, head)
+        self.assertEqual(
+            problems,
+            [
+                f'property lease-fencing is defined twice in {self.MANIFEST} at {head[:12]}'
+            ],
+        )
+
 
 class FormalClassifyCliTests(FormalClassifyFixture):
     """The `classify` command over the same repo: the reasons a change to a formal property escalates with."""
@@ -15772,6 +15785,11 @@ class FormalClassifyCliTests(FormalClassifyFixture):
             ('.agents/skills/formal-new/*', True),
             ('.agents/**', True),
             ('.agents/skills/formal-*/formal.toml', True),
+            ('**/formal.toml', True),
+            ('**/formal-*/**', True),
+            ('*/skills/formal-*/formal.toml', True),
+            ('**/*.toml', True),
+            ('.agents/skills/formal-new/formal.toml', True),
             ('**', False),
             ('docs/**', False),
             ('.agents/skills/verify-app/**', False),
@@ -15811,6 +15829,24 @@ class FormalClassifyCliTests(FormalClassifyFixture):
 
 
 class FormalClassifyWithoutManifestTests(KitchenTests):
+    def test_formal_classify_scope_globs_that_cannot_write_a_manifest_are_routine(self):
+        for glob in ['**', '*', '**/*', '*/**', 'src/**/*.py']:
+            with self.subTest(glob=glob):
+                data = self.data('classify', '--paths', glob)
+                self.assertEqual(
+                    [x for x in data['escalate'] if x.startswith('formal:')], [], glob
+                )
+                if glob == 'src/**/*.py':
+                    self.assertEqual(data['risk'], 'routine', glob)
+
+    def test_formal_classify_leading_wildcard_scope_globs_escalate(self):
+        data = self.data('classify', '--paths', '**/formal.toml')
+        self.assertIn(
+            'formal: scope **/formal.toml may write a formal manifest',
+            data['escalate'],
+        )
+        self.assertEqual(data['risk'], 'escalated')
+
     def test_formal_classify_a_repo_with_no_manifest_prints_what_it_printed(self):
         head = self.change({'src/app.py': 'def main():\n    return 2\n'})
         out = self.run_kitchen('classify', '--base', self.base, '--head', head)
@@ -15911,6 +15947,9 @@ class FormalLandTests(KitchenTests):
         missing = lambda: [  # noqa: E731
             'formal: lease-fencing has no result at @; run kitchen.py formal run --id lease-fencing'
         ]
+        unreadable = lambda: [  # noqa: E731
+            'formal: lease-fencing result at @ is unreadable ($P); run kitchen.py formal run --id lease-fencing'
+        ]
         mismatch = lambda what: [  # noqa: E731
             f'formal: lease-fencing result at @ does not match the head ({what})'
         ]
@@ -15978,9 +16017,14 @@ class FormalLandTests(KitchenTests):
                 ),
                 mismatch('commit, spec') + not_pass('fail'),
             ),
-            ('not JSON', not_json, missing()),
-            ('not an object', a_list, missing()),
-            ('a key missing', no_runtime, missing()),
+            (
+                'no file',
+                lambda: self.result_path('lease-fencing').unlink(),
+                missing(),
+            ),
+            ('not JSON', not_json, unreadable()),
+            ('not an object', a_list, unreadable()),
+            ('a key missing', no_runtime, unreadable()),
         ]
         for name, damage, want in rows:
             with self.subTest(name):
@@ -15990,8 +16034,10 @@ class FormalLandTests(KitchenTests):
                 damage()
                 found = self.land()
                 head = self.git('rev-parse', 'HEAD')[:12]
+                path = str(self.result_path('lease-fencing'))
                 self.assertEqual(
-                    found['problems'], [w.replace('@', head) for w in want]
+                    found['problems'],
+                    [w.replace('@', head).replace('$P', path) for w in want],
                 )
                 self.assertEqual(found['lines'], [])
 
@@ -16602,10 +16648,13 @@ class FormalRunCommandTests(KitchenTests):
         for line in self.git('ls-tree', '-r', 'HEAD').splitlines():
             meta, name = line.split('\t')
             tree[name] = meta.split()[2]
-        lines = ''.join(f'{n}\0{tree[n]}\n' for n in print_['covers_paths'])
-        self.assertEqual(
-            print_['covers_hash'], hashlib.sha256(lines.encode()).hexdigest()
-        )
+        for kind in ('covers', 'spec'):
+            self.assertTrue(print_[f'{kind}_paths'], kind)
+            lines = ''.join(f'{n}\0{tree[n]}\n' for n in print_[f'{kind}_paths'])
+            self.assertEqual(
+                print_[f'{kind}_hash'], hashlib.sha256(lines.encode()).hexdigest()
+            )
+            self.assertEqual(found[f'{kind}_hash'], print_[f'{kind}_hash'])
         self.assertEqual(print_['manifest_hash'], tree[self.MANIFEST])
 
     def test_formal_run_results_lists_what_run_wrote_for_head(self):

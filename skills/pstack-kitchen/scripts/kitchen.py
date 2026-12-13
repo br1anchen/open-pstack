@@ -4469,20 +4469,22 @@ def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, 
 
 
 def formal_scope_globs(globs: list[str], named: list[str]) -> list[str]:
-    """The raw Scope globs that could write a formal manifest that no changed path already names: a glob with a literal prefix that matches a
-    manifest path, either the stock probe or the glob's own directory with `formal.toml` where the glob ends in a wildcard. A glob that is all
-    wildcard (`**`) says nothing about formal skills."""
+    """The raw Scope globs that could write a formal manifest that no changed path already names: a glob that matches a manifest path, either the
+    stock probe or the glob's own directory with `formal.toml` where the glob ends in a wildcard. A glob with no literal text once `*`, `?`, `/` and
+    bracket classes are removed (`**`, `*`, `**/*`, `*/**`) says nothing about formal skills and is skipped; every other glob that matches a probe
+    escalates, a leading wildcard (`**/formal.toml`, `**/*.toml`) included."""
     formal = formal_module()
     out = []
     for glob in globs:
-        literal = re.split(r'[*?\[]', glob, maxsplit=1)[0]
+        if not re.sub(r'\[[^\]]*\]|[*?/]', '', glob):
+            continue
         rx = glob_regex(glob)
         stem = re.sub(r'\*\*/?|[*?]', 'x', glob)
         probes = ['.agents/skills/formal-x/formal.toml']
         if glob.endswith('*') and '/' in stem:
             probes.append(stem.rsplit('/', 1)[0] + '/formal.toml')
         hit = any(rx.match(c) and formal.MANIFEST_PATH.match(c) for c in probes)
-        if literal and hit and not any(rx.match(m) for m in named):
+        if hit and not any(rx.match(m) for m in named):
             out.append(glob)
     return out
 
@@ -4867,6 +4869,14 @@ def _formal_read(root: Path, sha: str) -> FormalRev:
             f'manifest {path} property {"list" if n < 0 else n} is malformed at {sha[:12]}'
             for n in bad
         ]
+        listed_props = data.get('property')
+        ids = [
+            p['id']
+            for p in (listed_props if isinstance(listed_props, list) else [])
+            if isinstance(p, dict) and isinstance(p.get('id'), str)
+        ]
+        for pid in dict.fromkeys(i for i in ids if ids.count(i) > 1):
+            problems.append(f'property {pid} is defined twice in {path} at {sha[:12]}')
         for pid, prop in found.items():
             if pid in props:
                 problems.append(
@@ -5012,25 +5022,28 @@ def _seconds(value: float) -> str:
     return f'{value:.3f}'.rstrip('0').rstrip('.')
 
 
-def _result_at(root: Path, prop_id: str, sha: str) -> dict | None:
-    """The result file `formal run` wrote for a property at a commit, or None when it is missing or is not a JSON object with the keys land-check reads."""
+def _result_at(root: Path, prop_id: str, sha: str) -> dict | str:
+    """The result file `formal run` wrote for a property at a commit: its dict, `'missing'` when there is no file, or `'unreadable'` when the file
+    is not a JSON object with the keys land-check reads."""
     path = state_dir(root) / 'formal' / prop_id / f'{sha}.json'
+    if not path.exists():
+        return 'missing'
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
-        return None
+        return 'unreadable'
     texts = ('commit', 'covers_hash', 'spec_hash', 'manifest_hash', 'result')
     if not isinstance(data, dict) or not all(
         isinstance(data.get(k), str) for k in texts
     ):
-        return None
+        return 'unreadable'
     if not _number(data.get('runtime_s')):
-        return None
+        return 'unreadable'
     return data
 
 
 def formal_landing(inv: Invocation, base: str, head: str) -> dict:
-    """What landing a stack from `base` to `head` asks of its formal properties, `formal-contract.md` "Escalation (A5)": `lines` and `warnings` for those whose result file for `head` is a `pass` that matches the head's fingerprint;
+    """What landing a stack from `base` to `head` asks of its formal properties, `formal-contract.md` "Escalation (A5)": `lines` and `warnings` for the properties the stack touched that are still at head and whose result file for `head` is a `pass` that matches the head's fingerprint;
     `problems` for the rest, for a `block = true` property (at either end) with a new trusted-marker hit and for a manifest of `head` that does not read.
     Nothing is run: a result is read, never trusted, and its hashes are recomputed from the head's tree."""
     root = repo_root(inv.root)
@@ -5056,9 +5069,11 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
             continue
         pid = t['id']
         result = _result_at(root, pid, sha)
-        if result is None:
+        if isinstance(result, str):
             found['problems'].append(
                 f'formal: {pid} has no result at {short}; run kitchen.py formal run --id {pid}'
+                if result == 'missing'
+                else f'formal: {pid} result at {short} is unreadable ({state_dir(root) / "formal" / pid / f"{sha}.json"}); run kitchen.py formal run --id {pid}'
             )
             continue
         print_ = formal_fingerprint(root, sha, after[pid], entries)
