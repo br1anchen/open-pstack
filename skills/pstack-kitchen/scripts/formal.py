@@ -229,7 +229,8 @@ def problems(root: Path, tracked: list[str]) -> list[str]:
             continue
         c = _Check(rel, tracked)
         c.unknown('', data, ('version', 'property'))
-        if data.get('version') != 1 or isinstance(data.get('version'), bool):
+        version = data.get('version')
+        if type(version) is not int or version != 1:
             c.add('version', 'expected 1')
         props = c.tables('', data, 'property')
         if 'property' not in data or (not props and data['property'] == []):
