@@ -14602,6 +14602,187 @@ for _name in dir(KitchenScriptTests):
         setattr(KitchenRexTests, _name, None)
 
 
+FORMAL_MANIFEST = textwrap.dedent("""\
+    version = 1
+
+    [[property]]
+    id = "lease-fencing"
+    statement = "A lease token rises with every grant."
+    tool = "spock"
+    tool_version_cmd = "spock --version"
+    kind = "model-check"
+    covers = ["src/lease.rs"]
+    spec = ["specs/**/*.spock"]
+    command = "spock test specs"
+    assumptions = ["txn atomic"]
+    trusted_markers = []
+    tier = "fast"
+    budget_s = 5
+    block = false
+    sync = { subject = "Derive a fencing token" }
+    subsumes_tests = []
+    retained_tests = ["a_lease_is_fenced"]
+
+    [[property.negative_control]]
+    id = "before-fix"
+    command = "spock check --model before_fix specs/lease.spock"
+
+    [property.bounds]
+    holders = 2
+
+    [[property.covered]]
+    file = "src/lease.rs"
+    functions = ["take_over"]
+
+    [[property.model]]
+    name = "fixed"
+    expect = "ok"
+    invariants = ["no_stale_write"]
+
+    [[property.replay]]
+    file = "src/conformance.rs"
+    test = "a_lease_is_fenced"
+    command = "cargo test a_lease_is_fenced"
+    """)
+
+FORMAL_FILES = {
+    'src/lease.rs': 'x\n',
+    'specs/lease.spock': 'x\n',
+    'src/conformance.rs': 'x\n',
+}
+
+FORMAL_CASES = [
+    ('version = 1', 'version = 2', 'version: expected 1'),
+    (
+        FORMAL_MANIFEST,
+        'version = 1\nproperty = []\n',
+        'property: expected a non-empty array of tables',
+    ),
+    (
+        'id = "lease-fencing"',
+        'id = "Lease_Fencing"',
+        'property[0].id: expected a kebab-case',
+    ),
+    (
+        'statement = "A lease token rises with every grant."\n',
+        '',
+        'property[0].statement: required',
+    ),
+    ('kind = "model-check"', 'kind = "magic"', 'property[0].kind: expected one of'),
+    (
+        'covers = ["src/lease.rs"]',
+        'covers = []',
+        'property[0].covers: expected a non-empty list',
+    ),
+    (
+        'covers = ["src/lease.rs"]',
+        'covers = ["src/lease.rs", "src/gone.rs"]',
+        'property[0].covers[1]: matches no tracked file: src/gone.rs',
+    ),
+    ('tier = "fast"', 'tier = "never"', 'property[0].tier: expected one of'),
+    (
+        'budget_s = 5',
+        'budget_s = true',
+        'property[0].budget_s: expected a positive number',
+    ),
+    (
+        'sync = { subject = "Derive a fencing token" }',
+        'sync = { subject = "a", change_id = "b" }',
+        'property[0].sync: expected exactly one of',
+    ),
+    (
+        'sync = { subject = "Derive a fencing token" }',
+        'sync = { sha = "xyz" }',
+        'property[0].sync.sha: expected 7-64 hex characters',
+    ),
+    (
+        '[property.bounds]',
+        '[[property.negative_control]]\nid = "before-fix"\ncommand = "x"\n\n[property.bounds]',
+        'property[0].negative_control[1].id: duplicate id before-fix',
+    ),
+    (
+        'holders = 2',
+        'holders = -1',
+        'property[0].bounds.holders: expected an integer >= 0',
+    ),
+    (
+        'expect = "ok"',
+        'expect = "maybe"',
+        'property[0].model[0].expect: expected one of ok, bug',
+    ),
+    (
+        'file = "src/conformance.rs"',
+        'file = "src/missing.rs"',
+        'property[0].replay[0].file: matches no tracked file: src/missing.rs',
+    ),
+    ('block = false', 'blok = false', 'property[0].blok: unknown key blok'),
+    ('version = 1', 'version = = 1', 'parse error'),
+]
+
+
+class FormalManifestTests(KitchenTests):
+    MANIFEST = '.agents/skills/formal-lease/formal.toml'
+
+    def setUp(self):
+        super().setUp()
+        self.formal = kitchen.formal_module()
+        for path, text in FORMAL_FILES.items():
+            self.write(path, text)
+
+    def problems(self):
+        files = self.git('ls-files', '--cached', '--others', '--exclude-standard')
+        return self.formal.problems(self.repo, files.splitlines())
+
+    def test_formal_manifest_valid_has_no_problems(self):
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(
+            self.formal.properties(self.repo),
+            [
+                {
+                    'id': 'lease-fencing',
+                    'manifest': self.MANIFEST,
+                    'tool': 'spock',
+                    'kind': 'model-check',
+                    'tier': 'fast',
+                    'budget_s': 5,
+                }
+            ],
+        )
+
+    def test_formal_manifest_no_manifests_no_problems(self):
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(self.formal.properties(self.repo), [])
+
+    def test_formal_manifest_names_the_file_and_field(self):
+        for old, new, message in FORMAL_CASES:
+            with self.subTest(message=message):
+                self.assertIn(old, FORMAL_MANIFEST)
+                self.write(self.MANIFEST, FORMAL_MANIFEST.replace(old, new, 1))
+                found = self.problems()
+                self.assertTrue(
+                    any(
+                        line.startswith(f'{self.MANIFEST}: ') and message in line
+                        for line in found
+                    ),
+                    found,
+                )
+
+    def test_formal_manifest_duplicate_id_across_manifests(self):
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        other = '.agents/skills/formal-other/formal.toml'
+        self.write(other, FORMAL_MANIFEST)
+        self.assertEqual(
+            self.problems(),
+            [f'{other}: property[0].id: duplicate id lease-fencing'],
+        )
+
+    def test_formal_manifest_does_not_import_outside_the_standard_library(self):
+        tree = (script.with_name('formal.py')).read_text()
+        imports = set(re.findall(r'^(?:import|from) (\w+)', tree, re.M))
+        self.assertLessEqual(imports, {'re', 'tomllib', 'pathlib'})
+
+
 class SubagentKitchenTests(KitchenScriptTests):
     """The kitchen with no multiplexer: every role is a subagent of the master's session. Each prompt is a `subagent NAME (KIND): TEXT` line
     for the master to hand to its host's subagent tool, nothing waits, and the files the subagents write carry the run."""

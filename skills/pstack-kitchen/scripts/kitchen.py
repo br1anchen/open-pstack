@@ -4569,6 +4569,18 @@ def playbooks_module():
     return module
 
 
+@functools.cache
+def formal_module():
+    """formal.py, loaded by path: it sits beside this file and is not a package."""
+    spec = importlib.util.spec_from_file_location(
+        'formal', Path(__file__).with_name('formal.py')
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def overlay_dir(root: Path, source: Source) -> Path:
     """Where the kitchen's playbook overlays live: `.agents/playbooks` in the
     repo for a repo kitchen, else `<kitchen-file-stem>.playbooks/` beside the
