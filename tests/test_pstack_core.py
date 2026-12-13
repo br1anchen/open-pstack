@@ -10077,18 +10077,19 @@ class CoreTests(unittest.TestCase):
         ('commit', 'covered'),
     ]
 
-    def formal_land(self, label, ops=FORMAL_LAND_STACK, manifest=True):
+    def formal_land(self, label, ops=FORMAL_LAND_STACK, manifest=True, **extra):
         """A world whose one accepted unit is verified and whose stack edits a formal property's covered file, and the commands to drive it: `(land, formal, repo, env, st)`."""
         clean = {
             'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n'
         }
         spec = self.land_world(
-            files=clean,
+            files={**clean, **extra.pop('files', {})},
             gitops=ops,
             repo_files={
                 **(self.FORMAL_LAND_FILES if manifest else {}),
                 '.agents/kitchen.toml': self.KITCHEN_TOML,
             },
+            **extra,
         )
         top, st, env, _ = self.script_world(label, spec)
         repo = top / 'repo'
@@ -10112,6 +10113,7 @@ class CoreTests(unittest.TestCase):
             'formal',
             *args,
         )
+        self.formal_run_cmd = run
         return land, formal, repo, env, st
 
     def test_formal_land_check_needs_a_result_at_the_landing_head(self):
@@ -10138,6 +10140,38 @@ class CoreTests(unittest.TestCase):
             passed.stdout, r'(?m)^formal: lease-fencing pass [0-9.]+s of 5s$'
         )
         self.assertIn('land-check: pass (review engine: none)\n', passed.stdout)
+
+    def test_formal_land_check_refuses_a_landing_brief_dispatch(self):
+        landing = self.launch_brief('002', 'y', 'landing: yes\n')
+        land, formal, _, _, st = self.formal_land(
+            'flc5',
+            files={'briefs/002-y.md': landing},
+            pair={
+                'sidekick': {
+                    'kind': 'claude',
+                    'generation': 1,
+                    'name': 's1',
+                    'pane_id': 'p1',
+                }
+            },
+            agents={'m1': 'idle claude', 's1': 'idle claude'},
+            panes={'p0': 'm1', 'p1': 's1'},
+        )
+        dispatch = lambda: self.formal_run_cmd(
+            str(root / 'skills/pstack-kitchen/scripts/kitchen.sh'),
+            'dispatch',
+            str(st),
+            f'{st}/briefs/002-y.md',
+            '--send-only',
+        )
+        refused = dispatch()
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn(
+            f'landing refused: kitchen.sh land-check {st} fails', refused.stderr
+        )
+        self.assertEqual(formal('run').returncode, 0)
+        again = dispatch()
+        self.assertNotIn('landing refused', again.stdout + again.stderr)
 
     def test_formal_land_check_is_head_only(self):
         land, formal, repo, env, _ = self.formal_land('flc2')
