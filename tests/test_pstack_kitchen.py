@@ -14844,6 +14844,26 @@ FORMAL_CASES = [
     ),
     (
         'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 124\n',
+        'property[0].negative_control[0].expect_exit: control before-fix: 124 mean the control timed out or did not run, so they never count as a rejection',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 126\n',
+        'property[0].negative_control[0].expect_exit: control before-fix: 126 mean the control timed out or did not run, so they never count as a rejection',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 127\n',
+        'property[0].negative_control[0].expect_exit: control before-fix: 127 mean the control timed out or did not run, so they never count as a rejection',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
+        'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = [12, 127]\n',
+        'property[0].negative_control[0].expect_exit: control before-fix: 127 mean the control timed out or did not run, so they never count as a rejection',
+    ),
+    (
+        'command = "spock check --model before_fix specs/lease.spock"\n',
         'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = [12, true]\n',
         'property[0].negative_control[0].expect_exit: expected an integer 1 to 255 or a non-empty list of them',
     ),

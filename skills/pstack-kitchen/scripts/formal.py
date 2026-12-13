@@ -203,6 +203,11 @@ def _expectations(c: _Check, where: str, table: dict) -> None:
                 f'{where}.expect_exit',
                 'expected an integer 1 to 255 or a non-empty list of them',
             )
+        elif refused := sorted(set(codes) & {124, 126, 127}):
+            c.add(
+                f'{where}.expect_exit',
+                f'control {table.get("id")}: {", ".join(map(str, refused))} mean the control timed out or did not run, so they never count as a rejection',
+            )
     if 'expect_output' in table:
         v = table['expect_output']
         if not isinstance(v, str) or not v:
@@ -372,15 +377,14 @@ LEADING_IDENTIFIER = re.compile(r'[A-Za-z_]\w*')
 
 def _normal_controls(p: dict) -> dict:
     """The property's negative controls with `expect_exit` always a list when present."""
-    controls = p.get('negative_control')
-    if not isinstance(controls, list):
+    if 'negative_control' not in p:
         return {}
     return {
         'negative_control': [
             {**c, 'expect_exit': [c['expect_exit']]}
-            if isinstance(c, dict) and isinstance(c.get('expect_exit'), int)
+            if isinstance(c.get('expect_exit'), int)
             else c
-            for c in controls
+            for c in p['negative_control']
         ]
     }
 
