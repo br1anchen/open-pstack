@@ -31,7 +31,7 @@ import tomllib
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 CONFIG = '.agents/kitchen.toml'
 STAGES = ('fast', 'behavioral', 'landing')
@@ -4715,6 +4715,33 @@ def formal_run(
     return results
 
 
+def formal_fingerprint(
+    root: Path,
+    rev: str,
+    prop: dict,
+    entries: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """What a result file says a property covered: the expanded covers and spec file lists (sorted bytewise), their hashes and the manifest's blob oid,
+    from the tree of `rev` (`entries`, when the caller has read it). `formal run` writes it into the result and land-check compares against it, so the hashes are built here only."""
+    formal = formal_module()
+    entries = tree_entries(root, rev) if entries is None else entries
+    oids = {path: oid for path, (_, oid) in entries.items()}
+    files = sorted(oids, key=lambda f: f.encode())
+
+    def expand(key: str) -> list[str]:
+        regexes = [glob_regex(g) for g in prop[key]]
+        return [f for f in files if any(r.match(f) for r in regexes)]
+
+    covers, spec = expand('covers'), expand('spec')
+    return {
+        'manifest_hash': oids[prop['manifest']],
+        'covers_paths': covers,
+        'spec_paths': spec,
+        'covers_hash': formal.paths_hash([(f, oids[f]) for f in covers]),
+        'spec_hash': formal.paths_hash([(f, oids[f]) for f in spec]),
+    }
+
+
 def _run_property(
     root: Path,
     formal,
@@ -4725,13 +4752,8 @@ def _run_property(
     reason: str,
 ) -> dict:
     oids = {path: oid for path, (_, oid) in entries.items()}
-    files = sorted(oids, key=lambda f: f.encode())
-
-    def expand(key: str) -> list[str]:
-        regexes = [glob_regex(g) for g in prop[key]]
-        return [f for f in files if any(r.match(f) for r in regexes)]
-
-    covers, spec = expand('covers'), expand('spec')
+    fingerprint = formal_fingerprint(root, head, prop, entries)
+    covers, spec = fingerprint['covers_paths'], fingerprint['spec_paths']
     texts = {}
     for path in sorted({*covers, *spec}):
         if entries[path][0] not in ('160000', '120000'):
@@ -4786,11 +4808,7 @@ def _run_property(
         'command': prop['command'],
         'commit': head,
         'manifest_path': prop['manifest'],
-        'manifest_hash': oids[prop['manifest']],
-        'covers_paths': covers,
-        'spec_paths': spec,
-        'covers_hash': formal.paths_hash([(f, oids[f]) for f in covers]),
-        'spec_hash': formal.paths_hash([(f, oids[f]) for f in spec]),
+        **fingerprint,
         'result': formal.outcome(
             code, version_failed, [c['outcome'] for c in controls]
         ),
