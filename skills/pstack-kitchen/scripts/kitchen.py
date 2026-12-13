@@ -4759,6 +4759,12 @@ def _run_property(
             f'formal run: {prop["id"]} left uncommitted changes to tracked files; no result written',
             1,
         )
+    moved = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').strip()
+    if moved != head:
+        raise KitchenError(
+            f'formal run: {prop["id"]} moved HEAD to {moved[:12]}; no result written',
+            1,
+        )
     runtime = round(seconds, 3)
     budget = prop.get('budget_s')
     result = {

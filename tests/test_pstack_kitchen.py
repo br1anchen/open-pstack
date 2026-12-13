@@ -15410,6 +15410,20 @@ class FormalRunCommandTests(KitchenTests):
         self.assertFalse(self.result_path(head).exists())
         self.assertEqual(self.run_kitchen('formal', 'results'), '')
 
+    def test_formal_run_a_run_that_moves_head_writes_no_result(self):
+        self.write(
+            'tools/commit',
+            '#!/bin/sh\ngit commit -q --allow-empty -m moved\nexit 1\n',
+        )
+        (self.repo / 'tools/commit').chmod(0o755)
+        head = self.committed(controls=['tools/commit'])
+        out = self.run_kitchen('formal', 'run', code=1)
+        self.assertRegex(
+            out,
+            r'formal run: lease-fencing moved HEAD to [0-9a-f]{12}; no result written',
+        )
+        self.assertFalse(self.result_path(head).exists())
+
     def test_formal_run_over_budget_needs_a_reason(self):
         head = self.committed(extra=[('budget_s = 5', 'budget_s = 0.000001')])
         out = self.run_kitchen('formal', 'run')
