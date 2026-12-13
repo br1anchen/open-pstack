@@ -75,8 +75,8 @@ The detail behind step 8 of [master.md](master.md).
    `behavioral` one included, since no tier is exempt; a manifest edit touches
    each property of that manifest. Hand the paths `kitchen.py formal results
    --head HEAD` prints to joo (`--formal-result`) and to the landing verifier.
-   Dispatching a landing brief also refuses while land-check's formal pass
-   fails (`landing refused: kitchen.sh land-check <store> fails`), so run
+   Dispatching a landing brief refuses on any land-check problem, the formal
+   pass among them (`landing refused: kitchen.sh land-check <store> fails`), so run
    `kitchen.py formal run` at the landing head before the landing brief's
    dispatch, and again if that brief commits.
    land-check then reads those files and runs nothing. Its `formal:` lines mean:
