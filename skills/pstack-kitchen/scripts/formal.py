@@ -8,6 +8,7 @@ module is stdlib-only and standalone: kitchen.py loads it by path and hands
 import hashlib
 import re
 import tomllib
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
@@ -457,3 +458,58 @@ def markers(text_by_path: dict[str, str], trusted_markers: list[str]) -> list[di
                 if marker and marker in line:
                     rows.add((path, number, marker_kind(marker)))
     return [{'kind': k, 'path': p, 'line': n} for p, n, k in sorted(rows)]
+
+
+MANIFEST_PATH = re.compile(r'^\.agents/skills/formal-[^/]+/formal\.toml$')
+
+
+def at_properties(data: object, manifest: str) -> tuple[dict[str, dict], list[int]]:
+    """The properties of one parsed manifest of any revision, by id, each with `manifest` and the fields the reads use (`covers`, `spec`,
+    `trusted_markers` as lists of strings, `block` as a bool) and any wrongly typed value dropped, since the validator never saw an old
+    revision. The second value holds the index of each entry that is not a table with a string id, or whose `property` is not a list (-1)."""
+    props = data.get('property') if isinstance(data, dict) else None
+    if not isinstance(props, list):
+        return {}, [-1]
+    found, bad = {}, []
+    for n, p in enumerate(props):
+        if not isinstance(p, dict) or not _is_str(p.get('id')):
+            bad.append(n)
+            continue
+        found[p['id']] = {
+            **p,
+            'manifest': manifest,
+            'covers': _strings(p.get('covers')),
+            'spec': _strings(p.get('spec')),
+            'trusted_markers': _strings(p.get('trusted_markers')),
+            'block': p.get('block') is True,
+        }
+    return found, bad
+
+
+def new_marker_hits(
+    head_texts: dict[str, str], base_texts: dict[str, str], trusted_markers: list[str]
+) -> list[dict]:
+    """The marker rows of `head_texts` (`markers`) that have no equal in `base_texts`, where equal means the same kind, path and line text,
+    counted: three identical lines at head against two at base is one new hit, and a line that only moved is none."""
+
+    def keyed(texts: dict[str, str]) -> list[tuple[dict, tuple[str, str, str]]]:
+        return [
+            (
+                row,
+                (
+                    row['kind'],
+                    row['path'],
+                    texts[row['path']].split('\n')[row['line'] - 1],
+                ),
+            )
+            for row in markers(texts, trusted_markers)
+        ]
+
+    seen = Counter(key for _, key in keyed(base_texts))
+    new = []
+    for row, key in keyed(head_texts):
+        if seen[key] > 0:
+            seen[key] -= 1
+        else:
+            new.append(row)
+    return new

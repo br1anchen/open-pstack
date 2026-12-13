@@ -15296,6 +15296,244 @@ FORMAL_TOOLS = {
 }
 
 
+FORMAL_OTHER = textwrap.dedent("""\
+    [[property]]
+    id = "other"
+    statement = "Another property."
+    tool = "spock"
+    kind = "bounded"
+    covers = ["src/other.rs"]
+    spec = ["specs/other.spock"]
+    command = "true"
+    tier = "fast"
+    """)
+
+
+class FormalClassifyTests(KitchenTests):
+    MANIFEST = '.agents/skills/formal-lease/formal.toml'
+
+    def setUp(self):
+        super().setUp()
+        for path, text in {
+            **FORMAL_FILES,
+            'src/other.rs': 'x\n',
+            'specs/other.spock': 'x\n',
+        }.items():
+            self.write(path, text)
+        self.write(self.MANIFEST, FORMAL_MANIFEST + '\n' + FORMAL_OTHER)
+        self.start = self.commit('formal')
+
+    def touched(self, base, head):
+        return kitchen.formal_touched(self.repo, base, head)
+
+    def marked(self, text='x\n', markers='["assume("]', base_markers=None):
+        """A base commit with `text` in the covered file and a manifest naming `markers`."""
+        manifest = FORMAL_MANIFEST.replace(
+            'trusted_markers = []', f'trusted_markers = {markers}'
+        )
+        self.write(self.MANIFEST, manifest)
+        self.write('src/lease.rs', text)
+        return self.commit('base')
+
+    def hits(self, base, head, pid='lease-fencing'):
+        return [
+            (h['kind'], h['path'], h['line'])
+            for h in kitchen.formal_new_markers(self.repo, base, head, pid)
+        ]
+
+    def test_formal_classify_touched_names_what_changed(self):
+        def touch(files):
+            return self.touched(self.start, self.change(files))
+
+        def entry(pid, changed, removed=False):
+            return {'id': pid, 'removed': removed, 'changed': changed}
+
+        manifest = (self.repo / self.MANIFEST).read_text()
+        rows = [
+            (
+                'covered edit',
+                {'src/lease.rs': 'y\n'},
+                [entry('lease-fencing', ['covers'])],
+            ),
+            (
+                'spec edit',
+                {'specs/lease.spock': 'y\n'},
+                [entry('lease-fencing', ['spec'])],
+            ),
+            ('unrelated file', {'src/app.py': 'y = 2\n'}, []),
+            (
+                'manifest edit touches every property of it',
+                {self.MANIFEST: manifest.replace('rises', 'climbs')},
+                [entry('lease-fencing', ['manifest']), entry('other', ['manifest'])],
+            ),
+            (
+                'property removed',
+                {self.MANIFEST: manifest.split('[[property]]\nid = "other"')[0]},
+                [entry('lease-fencing', ['manifest']), entry('other', [], True)],
+            ),
+        ]
+        for name, files, want in rows:
+            with self.subTest(name):
+                self.git('reset', '-q', '--hard', self.start)
+                self.assertEqual(touch(files), want)
+
+    def test_formal_classify_touched_property_moved_between_manifests(self):
+        manifest = (self.repo / self.MANIFEST).read_text()
+        kept = manifest.split('[[property]]\nid = "other"')[0]
+        head = self.change(
+            {
+                self.MANIFEST: kept,
+                '.agents/skills/formal-other/formal.toml': 'version = 1\n\n'
+                + FORMAL_OTHER,
+            }
+        )
+        self.assertEqual(
+            self.touched(self.start, head),
+            [
+                {'id': 'lease-fencing', 'removed': False, 'changed': ['manifest']},
+                {'id': 'other', 'removed': False, 'changed': ['manifest']},
+            ],
+        )
+
+    def test_formal_classify_touched_property_new_at_head_changes_all_three(self):
+        self.git('rm', '-q', self.MANIFEST)
+        base = self.commit('no manifest')
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        head = self.commit('manifest')
+        self.assertEqual(
+            self.touched(base, head),
+            [
+                {
+                    'id': 'lease-fencing',
+                    'removed': False,
+                    'changed': ['covers', 'spec', 'manifest'],
+                }
+            ],
+        )
+
+    def test_formal_classify_no_manifest_reads_nothing(self):
+        self.git('rm', '-q', self.MANIFEST)
+        base = self.commit('no manifest')
+        head = self.change({'src/lease.rs': 'y\n'})
+        self.assertEqual(self.touched(base, head), [])
+        self.assertEqual(kitchen.formal_at(self.repo, head), ({}, []))
+
+    def test_formal_classify_a_manifest_that_does_not_parse_is_a_problem(self):
+        self.write(self.MANIFEST, 'version = [\n')
+        base = self.commit('broken')
+        props, problems = kitchen.formal_at(self.repo, base)
+        self.assertEqual(props, {})
+        self.assertEqual(
+            problems, [f'manifest {self.MANIFEST} does not parse at {base[:12]}']
+        )
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        head = self.commit('fixed')
+        self.assertEqual(
+            self.touched(base, head),
+            [
+                {
+                    'id': 'lease-fencing',
+                    'removed': False,
+                    'changed': ['covers', 'spec', 'manifest'],
+                }
+            ],
+        )
+
+    def test_formal_classify_wrongly_typed_values_read_as_absent(self):
+        bad = FORMAL_MANIFEST.replace(
+            'covers = ["src/lease.rs"]', 'covers = 5'
+        ).replace('trusted_markers = []', 'trusted_markers = "assume("')
+        self.write(self.MANIFEST, bad + '\n[[property]]\nid = 3\n')
+        base = self.commit('typed')
+        props, problems = kitchen.formal_at(self.repo, base)
+        self.assertEqual(props['lease-fencing']['covers'], [])
+        self.assertEqual(props['lease-fencing']['trusted_markers'], [])
+        self.assertEqual(
+            problems,
+            [f'manifest {self.MANIFEST} property 1 is malformed at {base[:12]}'],
+        )
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        head = self.commit('fixed')
+        self.assertEqual(
+            self.touched(base, head),
+            [
+                {
+                    'id': 'lease-fencing',
+                    'removed': False,
+                    'changed': ['covers', 'manifest'],
+                }
+            ],
+        )
+        self.assertEqual(self.hits(base, head), [])
+
+    def test_formal_classify_new_markers(self):
+        rows = [
+            (
+                'added',
+                'x\n',
+                'x\nassume(a)\n',
+                '["assume("]',
+                None,
+                [('assume', 'src/lease.rs', 2)],
+            ),
+            (
+                'moved line is no hit',
+                'assume(a)\nx\n',
+                'x\nassume(a)\n',
+                '["assume("]',
+                None,
+                [],
+            ),
+            (
+                'a second identical line is one hit',
+                'assume(a)\n',
+                'assume(a)\nassume(a)\n',
+                '["assume("]',
+                None,
+                [('assume', 'src/lease.rs', 2)],
+            ),
+            (
+                'entry dropped while its text is added',
+                'x\n',
+                'assume(a)\n',
+                '["assume("]',
+                '[]',
+                [('assume', 'src/lease.rs', 1)],
+            ),
+            ('no markers named', 'x\n', 'assume(a)\n', '[]', None, []),
+        ]
+        for name, before, after, markers, head_markers, want in rows:
+            with self.subTest(name):
+                base = self.marked(before, markers)
+                self.write('src/lease.rs', after)
+                if head_markers is not None:
+                    self.write(
+                        self.MANIFEST,
+                        FORMAL_MANIFEST.replace(
+                            'trusted_markers = []', f'trusted_markers = {head_markers}'
+                        ),
+                    )
+                head = self.commit('head')
+                self.assertEqual(self.hits(base, head), want)
+                self.git('reset', '-q', '--hard', self.start)
+
+    def test_formal_classify_new_property_over_marked_code_has_no_hit(self):
+        self.git('rm', '-q', self.MANIFEST)
+        self.write('src/lease.rs', 'assume(a)\n')
+        base = self.commit('marked, no manifest')
+        self.write(
+            self.MANIFEST,
+            FORMAL_MANIFEST.replace(
+                'trusted_markers = []', 'trusted_markers = ["assume("]'
+            ),
+        )
+        head = self.commit('manifest')
+        self.assertEqual(self.hits(base, head), [])
+        self.write('specs/lease.spock', 'assume(b)\n')
+        later = self.commit('spec marker')
+        self.assertEqual(self.hits(head, later), [('assume', 'specs/lease.spock', 1)])
+
+
 class FormalRunCommandTests(KitchenTests):
     MANIFEST = '.agents/skills/formal-lease/formal.toml'
 

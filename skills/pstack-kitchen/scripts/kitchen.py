@@ -4742,6 +4742,164 @@ def formal_fingerprint(
     }
 
 
+@dataclass(frozen=True)
+class FormalRev:
+    """The formal properties a commit holds, by id, and the problems reading its manifests gave."""
+
+    props: dict[str, dict]
+    problems: list[str]
+
+
+def _commit_of(root: Path, rev: str) -> str:
+    sha = git(
+        root, 'rev-parse', '--verify', '--quiet', f'{rev}^{{commit}}', check=False
+    )
+    if not sha.strip():
+        raise KitchenError(f'formal: {rev} is not a commit')
+    return sha.strip()
+
+
+@functools.cache
+def _formal_read(root: Path, sha: str) -> FormalRev:
+    formal = formal_module()
+    props: dict[str, dict] = {}
+    problems: list[str] = []
+    listed = git(root, 'ls-tree', '-r', '-z', sha, '--', '.agents/skills')
+    for entry in listed.split('\0'):
+        meta, _, path = entry.partition('\t')
+        if not path or not formal.MANIFEST_PATH.match(path):
+            continue
+        mode, _, oid = meta.split()
+        text = None if mode in ('160000', '120000') else _blob_text(root, oid)
+        try:
+            data = tomllib.loads(text) if text is not None else None
+        except tomllib.TOMLDecodeError:
+            data = None
+        if data is None:
+            problems.append(f'manifest {path} does not parse at {sha[:12]}')
+            continue
+        found, bad = formal.at_properties(data, path)
+        problems += [
+            f'manifest {path} property {"list" if n < 0 else n} is malformed at {sha[:12]}'
+            for n in bad
+        ]
+        props.update(found)
+    return FormalRev(props, problems)
+
+
+def formal_at(root: Path, rev: str) -> tuple[dict[str, dict], list[str]]:
+    """The formal properties of `rev` by id, read from the manifests' git blobs, and a problem line for each manifest that does not parse or
+    property that is not a table with an id. Never an exception for a manifest's content."""
+    read = _formal_read(root, _commit_of(root, rev))
+    return read.props, read.problems
+
+
+def formal_touched(root: Path, base: str, head: str) -> list[dict]:
+    """For each property at `base` or `head` whose covered files, spec files or manifest differ between them: `{id, removed, changed}`, `changed`
+    naming which of `covers`, `spec` and `manifest` differ (all three for a property new at head, none for one gone at head)."""
+    before, _ = formal_at(root, base)
+    after, _ = formal_at(root, head)
+    if not before and not after:
+        return []
+    old = tree_entries(root, _commit_of(root, base)) if before else {}
+    new = tree_entries(root, _commit_of(root, head)) if after else {}
+    keys = (
+        ('covers', 'covers_hash'),
+        ('spec', 'spec_hash'),
+        ('manifest', 'manifest_hash'),
+    )
+    found = []
+    for pid in sorted({*before, *after}):
+        if pid not in after:
+            found.append({'id': pid, 'removed': True, 'changed': []})
+            continue
+        now = formal_fingerprint(root, head, after[pid], new)
+        if pid not in before:
+            changed = [name for name, _ in keys]
+        else:
+            was = formal_fingerprint(root, base, before[pid], old)
+            changed = [name for name, key in keys if was[key] != now[key]]
+        if changed:
+            found.append({'id': pid, 'removed': False, 'changed': changed})
+    return found
+
+
+def _texts_at(root: Path, entries: dict[str, tuple[str, str]], paths) -> dict[str, str]:
+    """The UTF-8 text of each of `paths` that is a regular file of the tree."""
+    out = {}
+    for path in paths:
+        mode, oid = entries.get(path, ('', ''))
+        if mode and mode not in ('160000', '120000'):
+            text = _blob_text(root, oid)
+            if text is not None:
+                out[path] = text
+    return out
+
+
+def formal_new_markers(root: Path, base: str, head: str, prop_id: str) -> list[dict]:
+    """The trusted-marker hits in a property's covers and spec files at `head` that the `base` tree does not already hold: the markers are the union
+    of the base and head property's `trusted_markers` (dropping an entry cannot hide a hit) and a hit is new by kind, path and line text, counted.
+    The base tree is read for the same paths whether or not the property existed there."""
+    before, _ = formal_at(root, base)
+    after, _ = formal_at(root, head)
+    old_prop, new_prop = before.get(prop_id), after.get(prop_id)
+    if not old_prop and not new_prop:
+        return []
+    markers = list(
+        dict.fromkeys(
+            [
+                *(old_prop or {}).get('trusted_markers', []),
+                *(new_prop or {}).get('trusted_markers', []),
+            ]
+        )
+    )
+    if not markers:
+        return []
+    old = tree_entries(root, _commit_of(root, base))
+    new = tree_entries(root, _commit_of(root, head))
+    paths = set()
+    for prop, rev, entries in ((new_prop, head, new), (old_prop, base, old)):
+        if prop:
+            found = formal_fingerprint(root, rev, prop, entries)
+            paths.update(found['covers_paths'], found['spec_paths'])
+    return formal_module().new_marker_hits(
+        _texts_at(root, new, paths), _texts_at(root, old, paths), markers
+    )
+
+
+def formal_range(root: Path, base: str, head: str) -> dict:
+    """What a commit range does to the formal properties, from the merge-base `base`: `touched`, `new_markers` (each with its property `id` and
+    `block`), the manifest `problems` of either end and the `reasons` classify escalates with, one line each."""
+    touched = formal_touched(root, base, head)
+    after, bad_head = formal_at(root, head)
+    _, bad_base = formal_at(root, base)
+    reasons = []
+    for t in touched:
+        if t['removed']:
+            reasons.append(f'formal: {t["id"]} removed')
+        for name in t['changed']:
+            label = {'covers': 'covered code', 'spec': 'spec', 'manifest': 'manifest'}[
+                name
+            ]
+            reasons.append(f'formal: {t["id"]} {label} changed')
+    new_markers = []
+    for pid, prop in sorted(after.items()):
+        for hit in formal_new_markers(root, base, head, pid):
+            new_markers.append({'id': pid, **hit, 'block': prop['block']})
+            reasons.append(
+                f'formal: {pid} new trusted marker {hit["kind"]} at {hit["path"]}:{hit["line"]}'
+                + (' (block = true: land-check refuses)' if prop['block'] else '')
+            )
+    problems = list(dict.fromkeys([*bad_base, *bad_head]))
+    reasons += [f'formal: {p}' for p in problems]
+    return {
+        'touched': touched,
+        'new_markers': new_markers,
+        'problems': problems,
+        'reasons': list(dict.fromkeys(reasons)),
+    }
+
+
 def _run_property(
     root: Path,
     formal,
