@@ -201,12 +201,13 @@ none, with one property per invariant the skill checks, and runs
 `kitchen.py formal validate` until it reports no problems. It adds one
 `[profile.formal-<name>]` per formal skill. Its `paths` list every `covers` and
 `spec` glob of the manifest's properties, each `covered[].file` and
-`replay[].file`, and the manifest path. Its `fast` runs each property's
-`command` as the manifest writes it, the tool itself. A property over the
-contract's time target (about 120 s) or with `tier = "behavioral"` goes in the
-profile's `behavioral` stage instead. A property with `tier = "scheduled"`
-keeps its files in the profile's `paths` (`doctor` requires them), but its
-`command` goes in no stage. The profile sets `verify = "gates"`.
+`replay[].file`, and the manifest path. Each property's `command` goes in the
+profile as the manifest writes it, the tool itself, placed by the property's
+`tier`: `fast` goes in the profile's `fast` stage, unless its `budget_s` is
+over the contract's time target (about 120 s), in which case it goes in
+`behavioral`; `behavioral` goes in `behavioral`; `landing` goes in `landing`;
+`scheduled` goes in no stage, but its files stay in the profile's `paths`
+(`doctor` requires them). The profile sets `verify = "gates"`.
 Setup also adds every `spec` glob and the manifest path to `[escalate].paths`.
 Then `kitchen.py doctor` shows `formal coverage: ok`. For the contract's
 `formal-daily-run-lease` example:
