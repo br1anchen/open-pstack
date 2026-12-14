@@ -40,7 +40,13 @@ the repo's.
   with its proposal: add the check it names, and prove it fails on the
   lesson's evidence commit before it passes on HEAD. A repo with a
   `formal-<property>` skill also runs `maintain-formal-verification-skill`
-  here, so the model still describes the code the profiles gate. A repo with a
+  here, so the model still describes the code the profiles gate. It then
+  reruns `kitchen.py formal validate` and `kitchen.py doctor`; each
+  `formal coverage` failure names a file to add to the profile's `paths` or to
+  `[escalate].paths`. The pass also drops profile paths that no property's
+  `covers`, `spec`, `covered` or `replay` names any more (`doctor` does not
+  check this direction) and keeps the profile's stages equal to the properties'
+  commands. A repo with a
   `verify-*` skill runs `maintain-verification-skill` here too, so the
   feature map the profiles' `features` name still describes the app.
 - Context: `kitchen.py context inventory` is read-only and may run in any
@@ -187,6 +193,42 @@ here. It writes a `formal-<property>` skill that is never a `verify-*` driver;
 `maintain-formal-verification-skill` keeps it in line with the code and sits
 next to the maintain path in section 0. The `formal.toml` the kitchen reads
 is in [formal-contract.md](../pstack-kitchen/references/formal-contract.md).
+
+After that skill runs, setup wires the skill into the kitchen. The upstream
+skill does not write the manifest, so setup writes
+`.agents/skills/formal-<name>/formal.toml` from the contract when the skill has
+none, with one property per invariant the skill checks, and runs
+`kitchen.py formal validate` until it reports no problems. It adds one
+`[profile.formal-<name>]` per formal skill. Its `paths` list every `covers` and
+`spec` glob of the manifest's properties, each `covered[].file` and
+`replay[].file`, and the manifest path. Its `fast` runs each property's
+`command` as the manifest writes it, the tool itself. A property over the
+contract's time target (about 120 s) or with `tier = "behavioral"` goes in the
+profile's `behavioral` stage instead. The profile sets `verify = "gates"`.
+Setup also adds every `spec` glob and the manifest path to `[escalate].paths`.
+Then `kitchen.py doctor` shows `formal coverage: ok`. For the contract's
+`formal-daily-run-lease` example:
+
+```toml
+[profile.formal-daily-run-lease]
+paths = [
+  "services/coach-engine/src/daily_coaching/runs.rs",
+  "services/coach-engine/src/daily_coaching/runs/lease.rs",
+  "services/coach-engine/specs/daily_run_lease.spock",
+  "services/coach-engine/src/daily_coaching/runs/tests.rs",
+  "services/coach-engine/src/daily_coaching/runs/firestore_tests/reopen_with_state.rs",
+  ".agents/skills/formal-daily-run-lease/formal.toml",
+]
+fast = ["spock test --no-cache services/coach-engine/specs"]
+behavioral = ["bun tooling/scripts/spock-traces.ts --run"]
+verify = "gates"
+
+[escalate]
+paths = [
+  "services/coach-engine/specs/daily_run_lease.spock",
+  ".agents/skills/formal-daily-run-lease/formal.toml",
+]
+```
 
 ## 5. Validate, format, commit
 

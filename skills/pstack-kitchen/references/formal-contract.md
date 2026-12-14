@@ -260,7 +260,8 @@ manifest or it does not load.
 The manifest declares no profile, so the repo's `kitchen.toml` lists the paths.
 `kitchen.py doctor` fails its `formal coverage` check when a file the manifest
 names is in no profile's `paths`, or when a `spec` file or the manifest itself
-is not in `[escalate].paths`.
+is not in `[escalate].paths`. [pstack-kitchen-setup](../../pstack-kitchen-setup/SKILL.md)
+writes that profile and those `[escalate].paths` entries.
 
 ## Result file v1
 
