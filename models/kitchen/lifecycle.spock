@@ -17,13 +17,17 @@
 // brief names, and what git reports about a rewrite (patch-id for a rebase, tree for a squash).
 // The ghost layer is what happened in the world and the code cannot see: `verified` (the commits
 // a verifier ran on), `builds_on` (a fix drafted from a reject carries the rejected unit's
-// change) and the rewrite kinds. `covered` is the code's rule over the first layer. Target 1 says
+// change at its head then), `gates_moved` and `verify_moved` (a step happened during the run) and
+// the rewrite kinds. `covered` is the code's rule over the first layer. Target 1 says
 // that each way the rule covers an accepted unit leads to a change the world verified, so a
 // `land` that passes (every accepted unit covered) lands only verified work.
 //
-// Assumed, not a code guard: STEP_AFTER_VERDICT false means no step moves the head of a unit that
-// holds or has held a clean or reject verdict (`judged`), because a unit verdict names no head and
-// a fix names none of the unit's. `stale_question` and `stale_fix_question` set it true.
+// Assumed, not a code guard: RETURN_DURING_RUN false means no step during a run of the gates or
+// of the Verify commands returns the unit's head to the one the run started on, because
+// `checkout_moved` compares the head the run ended on with the one it started on and nothing in
+// between. `aba_question` sets it true. STEP_AFTER_VERDICT false means no step moves the head of
+// a unit that holds or has held a clean or reject verdict (`judged`), because a unit verdict names
+// no head and a fix names none of the unit's. `stale_question` and `stale_fix_question` set it true.
 //
 // Left out: more than one verdict file per unit (voiding one voids the unit's cover), a
 // malformed verdict (never recorded as evidence), a fix chain longer than one link (FIX_LINKS),
@@ -41,6 +45,7 @@ const TREE_ANY: Bool;
 const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
 const STEP_AFTER_VERDICT: Bool;
+const RETURN_DURING_RUN: Bool;
 const DISCARD_MOVED: Bool;
 const TAKE_CLOSES: Bool;
 
@@ -59,8 +64,10 @@ struct State {
     verified: Set<Commit>,
     builds_on: Set<(Unit, Unit, Commit)>,
     gates_running: Set<Unit>,
+    gates_at: Set<(Unit, Commit)>,
     gates_moved: Set<Unit>,
     verify_running: Set<Unit>,
+    verify_at: Set<(Unit, Commit)>,
     verify_moved: Set<Unit>,
     moved_recorded: Set<Unit>,
     generation: Int,
@@ -92,8 +99,10 @@ impl State {
             verified: {},
             builds_on: {},
             gates_running: {},
+            gates_at: {},
             gates_moved: {},
             verify_running: {},
+            verify_at: {},
             verify_moved: {},
             moved_recorded: {},
             generation: 1,
@@ -133,6 +142,7 @@ impl State {
     action next_step(self, u: Unit, c: Commit, old: Commit) -> State {
         require (u, old) in self.head;
         require c != old;
+        require RETURN_DURING_RUN || !((u, c) in self.gates_at || (u, c) in self.verify_at);
         Self {
             ..self,
             head: (self.head - {(u, old)}) | {(u, c)},
@@ -237,7 +247,12 @@ impl State {
     action gates_start(self, u: Unit) -> State {
         require self.has_head(u);
         require !(u in self.gates_running);
-        Self { ..self, gates_running: self.gates_running | {u} }
+        any h: Commit { self.gates_began(u, h) }
+    }
+
+    action gates_began(self, u: Unit, h: Commit) -> State {
+        require (u, h) in self.head;
+        Self { ..self, gates_running: self.gates_running | {u}, gates_at: self.gates_at | {(u, h)} }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_gates
@@ -246,12 +261,18 @@ impl State {
     // (DISCARD_MOVED), and any other run writes its row.
     action gates_end(self, u: Unit) -> State {
         require u in self.gates_running;
+        any h: Commit { self.gates_ended(u, h) }
+    }
+
+    action gates_ended(self, u: Unit, h: Commit) -> State {
+        require (u, h) in self.gates_at;
         let ended = Self {
             ..self,
             gates_running: self.gates_running - {u},
+            gates_at: self.gates_at - {(u, h)},
             gates_moved: self.gates_moved - {u},
         };
-        if DISCARD_MOVED && u in self.gates_moved {
+        if DISCARD_MOVED && !((u, h) in self.head) {
             ended
         } else {
             Self {
@@ -261,24 +282,36 @@ impl State {
         }
     }
 
+
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:finish_and_notice
     // The brief's Verify commands run on the checkout at the report's head.
     action verify_start(self, u: Unit) -> State {
         require self.has_head(u);
         require !(u in self.verify_running);
-        Self { ..self, verify_running: self.verify_running | {u} }
+        any h: Commit { self.verify_began(u, h) }
+    }
+
+    action verify_began(self, u: Unit, h: Commit) -> State {
+        require (u, h) in self.head;
+        Self { ..self, verify_running: self.verify_running | {u}, verify_at: self.verify_at | {(u, h)} }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_verify
     // A moved run is removed and its result never reaches the master.
     action verify_end(self, u: Unit) -> State {
         require u in self.verify_running;
+        any h: Commit { self.verify_ended(u, h) }
+    }
+
+    action verify_ended(self, u: Unit, h: Commit) -> State {
+        require (u, h) in self.verify_at;
         let ended = Self {
             ..self,
             verify_running: self.verify_running - {u},
+            verify_at: self.verify_at - {(u, h)},
             verify_moved: self.verify_moved - {u},
         };
-        if DISCARD_MOVED && u in self.verify_moved {
+        if DISCARD_MOVED && !((u, h) in self.head) {
             ended
         } else {
             Self {
@@ -287,6 +320,7 @@ impl State {
             }
         }
     }
+
 
     // models skills/pstack-kitchen/scripts/kitchen_core/master.py:record_handover
     // `rotate-master` refuses while a hand-over is open, then starts the next master at the next
@@ -574,6 +608,36 @@ impl State {
             && (all p in self.fix_reject { p.1 in self.judged })
     }
 
+    // Strengthening: a run's start head is one head of a running unit, and the unit's head is
+    // still it unless a step moved the unit, which (RETURN_DURING_RUN false) it never leaves.
+    fn runs_track_head(self) -> Bool {
+        (all p in self.gates_at {
+            p.0 in self.gates_running
+                && (p.0 in self.gates_moved ==> !((p.0, p.1) in self.head))
+                && (!(p.0 in self.gates_moved) ==> (p.0, p.1) in self.head)
+        })
+            && (all p in self.verify_at {
+                p.0 in self.verify_running
+                    && (p.0 in self.verify_moved ==> !((p.0, p.1) in self.head))
+                    && (!(p.0 in self.verify_moved) ==> (p.0, p.1) in self.head)
+            })
+            && (all u in self.gates_running { self.has_head(u) })
+            && (all u in self.verify_running { self.has_head(u) })
+            && (all u in self.gates_moved { u in self.gates_running })
+            && (all u in self.verify_moved { u in self.verify_running })
+    }
+
+    fn run_start_function(self) -> Bool {
+        all u: Unit {
+            all a: Commit {
+                all b: Commit {
+                    (((u, a) in self.gates_at && (u, b) in self.gates_at) ==> a == b)
+                        && (((u, a) in self.verify_at && (u, b) in self.verify_at) ==> a == b)
+                }
+            }
+        }
+    }
+
     // Strengthening: a live winner is the one the claim names.
     fn winner_holds(self) -> Bool {
         all p in self.alive { p in self.won ==> self.closing == {p} }
@@ -593,6 +657,7 @@ model fixed {
     const FIX_ANY = false;
     const CLAIM_CAS = true;
     const STEP_AFTER_VERDICT = false;
+    const RETURN_DURING_RUN = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
@@ -670,12 +735,24 @@ model stale_fix_question {
     expect = invariant(State::fix_on_current_head);
 }
 
+// Can a step during a run return the head to the run's start head? step.py `checkout_moved`
+// compares only the HEAD a run ended on with the one it started on, so a run started at A that
+// sees A -> B -> A ends unmoved and records a result for a checkout that moved. This model allows
+// it and asks target 2; `spock check` exiting 12 puts the trace in the report as a finding.
+model aba_question {
+    ..fixed;
+    const RETURN_DURING_RUN = true;
+    invariants = [State::discarded_never_evidence];
+    expect = invariant(State::discarded_never_evidence);
+}
+
 // Every size at once, by `spock prove`. The actions are the ones `fixed` checks.
 model unbounded {
     const TREE_ANY = false;
     const FIX_ANY = false; // flip: FIX_WITHOUT_REJECT
     const CLAIM_CAS = true;
     const STEP_AFTER_VERDICT = false;
+    const RETURN_DURING_RUN = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
@@ -692,6 +769,8 @@ model unbounded {
         State::landing_verified,
         State::reject_builds_on,
         State::judged_has_head,
+        State::runs_track_head,
+        State::run_start_function,
         State::winner_holds,
         State::read_saw_gone,
     ];
