@@ -25,6 +25,7 @@ Nothing in this document is enforced until its unit lands.
 | Covers from the manifest | A3 `fv-covers-from-manifest` | implemented (`maintenance`, `doctor`) |
 | `kitchen.py formal run` and the result file | A4 `fv-run-result` | implemented (`formal run`, `formal results`) |
 | Negative-control expectations (`expect_exit`, `expect_output`) | `fv-control-expect` | implemented (`formal validate`, `formal run`) |
+| Report sidecar (`PSTACK_FORMAL_REPORT`) | `fv-report-sidecar` | implemented (`formal run`) |
 | Classify escalation | A5 `fv-classify-land` | implemented (`classify`) |
 | The land gate | A5 `fv-classify-land` | implemented (`land-check`) |
 
@@ -278,12 +279,13 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
 | `manifest_hash` | the git blob oid of that manifest at `commit` |
 | `covers_paths`, `spec_paths` | the expanded file lists, sorted bytewise, so joo does not expand globs |
 | `covers_hash`, `spec_hash` | hashes of those lists (below) |
-| `result` | `pass`, `fail`, `vacuous`, `error` or `timeout` |
+| `result` | `pass`, `fail`, `vacuous`, `error` or `timeout`; the fold of the command's exit, the controls and the models (`formal run`), while `models[]` is the tool's raw report |
 | `negative_controls` | `[{id, outcome, exit}]`, `outcome` is `caught` or `missed`, `exit` the control's exit code as an integer (a signal death is negative); ids are the manifest's; `[]` for none. joo ignores unknown keys, so `exit` is additive to v1 |
 | `bounds` | `{name: int}`, the manifest's keys |
-| `models` | optional `[{name, outcome, violated?, bounds}]`, one per model the run checked (below) |
+| `models` | optional `[{name, outcome, detail, expect, violated?, bounds}]`, the tool's report as written, one per model it checked (below); absent without a report and on a malformed one |
 | `assumptions` | `[{kind, path, line?}]`, `kind` is `assume`, `sorry`, `axiom`, `admit`, `external_body` or `trusted` |
-| `counterexample` | optional path to a trace file when `result` is `fail` |
+| `counterexample` | optional absolute path of the statedir copy of the trace a report named, usually of a failed ok model (`formal run`, "The report") |
+| `report_problems` | optional `[string]`, present only when the tool's report was malformed; `result` is then `error` |
 | `runtime_s`, `budget_s`, `over_budget_reason` | measured seconds, the manifest's target, and why a run over target was kept |
 
 `models` entries, as agreed with joo-maintainer:
@@ -292,6 +294,9 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
   and flags a model the manifest lists but the result omits.
 - `outcome` is `pass`, `fail`, `vacuous`, `error` or `timeout`; `vacuous` never
   counts as a pass.
+- `detail` is free text, possibly empty; nobody parses it.
+- `expect` is `ok` or `bug` and echoes the manifest model's `expect`; joo
+  cross-checks it.
 - `violated` (optional string) is set when `outcome` is `fail` and names the
   invariant the failure broke. For a `bug` model it must equal the model's
   `breaks`; a bug model failing on another invariant is not a valid negative
@@ -300,7 +305,8 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
   manifest's effective floors for that model.
 
 Only `pass` passes. `vacuous` means the command passed and at least one negative
-control was `missed`. A file that does not decode never passes (joo says "result
+control was `missed`, or a model did not count (an ok model reported `pass` below
+or without a floored bound, an ok model the report omits, a bug model not caught). A file that does not decode never passes (joo says "result
 unreadable"); unknown keys are ignored.
 
 `covers_hash` and `spec_hash` are sha256 (hex) over UTF-8 lines
@@ -335,8 +341,9 @@ no property has, `--at` and `--head`. Reads come from two places:
   (`formal run: <id> moved HEAD to <sha>; no result written`). Results of
   earlier properties in the run stay.
 - The newest attempt is the only one that counts: before a property runs, the
-  run removes that property's existing `<head>.json`, so a run that is refused
-  or dies leaves no result at that head.
+  run removes that property's existing `<head>.json`, `<head>.report.json` and
+  `<head>.counterexample`, so a run that is refused or dies leaves no result at
+  that head.
 
 - `command` runs with `bash -c` in the repo root, then every negative control
   runs the same way, whatever the command exited. The output of all of them is
@@ -381,11 +388,62 @@ no property has, `--at` and `--head`. Reads come from two places:
   `over_budget_reason` is the text of `--over-budget-reason` when `runtime_s` is
   over `budget_s`, else `""`; a run over target with no reason prints a second
   line saying so.
-- `models` and `counterexample` are not written yet; both are optional.
+- **The report.** `command` runs with `PSTACK_FORMAL_REPORT` set to the absolute
+  path `<statedir>/formal/<id>/<head>.report.json`; every negative control and
+  `tool_version_cmd` runs with the variable removed, even when the caller's
+  environment holds it, because a control runs a mutant whose report would
+  describe the mutant. The tool, or a wrapper the manifest's `command` names, may
+  write a JSON object there. Both keys are optional and unknown keys are ignored:
+
+  ```json
+  {
+    "models": [
+      {"name": "fixed", "outcome": "pass", "detail": "3 states", "expect": "ok", "bounds": {"MAX_GRANTS": 3}},
+      {"name": "before_fix", "outcome": "fail", "detail": "trace of 7 steps", "expect": "bug", "violated": "no_stale_write", "bounds": {"MAX_GRANTS": 3}}
+    ],
+    "counterexample": "target/spock/before_fix.trace"
+  }
+  ```
+
+  The run reads it right after `command` returns, before the first control. A
+  `models` entry holds `name` (a `[[property.model]]` of this property, at most
+  once), `outcome` (`pass`, `fail`, `vacuous`, `error` or `timeout`), `expect`
+  (the manifest model's), `bounds` (`{name: int}`, non-negative integers, not
+  booleans), and optionally `detail` (a string, kept as `""` when absent) and
+  `violated` (a string, only with `outcome` `fail`). The result file's `models`
+  holds these entries as written; the report never raises a result, only lowers
+  it, so `command` exits 0 when every model behaved as expected. `result` is the
+  most severe, by `error`, `timeout`, `fail`, `vacuous`, `pass`, of the exit
+  result and each model's reading:
+
+  | Model | Reading |
+  | --- | --- |
+  | `ok`, outcome other than `pass` | that outcome |
+  | `ok`, `pass`, a floored bound missing from `bounds` or below its floor (the property's `floors` overlaid by the model's) | `vacuous` |
+  | `ok`, `pass` otherwise | `pass` |
+  | `bug`, `fail` with `violated` equal to the manifest's `breaks` | `pass` (caught) |
+  | `bug`, `error` or `timeout` | that outcome |
+  | `bug`, anything else | `vacuous` |
+  | manifest `ok` model missing from a report that has `models` | `vacuous` |
+  | manifest `bug` model missing from a report that has `models` | none; a warning only, since a control may prove it |
+
+  A report without a `models` key, and no report at all, leave `result` and the
+  file's keys as without the sidecar. A report that is not JSON or UTF-8, or has
+  any problem (an unknown or duplicate model, a bad `outcome`, `expect` or
+  `bounds`, a `violated` without outcome `fail`, a `counterexample` that is
+  absolute, has a `..` part or does not name a regular file, not a symlink, inside
+  the repo), gives `result` `error`, `report_problems` listing each problem (every
+  string starts `report: `), and no `models` or `counterexample`. A valid
+  `counterexample` is copied to `<head>.counterexample` before the controls run,
+  and the result records that absolute path whatever `result` is, so it survives a
+  `cargo clean`.
 
 It prints one line for each property, `formal: <id> <result> <runtime_s>s
-(budget <budget_s>s) <path>` (`budget none` without a target), and exits 0 when
-every result is `pass`, else 2. A second run at the same head replaces the file.
+(budget <budget_s>s) <path>` (`budget none` without a target), then the lines a
+report adds: `formal: <id> report: <problem>` for each problem, `formal: <id> model
+<name> <reading>: <why>` for each model whose reading is not `pass` (`not reported`
+for an omitted ok model) and `warn: formal: <id> report omits bug model <name>`.
+It exits 0 when every result is `pass`, else 2. A second run at the same head replaces the file.
 
 ```json
 {
@@ -403,6 +461,10 @@ every result is `pass`, else 2. A second run at the same head replaces the file.
   "spec_hash": "<sha256 hex>",
   "result": "pass",
   "negative_controls": [{"id": "before-fix", "outcome": "caught", "exit": 12}],
+  "models": [
+    {"name": "fixed", "outcome": "pass", "detail": "", "expect": "ok", "bounds": {"MAX_GRANTS": 3}},
+    {"name": "before_fix", "outcome": "fail", "detail": "trace of 7 steps", "expect": "bug", "violated": "no_stale_write", "bounds": {"MAX_GRANTS": 3}}
+  ],
   "bounds": {},
   "assumptions": [],
   "runtime_s": 1.4,
