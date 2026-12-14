@@ -4765,11 +4765,15 @@ def _tracked_changes(root: Path) -> bool:
 
 
 def formal_run(
-    inv: Invocation, ids: list[str], env: dict[str, str], reason: str
+    inv: Invocation,
+    ids: list[str],
+    env: dict[str, str],
+    reason: str,
+    report_lines: dict[str, list[str]] | None = None,
 ) -> list[dict]:
     """Run each formal property (all, or the `ids`) at HEAD and write its result file, `formal-contract.md` "Result file v1". The result
     describes a commit, so the tree must be clean; the manifest is read from the working tree (clean, so it equals the commit's) and the file lists come from the commit's tree. Returns the result objects,
-    each with its `path`."""
+    each with its `path`. The lines a report adds to the printed output go into `report_lines`, by property id, when given."""
     root = repo_root(inv.root)
     formal = formal_module()
     if _tracked_changes(root):
@@ -4797,7 +4801,10 @@ def formal_run(
     for prop in plan:
         if ids and prop['id'] not in ids:
             continue
-        results.append(_run_property(root, formal, prop, head, entries, env, reason))
+        result, lines = _run_property(root, formal, prop, head, entries, env, reason)
+        results.append(result)
+        if report_lines is not None:
+            report_lines[prop['id']] = lines
     return results
 
 
@@ -5142,7 +5149,12 @@ def _take_report(root: Path, formal, prop: dict, report: Path, copy: Path):
     if path.is_symlink() or not path.is_file() or not inside:
         bad = f'report: counterexample {found.counterexample} is not a regular file in the repo'
         return formal.Report(None, None, [bad]), [bad]
-    shutil.copyfile(path, copy)
+    try:
+        shutil.copyfile(path, copy)
+    except OSError as e:
+        copy.unlink(missing_ok=True)
+        bad = f'report: counterexample {found.counterexample} could not be copied: {e.strerror or e}'
+        return formal.Report(None, None, [bad]), [bad]
     return found._replace(counterexample=str(copy)), []
 
 
@@ -5181,7 +5193,7 @@ def _run_property(
     entries: dict[str, tuple[str, str]],
     env,
     reason: str,
-) -> dict:
+) -> tuple[dict, list[str]]:
     oids = {path: oid for path, (_, oid) in entries.items()}
     fingerprint = formal_fingerprint(root, head, prop, entries)
     covers, spec = fingerprint['covers_paths'], fingerprint['spec_paths']
@@ -5276,7 +5288,7 @@ def _run_property(
     tmp = out_dir / f'{head}.json.tmp'
     tmp.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     os.replace(tmp, path)
-    return {**result, 'path': str(path), 'report_lines': lines}
+    return {**result, 'path': str(path)}, lines
 
 
 def formal_results(inv: Invocation, head: str | None) -> list[str]:
@@ -6227,11 +6239,13 @@ def main(argv: list[str] | None = None) -> int:
                 if given and args.formal_cmd != 'run':
                     raise KitchenError(f'formal: {flag} is only for run', 1)
             if args.formal_cmd == 'run':
+                added: dict[str, list[str]] = {}
                 results = formal_run(
                     inv,
                     args.ids,
                     child_env(root, os.environ.get(ROLE) or 'sidekick', None),
                     args.over_budget_reason,
+                    added,
                 )
                 lines = []
                 for r in results:
@@ -6240,7 +6254,7 @@ def main(argv: list[str] | None = None) -> int:
                         f'formal: {r["property_id"]} {r["result"]} {r["runtime_s"]}s '
                         f'(budget {"none" if budget is None else f"{budget}s"}) {r["path"]}'
                     )
-                    lines += r['report_lines']
+                    lines += added[r['property_id']]
                     if (
                         budget is not None
                         and r['runtime_s'] > budget

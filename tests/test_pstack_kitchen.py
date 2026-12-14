@@ -16449,13 +16449,18 @@ class FormalRunCommandTests(KitchenTests):
         'tools/maybe': '#!/bin/sh\nif [ -n "$TRACE_ON" ]; then\n  mkdir -p out\n  echo trace > out/trace.txt\n  cat "$1" > "$PSTACK_FORMAL_REPORT"\nfi\n',
         'tools/probe': '#!/bin/sh\necho "var=${PSTACK_FORMAL_REPORT-unset}"\nexit 1\n',
         'tools/vprobe': '#!/bin/sh\necho "v ${PSTACK_FORMAL_REPORT-unset}"\n',
+        'tools/locked': '#!/bin/sh\nmkdir -p out\necho x > out/locked.txt\nchmod 000 out/locked.txt\ncat "$1" > "$PSTACK_FORMAL_REPORT"\n',
         'tools/rewrite': '#!/bin/sh\necho changed > out/trace.txt\nexit 1\n',
     }
 
     def report_run(self, report, command='tools/report', exit_code=0, code=None, **kw):
         """Commit a manifest whose command writes `report` (a dict, or raw text) and run it; the head."""
-        text = report if isinstance(report, str) else json.dumps(report)
-        self.write('fixtures/report.json', text)
+        if isinstance(report, bytes):
+            (self.repo / 'fixtures').mkdir(exist_ok=True)
+            (self.repo / 'fixtures/report.json').write_bytes(report)
+        else:
+            text = report if isinstance(report, str) else json.dumps(report)
+            self.write('fixtures/report.json', text)
         for path, body in self.REPORT_TOOLS.items():
             self.write(path, body)
             (self.repo / path).chmod(0o755)
@@ -16463,6 +16468,15 @@ class FormalRunCommandTests(KitchenTests):
         head = self.committed(command=f'{command} fixtures/report.json{tail}', **kw)
         self.output = self.run_kitchen('formal', 'run', code=code)
         return head
+
+    TODAY_KEYS = frozenset(
+        {
+            'schema', 'property_id', 'tool', 'tool_version', 'command', 'commit',
+            'manifest_path', 'manifest_hash', 'covers_paths', 'spec_paths',
+            'covers_hash', 'spec_hash', 'result', 'negative_controls', 'bounds',
+            'assumptions', 'runtime_s', 'budget_s', 'over_budget_reason',
+        }
+    )  # fmt: skip
 
     @staticmethod
     def entry(name, outcome='pass', expect='ok', **kw):
@@ -16490,8 +16504,7 @@ class FormalRunCommandTests(KitchenTests):
                     head = self.report_run(report, code=0)
                 found = self.written(head)
                 self.assertEqual(found['result'], 'pass')
-                for key in ('models', 'counterexample', 'report_problems'):
-                    self.assertNotIn(key, found)
+                self.assertEqual(set(found), self.TODAY_KEYS)
 
     def test_formal_report_run_folds_models_into_result(self):
         ok, bug = self.entry('fixed'), self.caught()
@@ -16577,7 +16590,7 @@ class FormalRunCommandTests(KitchenTests):
         ok = self.entry('fixed')
         rows = [
             ('not json', '{nope', 'report: not valid JSON'),
-            ('bytes', '[1,', 'report: not valid JSON'),
+            ('not utf-8', b'\xff\xfe{}', 'report: not valid JSON'),
             ('not an object', '[]', 'report: not a JSON object'),
             (
                 'expect mismatch',
@@ -16638,7 +16651,12 @@ class FormalRunCommandTests(KitchenTests):
         outside.write_text('x\n')
         (self.repo / 'out').mkdir(exist_ok=True)
         (self.repo / 'out/link').symlink_to(outside)
+        elsewhere = self.repo.parent / 'outside-dir'
+        elsewhere.mkdir(exist_ok=True)
+        (elsewhere / 'trace.txt').write_text('x\n')
+        (self.repo / 'via').symlink_to(elsewhere)
         rows = [
+            ('symlinked parent', 'via/trace.txt', 'is not a regular file in the repo'),
             ('missing', 'out/none.txt', 'is not a regular file in the repo'),
             ('directory', 'tools', 'is not a regular file in the repo'),
             ('symlink', 'out/link', 'is not a regular file in the repo'),
@@ -16660,6 +16678,32 @@ class FormalRunCommandTests(KitchenTests):
                 self.assertNotIn('models', found)
                 self.assertIn(text, found['report_problems'][0])
                 self.assertIn(found['report_problems'][0], self.output)
+
+    def test_formal_report_run_an_uncopyable_counterexample_is_a_report_problem(self):
+        report = {
+            'models': [self.entry('fixed'), self.caught()],
+            'counterexample': 'out/locked.txt',
+        }
+        try:
+            head = self.report_run(report, command='tools/locked', code=2)
+        finally:
+            (self.repo / 'out/locked.txt').chmod(0o644)
+        found = self.written(head)
+        self.assertEqual(found['result'], 'error')
+        self.assertNotIn('counterexample', found)
+        self.assertNotIn('models', found)
+        self.assertIn(
+            'counterexample out/locked.txt could not be copied',
+            found['report_problems'][0],
+        )
+        copy = self.result_path(head).with_name(f'{head}.counterexample')
+        self.assertFalse(copy.exists())
+
+    def test_formal_report_run_json_keys_are_the_result_file_keys_plus_path(self):
+        self.report_run({'models': [self.entry('fixed'), self.caught()]}, code=0)
+        self.run_kitchen('--json', 'formal', 'run')
+        (row,) = json.loads(self.stdout)
+        self.assertEqual(set(row), self.TODAY_KEYS | {'models', 'path'})
 
     def test_formal_report_run_clears_a_stale_report_and_trace(self):
         report = {

@@ -432,7 +432,7 @@ no property has, `--at` and `--head`. Reads come from two places:
   any problem (an unknown or duplicate model, a bad `outcome`, `expect` or
   `bounds`, a `violated` without outcome `fail`, a `counterexample` that is
   absolute, has a `..` part or does not name a regular file, not a symlink, inside
-  the repo), gives `result` `error`, `report_problems` listing each problem (every
+  the repo, or cannot be copied), gives `result` `error`, `report_problems` listing each problem (every
   string starts `report: `), and no `models` or `counterexample`. A valid
   `counterexample` is copied to `<head>.counterexample` before the controls run,
   and the result records that absolute path whatever `result` is, so it survives a
@@ -441,8 +441,9 @@ no property has, `--at` and `--head`. Reads come from two places:
 It prints one line for each property, `formal: <id> <result> <runtime_s>s
 (budget <budget_s>s) <path>` (`budget none` without a target), then the lines a
 report adds: `formal: <id> report: <problem>` for each problem, `formal: <id> model
-<name> <reading>: <why>` for each model whose reading is not `pass` (`not reported`
-for an omitted ok model) and `warn: formal: <id> report omits bug model <name>`.
+<name> <reading>: <why>` for each model whose reading is not `pass` (`why` is
+`reported <outcome>` for an ok model that failed, errored or timed out, and
+`not reported` for an omitted ok model) and `warn: formal: <id> report omits bug model <name>`.
 It exits 0 when every result is `pass`, else 2. A second run at the same head replaces the file.
 
 ```json
