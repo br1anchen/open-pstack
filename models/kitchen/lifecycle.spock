@@ -7,11 +7,28 @@
 //   one_master                 at most one master runs once a hand-over ends; a generation goes down only
 //                              when an open hand-over is rolled back before its master took over.
 //
-// `fixed` holds all five. `spock prove` splits them in two so that each proof stays small:
-// `unbounded` proves no_land_without_cover, one_closer and one_master, and `unbounded_heads`
-// proves discarded_never_evidence and the head clause of the fix route (fix_on_current_head).
-// stale_never_approves and the fix clauses rest on an assumption (STEP_AFTER_VERDICT false).
-// `stale_question`, `stale_fix_question` and `aba_question` drop an assumption and ask.
+// stale_never_approves is also a conjunct of no_land_without_cover (its first clause), so any
+// model that checks no_land_without_cover holds it; `fixed` and `unbounded` list it too.
+//
+// What each model's `invariants` hold:
+//   fixed            no_land_without_cover, stale_never_approves, fix_on_current_head, one_closer,
+//                    discarded_never_evidence, one_master (all five promises, bounded), and the
+//                    step property generation_down_only_by_abort.
+//   unbounded        no_land_without_cover, stale_never_approves, one_closer, one_master
+//                    (`spock prove`), and generation_down_only_by_abort.
+//   unbounded_heads  fix_on_current_head, discarded_never_evidence (`spock prove`), and
+//                    generation_down_only_by_abort. The fix clause needs `builds_on` and the head
+//                    bookkeeping, which `unbounded` leaves out so its proof stays small.
+//   the controls     each flips one premise of `fixed` and checks the one invariant it breaks
+//                    (exit 12): fix_without_reject and no_tree_match no_land_without_cover,
+//                    claim_no_cas one_closer, record_discarded discarded_never_evidence,
+//                    take_keeps_old one_master.
+//   the questions    stale_question (stale_never_approves), stale_fix_question
+//                    (fix_on_current_head) and aba_question (discarded_never_evidence) drop an
+//                    assumption (STEP_AFTER_VERDICT, RETURN_DURING_RUN) and ask: exit 12 is the
+//                    answer, a trace of what the code allows.
+// The fix clauses rest on an assumption (STEP_AFTER_VERDICT false) that `fixed` and the proofs
+// make and the questions drop.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -83,7 +100,6 @@ struct State {
     moved_recorded: Set<Unit>,
     generation: Int,
     handover_open: Bool,
-    taken: Bool,
     masters: Int,
     closing: Set<Owner>,
     alive: Set<Owner>,
@@ -121,7 +137,6 @@ impl State {
             moved_recorded: {},
             generation: 1,
             handover_open: false,
-            taken: false,
             masters: 1,
             closing: {},
             alive: { p for p: Owner },
@@ -359,7 +374,6 @@ impl State {
             ..self,
             generation: self.generation + 1,
             handover_open: true,
-            taken: false,
             masters: self.masters + 1,
         }
     }
@@ -367,10 +381,12 @@ impl State {
     // models skills/pstack-kitchen/scripts/kitchen_core/master.py:hand_to_next_thread
     // The rollback when `launch_master` fails: pair.json goes back to what it held before the
     // hand-over, so the generation, the master count and the open hand-over all go back. The new
-    // master never ran, so `take_master` never ran for that generation.
+    // master never ran, so `take_master` never ran for that generation. The model keeps no
+    // `taken` flag for that: `take_master` clears the hand-over in the same action that closes
+    // the old master (`master.pop('previous')`, after `close_old_pane`), and `abort_rotate` runs
+    // only while `master.previous` is still set, so `handover_open` already says it.
     action abort_rotate(self) -> State {
         require self.handover_open;
-        require !self.taken;
         Self {
             ..self,
             generation: self.generation - 1,
@@ -387,7 +403,6 @@ impl State {
         Self {
             ..self,
             handover_open: false,
-            taken: true,
             masters: if TAKE_CLOSES { self.masters - 1 } else { self.masters },
         }
     }
@@ -531,13 +546,13 @@ impl State {
                 }
             }
         })
-        // A fix: it builds on the unit and its head was run.
+        // A fix: it builds on the head the unit has now and its own head was run. A fix is drafted
+        // at the unit's head then, and `fix_covers` and `verified_fix` compare no head, so a later
+        // step on the unit breaks the first part, and one on the fix the second.
         && self.fix_head_verified()
     }
 
-    // The fix clause: the fix builds on the head the unit has now and its own head was run. A fix
-    // is drafted at the unit's head then, and `fix_covers` and `verified_fix` compare no head, so a
-    // later step on the unit breaks the first part, and one on the fix the second.
+    // The fix clause, both parts (see the premise at its use in `no_land_without_cover`).
     fn fix_head_verified(self) -> Bool {
         all u in self.accepted {
             all f in self.clean {
@@ -556,7 +571,8 @@ impl State {
     fn fix_on_current_head(self) -> Bool {
         all q in self.head {
             all f in self.clean {
-                ((q.0 in self.accepted && f != q.0 && (f, q.0) in self.fix_reject)
+                ((q.0 in self.accepted && f != q.0
+                    && ((f, q.0) in self.fix_reject || (FIX_ANY && (f, q.0) in self.fix_other)))
                     ==> q in self.rejected_at)
             }
         }
@@ -603,13 +619,8 @@ impl State {
     // hand-over, whose master never took over.
     fn generation_down_only_by_abort(self, next: State) -> Bool {
         self.generation <= next.generation
-            || (self.handover_open && !self.taken && !next.handover_open
+            || (self.handover_open && !next.handover_open
                 && next.generation + 1 == self.generation)
-    }
-
-    // Strengthening: a hand-over is open only until its master takes over.
-    fn taken_closes(self) -> Bool {
-        !(self.handover_open && self.taken)
     }
 
     // Bounded checks only: the generation counts up for ever, and each abort takes one back.
@@ -705,7 +716,7 @@ model fixed {
     const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master];
+    invariants = [State::no_land_without_cover, State::stale_never_approves, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master];
     step_properties = [State::generation_down_only_by_abort];
     constraints = [State::no_noise, State::few_generations, State::one_subsystem];
     symmetry = [Unit, Commit, Owner];
@@ -789,7 +800,6 @@ model aba_question {
     expect = invariant(State::discarded_never_evidence);
 }
 
-// Every size at once, by `spock prove`. The actions are the ones `fixed` checks.
 // Every size at once, by `spock prove`: the targets that need no head bookkeeping. The mutant
 // control flips FIX_ANY here, so the strengthening this model carries stays small.
 model unbounded {
@@ -802,10 +812,11 @@ model unbounded {
     const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer, State::one_master];
+    invariants = [State::no_land_without_cover, State::stale_never_approves, State::one_closer, State::one_master];
     step_properties = [State::generation_down_only_by_abort];
     inductive = [
         State::no_land_without_cover,
+        State::stale_never_approves,
         State::one_closer,
         State::one_master,
         State::head_function,
@@ -831,12 +842,11 @@ model unbounded_heads {
     const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::fix_on_current_head, State::discarded_never_evidence, State::taken_closes];
+    invariants = [State::fix_on_current_head, State::discarded_never_evidence];
     step_properties = [State::generation_down_only_by_abort];
     inductive = [
         State::fix_on_current_head,
         State::discarded_never_evidence,
-        State::taken_closes,
         State::head_function,
         State::clean_verified,
         State::reject_builds_on,
