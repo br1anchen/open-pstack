@@ -55,7 +55,10 @@ sample = 0.0
 # The Spock models of kitchen rules (models/) and the dev flake that pins spock and z3.
 [profile.pstack-formal]
 paths = ["models/**", "flake.nix", "flake.lock"]
-fast = ["nix develop --command spock --version"]
+fast = [
+  "nix develop --command spock check --no-cache --model fixed models/kitchen/lifecycle.spock",
+  "for m in fix_without_reject no_tree_match claim_no_cas; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock; test $? -eq 12 || exit 1; done",
+]
 verify = "gates"
 sample = 0.0
 
