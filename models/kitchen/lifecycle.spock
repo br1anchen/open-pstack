@@ -63,12 +63,13 @@ struct State {
     squashed: Set<(Commit, Commit)>,
     other: Set<(Commit, Commit)>,
     verified: Set<Commit>,
-    builds_on: Set<(Unit, Unit, Commit)>,
+    rejected_at: Set<(Unit, Commit)>,
+    builds_on: Set<(Unit, Unit)>,
     gates_running: Set<Unit>,
-    gates_at: Set<(Unit, Commit)>,
+    gates_same: Set<Unit>,
     gates_moved: Set<Unit>,
     verify_running: Set<Unit>,
-    verify_at: Set<(Unit, Commit)>,
+    verify_same: Set<Unit>,
     verify_moved: Set<Unit>,
     moved_recorded: Set<Unit>,
     generation: Int,
@@ -99,12 +100,13 @@ impl State {
             squashed: {},
             other: {},
             verified: {},
+            rejected_at: {},
             builds_on: {},
             gates_running: {},
-            gates_at: {},
+            gates_same: {},
             gates_moved: {},
             verify_running: {},
-            verify_at: {},
+            verify_same: {},
             verify_moved: {},
             moved_recorded: {},
             generation: 1,
@@ -128,7 +130,7 @@ impl State {
         require STEP_AFTER_VERDICT || !(u in self.judged);
         any {
             self.first_step(u, c),
-            any old: Commit { self.next_step(u, c, old) },
+            any old: Commit { any back: Bool { self.next_step(u, c, old, back) } },
         }
     }
 
@@ -142,15 +144,19 @@ impl State {
         }
     }
 
-    action next_step(self, u: Unit, c: Commit, old: Commit) -> State {
+    // `back` says the new head is the head a run of this unit started on (A -> B -> A). It holds
+    // only with RETURN_DURING_RUN, and only after the run saw a step already.
+    action next_step(self, u: Unit, c: Commit, old: Commit, back: Bool) -> State {
         require (u, old) in self.head;
         require c != old;
-        require RETURN_DURING_RUN || !((u, c) in self.gates_at || (u, c) in self.verify_at);
+        require !back || (RETURN_DURING_RUN && (u in self.gates_moved || u in self.verify_moved));
         Self {
             ..self,
             head: (self.head - {(u, old)}) | {(u, c)},
             gates_moved: self.gates_moved | (self.gates_running & {u}),
             verify_moved: self.verify_moved | (self.verify_running & {u}),
+            gates_same: (self.gates_same - {u}) | (if back { self.gates_moved & {u} } else { {} }),
+            verify_same: (self.verify_same - {u}) | (if back { self.verify_moved & {u} } else { {} }),
         }
     }
 
@@ -176,8 +182,17 @@ impl State {
     // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
     // A verdict that rejects the unit.
     action verify_reject(self, u: Unit) -> State {
-        require self.has_head(u);
-        Self { ..self, rejected: self.rejected | {u}, judged: self.judged | {u} }
+        any h: Commit { self.reject_at(u, h) }
+    }
+
+    action reject_at(self, u: Unit, h: Commit) -> State {
+        require (u, h) in self.head;
+        Self {
+            ..self,
+            rejected: self.rejected | {u},
+            judged: self.judged | {u},
+            rejected_at: self.rejected_at | {(u, h)},
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/units.py:void_verdict
@@ -192,18 +207,17 @@ impl State {
     action draft_fix(self, f: Unit, u: Unit) -> State {
         require f != u;
         any {
-            any h: Commit { self.draft_reject_fix(f, u, h) },
+            self.draft_reject_fix(f, u),
             self.draft_other_fix(f, u),
         }
     }
 
-    action draft_reject_fix(self, f: Unit, u: Unit, h: Commit) -> State {
+    action draft_reject_fix(self, f: Unit, u: Unit) -> State {
         require u in self.rejected;
-        require (u, h) in self.head;
         Self {
             ..self,
             fix_reject: self.fix_reject | {(f, u)},
-            builds_on: self.builds_on | {(f, u, h)},
+            builds_on: self.builds_on | {(f, u)},
         }
     }
 
@@ -250,12 +264,7 @@ impl State {
     action gates_start(self, u: Unit) -> State {
         require self.has_head(u);
         require !(u in self.gates_running);
-        any h: Commit { self.gates_began(u, h) }
-    }
-
-    action gates_began(self, u: Unit, h: Commit) -> State {
-        require (u, h) in self.head;
-        Self { ..self, gates_running: self.gates_running | {u}, gates_at: self.gates_at | {(u, h)} }
+        Self { ..self, gates_running: self.gates_running | {u}, gates_same: self.gates_same | {u} }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_gates
@@ -264,18 +273,13 @@ impl State {
     // (DISCARD_MOVED), and any other run writes its row.
     action gates_end(self, u: Unit) -> State {
         require u in self.gates_running;
-        any h: Commit { self.gates_ended(u, h) }
-    }
-
-    action gates_ended(self, u: Unit, h: Commit) -> State {
-        require (u, h) in self.gates_at;
         let ended = Self {
             ..self,
             gates_running: self.gates_running - {u},
-            gates_at: self.gates_at - {(u, h)},
+            gates_same: self.gates_same - {u},
             gates_moved: self.gates_moved - {u},
         };
-        if DISCARD_MOVED && !((u, h) in self.head) {
+        if DISCARD_MOVED && !(u in self.gates_same) {
             ended
         } else {
             Self {
@@ -285,36 +289,25 @@ impl State {
         }
     }
 
-
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:finish_and_notice
     // The brief's Verify commands run on the checkout at the report's head.
     action verify_start(self, u: Unit) -> State {
         require self.has_head(u);
         require !(u in self.verify_running);
-        any h: Commit { self.verify_began(u, h) }
-    }
-
-    action verify_began(self, u: Unit, h: Commit) -> State {
-        require (u, h) in self.head;
-        Self { ..self, verify_running: self.verify_running | {u}, verify_at: self.verify_at | {(u, h)} }
+        Self { ..self, verify_running: self.verify_running | {u}, verify_same: self.verify_same | {u} }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_verify
     // A moved run is removed and its result never reaches the master.
     action verify_end(self, u: Unit) -> State {
         require u in self.verify_running;
-        any h: Commit { self.verify_ended(u, h) }
-    }
-
-    action verify_ended(self, u: Unit, h: Commit) -> State {
-        require (u, h) in self.verify_at;
         let ended = Self {
             ..self,
             verify_running: self.verify_running - {u},
-            verify_at: self.verify_at - {(u, h)},
+            verify_same: self.verify_same - {u},
             verify_moved: self.verify_moved - {u},
         };
-        if DISCARD_MOVED && !((u, h) in self.head) {
+        if DISCARD_MOVED && !(u in self.verify_same) {
             ended
         } else {
             Self {
@@ -323,7 +316,6 @@ impl State {
             }
         }
     }
-
 
     // models skills/pstack-kitchen/scripts/kitchen_core/master.py:hand_to_next_thread
     // models skills/pstack-kitchen/scripts/kitchen_core/master.py:hand_to_next_session
@@ -503,7 +495,6 @@ impl State {
             }
         })
         // A fix: it builds on the unit and its head was run.
-        && self.fix_on_current_head()
         && self.fix_head_verified()
     }
 
@@ -517,21 +508,19 @@ impl State {
                     ((f != u
                         && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
                         && (f, fh) in self.head))
-                        ==> fh in self.verified
+                        ==> ((f, u) in self.builds_on && fh in self.verified)
                 }
             }
         }
     }
 
+    // Target 1b: a fix covers the unit only at the head the unit's reject named. `fix_covers` and
+    // `verified_fix` compare no head, so a later step on the unit breaks this.
     fn fix_on_current_head(self) -> Bool {
-        all u in self.accepted {
+        all q in self.head {
             all f in self.clean {
-                all uh: Commit {
-                    ((f != u
-                        && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
-                        && (u, uh) in self.head))
-                        ==> (f, u, uh) in self.builds_on
-                }
+                ((q.0 in self.accepted && f != q.0 && (f, q.0) in self.fix_reject)
+                    ==> q in self.rejected_at)
             }
         }
     }
@@ -630,47 +619,34 @@ impl State {
     }
 
     fn reject_builds_on(self) -> Bool {
-        all p in self.fix_reject {
-            all h: Commit { (p.1, h) in self.head ==> (p.0, p.1, h) in self.builds_on }
-        }
+        all p in self.fix_reject { p in self.builds_on }
+    }
+
+    fn clean_judged(self) -> Bool {
+        all u in self.clean { u in self.judged }
     }
 
     fn judged_has_head(self) -> Bool {
-        (all u in self.clean { u in self.judged })
-            && (all u in self.rejected { u in self.judged })
+        (all u in self.rejected { u in self.judged })
             && (all p in self.fix_reject { p.1 in self.judged })
+            && (all q in self.rejected_at { q.0 in self.judged })
+            && (all q in self.rejected_at { q in self.head })
+            && (all u in self.rejected { all h: Commit { (u, h) in self.head ==> (u, h) in self.rejected_at } })
+            && (all p in self.fix_reject { all h: Commit { (p.1, h) in self.head ==> (p.1, h) in self.rejected_at } })
     }
 
-    // Strengthening: a run's start head is one head of a running unit, and the unit's head is
-    // still it unless a step moved the unit, which (RETURN_DURING_RUN false) it never leaves.
     fn runs_track_head(self) -> Bool {
-        (all u: Unit {
-            all h: Commit {
-                (((u, h) in self.gates_at)
-                    ==> (u in self.gates_running
-                        && (u in self.gates_moved ==> !((u, h) in self.head))
-                        && (!(u in self.gates_moved) ==> (u, h) in self.head)))
-                    && (((u, h) in self.verify_at)
-                        ==> (u in self.verify_running
-                            && (u in self.verify_moved ==> !((u, h) in self.head))
-                            && (!(u in self.verify_moved) ==> (u, h) in self.head)))
-            }
-        })
+        (all u in self.gates_same { u in self.gates_running })
+            && (all u in self.verify_same { u in self.verify_running })
             && (all u in self.gates_running { self.has_head(u) })
             && (all u in self.verify_running { self.has_head(u) })
             && (all u in self.gates_moved { u in self.gates_running })
             && (all u in self.verify_moved { u in self.verify_running })
-    }
-
-    fn run_start_function(self) -> Bool {
-        all u: Unit {
-            all a: Commit {
-                all b: Commit {
-                    (((u, a) in self.gates_at && (u, b) in self.gates_at) ==> a == b)
-                        && (((u, a) in self.verify_at && (u, b) in self.verify_at) ==> a == b)
-                }
-            }
-        }
+            && (all u in self.gates_running { !(u in self.gates_moved) ==> u in self.gates_same })
+            && (all u in self.verify_running { !(u in self.verify_moved) ==> u in self.verify_same })
+            && (RETURN_DURING_RUN
+                || ((all u in self.gates_moved { !(u in self.gates_same) })
+                    && (all u in self.verify_moved { !(u in self.verify_same) })))
     }
 
     // Strengthening: a live winner is the one the claim names.
@@ -697,7 +673,7 @@ model fixed {
     const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence, State::one_master];
+    invariants = [State::no_land_without_cover, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master];
     step_properties = [State::generation_down_only_by_abort];
     constraints = [State::no_noise, State::few_generations, State::one_subsystem];
     symmetry = [Unit, Commit, Owner];
@@ -782,6 +758,8 @@ model aba_question {
 }
 
 // Every size at once, by `spock prove`. The actions are the ones `fixed` checks.
+// Every size at once, by `spock prove`: the targets that need no head bookkeeping. The mutant
+// control flips FIX_ANY here, so the strengthening this model carries stays small.
 model unbounded {
     const TREE_ANY = false;
     const FIX_ANY = false; // flip: FIX_WITHOUT_REJECT
@@ -792,23 +770,47 @@ model unbounded {
     const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence, State::one_master];
+    invariants = [State::no_land_without_cover, State::one_closer, State::one_master];
     step_properties = [State::generation_down_only_by_abort];
     inductive = [
         State::no_land_without_cover,
         State::one_closer,
-        State::discarded_never_evidence,
         State::one_master,
+        State::head_function,
+        State::clean_verified,
+        State::clean_judged,
+        State::landing_verified,
+        State::reject_builds_on,
+        State::winner_holds,
+        State::read_saw_gone,
+    ];
+    deadlock = false;
+}
+
+// Every size at once for the head bookkeeping: a fix builds on the head its unit's reject named
+// (fix_on_current_head), and a run whose checkout moved never records a result
+// (discarded_never_evidence, over the run start heads). `unbounded` proves the other targets.
+model unbounded_heads {
+    const TREE_ANY = false;
+    const FIX_ANY = false;
+    const CLAIM_CAS = true;
+    const STEP_AFTER_VERDICT = false;
+    const RETURN_DURING_RUN = false;
+    const DISCARD_MOVED = true;
+    const TAKE_CLOSES = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::fix_on_current_head, State::discarded_never_evidence, State::taken_closes];
+    step_properties = [State::generation_down_only_by_abort];
+    inductive = [
+        State::fix_on_current_head,
+        State::discarded_never_evidence,
         State::taken_closes,
         State::head_function,
         State::clean_verified,
-        State::landing_verified,
-        State::reject_builds_on,
+        State::clean_judged,
         State::judged_has_head,
         State::runs_track_head,
-        State::run_start_function,
-        State::winner_holds,
-        State::read_saw_gone,
     ];
     deadlock = false;
 }
