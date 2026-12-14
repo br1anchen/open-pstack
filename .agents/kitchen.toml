@@ -52,6 +52,13 @@ fast = [
 verify = "gates"
 sample = 0.0
 
+# The Spock models of kitchen rules (models/) and the dev flake that pins spock and z3.
+[profile.pstack-formal]
+paths = ["models/**", "flake.nix", "flake.lock"]
+fast = ["nix develop --command spock --version"]
+verify = "gates"
+sample = 0.0
+
 [escalate]
 paths = [".agents/kitchen.toml"]
 manifests = ["sources.json", "pyproject.toml", "uv.lock"]

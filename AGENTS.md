@@ -10,6 +10,7 @@
 - `scripts/pstack-sync.py` installs the skills as per-skill links for each agent runtime; `scripts/check-pstack.py` checks the inventory, frontmatter and links. `scripts/pstack-token-audit.py STORE...` prints, per kitchen role, the provider-billed tokens, the skill documents loaded and their estimated context exposure, and the subagents each role started, counted apart, from the Claude transcripts of those stores (fixtures in `tests/fixtures/token-audit`).
 - `plugins/` holds the Herdr plugin (`plugins/herdr/herdr-plugin.toml`), the Rex actions (`plugins/rex/pstack.lua`, written into Rex's `init.lua` by `plugins/pstack-action.py install-rex`) and `plugins/pstack-action.py`, the stdlib script both run.
 - `tests/` drives the scripts against a fake `herdr` and a fake `rex` (`tests/pstack-pair/bin`) and compares golden transcripts (`tests/pstack-pair/golden`).
+- `models/` holds Spock models of kitchen rules (`models/kitchen/lifecycle.spock`); each action cites the Python function it models, and `scripts/spock-mutant.py` runs one flipped copy of a model through `spock prove` as a negative control. `flake.nix` and `flake.lock` are dev-only: they pin spock and z3 for those models, and nothing shipped or run by `tests/run.py` uses nix.
 
 ## Style
 
