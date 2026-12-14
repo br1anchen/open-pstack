@@ -279,12 +279,12 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
 | `manifest_hash` | the git blob oid of that manifest at `commit` |
 | `covers_paths`, `spec_paths` | the expanded file lists, sorted bytewise, so joo does not expand globs |
 | `covers_hash`, `spec_hash` | hashes of those lists (below) |
-| `result` | `pass`, `fail`, `vacuous`, `error` or `timeout`; the fold of the command's exit, the controls and the models (`formal run`), while `models[]` is the tool's raw report |
+| `result` | `pass`, `fail`, `vacuous`, `error` or `timeout`; the fold of the command's exit, a failed `tool_version_cmd` (`error`), the controls and the models (`formal run`), while `models[]` is the tool's raw report |
 | `negative_controls` | `[{id, outcome, exit}]`, `outcome` is `caught` or `missed`, `exit` the control's exit code as an integer (a signal death is negative); ids are the manifest's; `[]` for none. joo ignores unknown keys, so `exit` is additive to v1 |
 | `bounds` | `{name: int}`, the manifest's keys |
 | `models` | optional `[{name, outcome, detail, expect, violated?, bounds}]`, the tool's report as written, one per model it checked (below); absent without a report and on a malformed one |
 | `assumptions` | `[{kind, path, line?}]`, `kind` is `assume`, `sorry`, `axiom`, `admit`, `external_body` or `trusted` |
-| `counterexample` | optional absolute path of the statedir copy of the trace a report named, usually of a failed ok model (`formal run`, "The report") |
+| `counterexample` | optional absolute path of the statedir copy of the trace a report named, usually of a failed ok model; recorded whatever `result` is, except for a malformed report, which records none (`formal run`, "The report") |
 | `report_problems` | optional `[string]`, present only when the tool's report was malformed; `result` is then `error` |
 | `runtime_s`, `budget_s`, `over_budget_reason` | measured seconds, the manifest's target, and why a run over target was kept |
 
@@ -305,8 +305,10 @@ committed. Location: `<kitchen statedir>/formal/<property-id>/<head sha>.json`.
   manifest's effective floors for that model.
 
 Only `pass` passes. `vacuous` means the command passed and at least one negative
-control was `missed`, or a model did not count (an ok model reported `pass` below
-or without a floored bound, an ok model the report omits, a bug model not caught). A file that does not decode never passes (joo says "result
+control was `missed`. It also means a model did not count: an ok model reported
+`pass` below or without a floored bound, an ok model the report omits, or a bug
+model not caught. A bug model that reports `error` or `timeout` gives that
+result, not `vacuous`. A file that does not decode never passes (joo says "result
 unreadable"); unknown keys are ignored.
 
 `covers_hash` and `spec_hash` are sha256 (hex) over UTF-8 lines
@@ -425,24 +427,36 @@ no property has, `--at` and `--head`. Reads come from two places:
   | `bug`, `error` or `timeout` | that outcome |
   | `bug`, anything else | `vacuous` |
   | manifest `ok` model missing from a report that has `models` | `vacuous` |
-  | manifest `bug` model missing from a report that has `models` | none; a warning only, since a control may prove it |
+  | manifest `bug` model missing from a report that has `models` | none; the kitchen only warns, since a control may prove it, while joo still flags any manifest model a result omits (the `models` bullets above), so the review sees it |
 
   A report without a `models` key, and no report at all, leave `result` and the
   file's keys as without the sidecar. A report that is not JSON or UTF-8, or has
-  any problem (an unknown or duplicate model, a bad `outcome`, `expect` or
-  `bounds`, a `violated` without outcome `fail`, a `counterexample` that is
-  absolute, has a `..` part or does not name a regular file, not a symlink, inside
-  the repo, or cannot be copied), gives `result` `error`, `report_problems` listing each problem (every
-  string starts `report: `), and no `models` or `counterexample`. A valid
-  `counterexample` is copied to `<head>.counterexample` before the controls run,
-  and the result records that absolute path whatever `result` is, so it survives a
-  `cargo clean`.
+  any problem gives `result` `error`, `report_problems` listing each problem
+  (every string starts `report: `), and no `models` or `counterexample`. The
+  problems are:
+
+  - `report: not valid JSON` (not JSON or not UTF-8) and `report: not a JSON
+    object`;
+  - `report: models is not a list`, and for an entry `report: models[n] is not an
+    object`, or a `name` that is not a non-empty string, not a model of this
+    property or a duplicate, an `outcome` outside the five, a `detail` that is
+    not a string, an `expect` that is not `ok` or `bug` or differs from the
+    manifest's, a `violated` that is not a string or comes without outcome
+    `fail`, and `bounds` that is not an object of non-negative integers;
+  - `report: counterexample` that is not a non-empty relative path without `..`,
+    that does not name a regular file (not a symlink) inside the repo, or that
+    could not be copied.
+
+  A valid `counterexample` is copied to `<head>.counterexample` before the
+  controls run, and the result records that absolute path whatever `result` is
+  (a malformed report records none), so it survives a `cargo clean`.
 
 It prints one line for each property, `formal: <id> <result> <runtime_s>s
 (budget <budget_s>s) <path>` (`budget none` without a target), then the lines a
 report adds: `formal: <id> report: <problem>` for each problem, `formal: <id> model
 <name> <reading>: <why>` for each model whose reading is not `pass` (`why` is
-`reported <outcome>` for an ok model that failed, errored or timed out, and
+`reported <outcome>` whenever the reading has no other reason: an ok model that reported
+`fail`, `error`, `timeout` or `vacuous`, or a bug model that reported `error` or `timeout`; and
 `not reported` for an omitted ok model) and `warn: formal: <id> report omits bug model <name>`.
 It exits 0 when every result is `pass`, else 2. A second run at the same head replaces the file.
 
