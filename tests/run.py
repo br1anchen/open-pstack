@@ -42,6 +42,7 @@ SUITES = [
     'test_pstack_sync',
     'test_pstack_token_audit',
     'test_pstack_upstream',
+    'test_spock_mutant',
     'test_spec_gen',
     'test_run',
 ]

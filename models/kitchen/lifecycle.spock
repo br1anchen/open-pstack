@@ -6,113 +6,166 @@
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
 //
-// Ghost fields (rebased, squashed, other, bad_land) record what the world did and what the rule
-// should have covered. The code reads none of them: it sees only verdict files and git. A unit
-// stands for a brief, a commit for a sha, and a pair (a, b) in a rewrite set says a is a rewrite
-// of b.
+// Two layers. The code reads the first: verdict files (clean, rejected, landing), the fix pairs a
+// brief names, and what git reports about a rewrite (patch-id for a rebase, tree for a squash).
+// The ghost layer is what happened in the world and the code cannot see: `verified` (the commits
+// a verifier ran on), `builds_on` (a fix drafted from a reject carries the rejected unit's
+// change) and the rewrite kinds. `covered` is the code's rule over the first layer. Target 1 says
+// that each way the rule covers an accepted unit leads to a change the world verified, so a
+// `land` that passes (every accepted unit covered) lands only verified work.
 //
-// Left out: more than one verdict file per unit (voiding one verdict voids the unit's cover), a
+// Assumed, not a code guard: STEP_AFTER_CLEAN false means no step moves the head of a unit that
+// holds a clean verdict, because a unit verdict names no head. `stale_question` sets it true.
+//
+// Left out: more than one verdict file per unit (voiding one voids the unit's cover), a
 // malformed verdict (never recorded as evidence), a fix chain longer than one link (FIX_LINKS),
 // the revert check after a rebase, and every host but one. A claim's token stands for
-// host:pid:random: a process claims once and its token is never reused.
+// host:pid:random: a process claims once and its token is never reused. State is sets and
+// relations, since `spock prove` cannot solve a map from an abstract type to an `Option`.
 
 type Unit;
 type Commit;
 type Owner;
 
+type RewriteKind = | Rebase | Squash | Other
+
 const TREE_ANY: Bool;
 const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
-
-// A close claim, as one process sees it: not started, read the claim it saw, won it, lost it, done.
-type Claim = | Idle | Read(Option<Owner>) | Won | Lost | Done
+const STEP_AFTER_CLEAN: Bool;
 
 struct State {
-    head: Map<Unit, Option<Commit>>,
+    head: Set<(Unit, Commit)>,
     accepted: Set<Unit>,
     clean: Set<Unit>,
     rejected: Set<Unit>,
     landing: Set<Commit>,
+    fix_reject: Set<(Unit, Unit)>,
+    fix_other: Set<(Unit, Unit)>,
     rebased: Set<(Commit, Commit)>,
     squashed: Set<(Commit, Commit)>,
     other: Set<(Commit, Commit)>,
-    fix_reject: Set<(Unit, Unit)>,
-    fix_other: Set<(Unit, Unit)>,
-    bad_land: Bool,
-    closing: Option<Owner>,
+    verified: Set<Commit>,
+    builds_on: Set<(Unit, Unit)>,
+    closing: Set<Owner>,
     alive: Set<Owner>,
-    claim: Map<Owner, Claim>,
+    read_none: Set<Owner>,
+    read_some: Set<(Owner, Owner)>,
+    won: Set<Owner>,
+    lost: Set<Owner>,
+    done: Set<Owner>,
 }
 
 impl State {
     action init() -> State {
         State {
-            head: { u -> None for u: Unit },
+            head: {},
             accepted: {},
             clean: {},
             rejected: {},
             landing: {},
+            fix_reject: {},
+            fix_other: {},
             rebased: {},
             squashed: {},
             other: {},
-            fix_reject: {},
-            fix_other: {},
-            bad_land: false,
-            closing: None,
+            verified: {},
+            builds_on: {},
+            closing: {},
             alive: { p for p: Owner },
-            claim: { p -> Idle for p: Owner },
+            read_none: {},
+            read_some: {},
+            won: {},
+            lost: {},
+            done: {},
         }
     }
 
-    // step.py `step`: the unit's head moves to a commit the step records.
+    // models skills/pstack-kitchen/scripts/kitchen_core/step.py:step
+    // A step moves the unit's head to the commit it records: the first one gives it a head, a
+    // later one replaces the head it had.
     action step(self, u: Unit, c: Commit) -> State {
-        Self { ..self, head: self.head.update(u, Some(c)) }
+        require STEP_AFTER_CLEAN || !(u in self.clean);
+        any {
+            self.first_step(u, c),
+            any old: Commit { self.next_step(u, c, old) },
+        }
     }
 
-    // The master's accepted review note (landing.py `accepted_units`): a unit with a head.
+    action first_step(self, u: Unit, c: Commit) -> State {
+        require !self.has_head(u);
+        Self { ..self, head: self.head | {(u, c)} }
+    }
+
+    action next_step(self, u: Unit, c: Commit, old: Commit) -> State {
+        require (u, old) in self.head;
+        Self { ..self, head: (self.head - {(u, old)}) | {(u, c)} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:accepted_units
+    // The master's accepted review note, for a unit that has a head.
     action accept(self, u: Unit) -> State {
-        require self.head[u] != None;
+        require self.has_head(u);
         Self { ..self, accepted: self.accepted | {u} }
     }
 
-    // verify.py `close_unread` and verify_wait.py: a clean verdict that names the unit.
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
+    // A clean verdict that names the unit: the verifier ran on the unit's head.
     action verify_clean(self, u: Unit) -> State {
-        require self.head[u] != None;
-        Self { ..self, clean: self.clean | {u} }
+        require self.has_head(u);
+        Self {
+            ..self,
+            clean: self.clean | {u},
+            verified: self.verified | { c for c: Commit if (u, c) in self.head },
+        }
     }
 
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
     // A verdict that rejects the unit.
     action verify_reject(self, u: Unit) -> State {
-        require self.head[u] != None;
+        require self.has_head(u);
         Self { ..self, rejected: self.rejected | {u} }
     }
 
-    // units.py `void_verdict`: a verdict written after its verification closed without one is
-    // void, and nothing counts it.
+    // models skills/pstack-kitchen/scripts/kitchen_core/units.py:void_verdict
+    // A verdict written after its verification closed without one is void; nothing counts it.
     action void(self, u: Unit) -> State {
         Self { ..self, clean: self.clean - {u} }
     }
 
-    // landing.py `fix_covers`: a fix brief names the rejected verdict it was drafted from, which
-    // names the unit. A fix brief that names any other verdict covers nothing.
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:fix_covers
+    // A fix brief names the verdict it was drafted from. From a reject that names the unit it
+    // builds on the unit's change; from any other verdict it covers nothing.
     action draft_fix(self, f: Unit, u: Unit) -> State {
         require f != u;
         if u in self.rejected {
-            Self { ..self, fix_reject: self.fix_reject | {(f, u)} }
+            Self {
+                ..self,
+                fix_reject: self.fix_reject | {(f, u)},
+                builds_on: self.builds_on | {(f, u)},
+            }
         } else {
             Self { ..self, fix_other: self.fix_other | {(f, u)} }
         }
     }
 
-    // verify.py `verify_command`, the `--covers` path: the reject it covers closes first, then
-    // the fix's verification records its verdict.
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_unread
+    // The `--covers` path: the reject it covers closes first, then the fix's verification
+    // records its verdict on the fix's head.
     action fix_verify(self, f: Unit, u: Unit) -> State {
         require (f, u) in self.fix_reject || (f, u) in self.fix_other;
-        Self { ..self, rejected: self.rejected - {u}, clean: self.clean | {f} }
+        require self.has_head(f);
+        Self {
+            ..self,
+            rejected: self.rejected - {u},
+            clean: self.clean | {f},
+            verified: self.verified | { c for c: Commit if (f, c) in self.head },
+        }
     }
 
     // git rewrites a commit: a rebase keeps its patch, a squash gives the tree of a commit that
-    // holds the same change, any other rewrite keeps neither.
+    // holds the same change, any other rewrite keeps neither. The pair (b, a) says b is a
+    // rewrite of a.
     action rewrite(self, a: Commit, b: Commit, kind: RewriteKind) -> State {
         require a != b;
         match kind {
@@ -122,59 +175,85 @@ impl State {
         }
     }
 
-    // verify.py: a clean landing verdict for a range whose head is c.
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
+    // A clean landing verdict for a range that holds the commit c.
     action land_verdict(self, c: Commit) -> State {
-        Self { ..self, landing: self.landing | {c} }
+        Self { ..self, landing: self.landing | {c}, verified: self.verified | {c} }
     }
 
-    // landing.py `land_check`: `land` passes only when every accepted unit is covered by its own
-    // clean verdict (`clean_verdict_for`), a landing verdict (`landing_range_covering`, with
-    // `inclusion` in units.py for a rebase and `commit_tree` for a squash) or a verified fix
-    // (`fix_covers`, `verified_fix`).
-    action land(self) -> State {
-        require all u in self.accepted { self.covered(u) };
-        Self { ..self, bad_land: self.bad_land || any u: Unit { u in self.accepted && !self.truth(u) } }
-    }
-
-    // verify_state.py `claim_close`, its read: a claim whose owner is alive is respected, and
-    // one whose owner is gone (`claim_gone`) is taken over.
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:claim_close
+    // The read: a claim whose owner is alive is respected (the call returns false), no claim is
+    // read as none, and one whose owner is gone is read as that owner.
     action claim_read(self, p: Owner) -> State {
         require p in self.alive;
-        require self.claim[p] == Idle;
-        match self.closing {
-            Some(o) => if o in self.alive {
-                Self { ..self, claim: self.claim.update(p, Lost) }
-            } else {
-                Self { ..self, claim: self.claim.update(p, Read(self.closing)) }
-            },
-            None => Self { ..self, claim: self.claim.update(p, Read(self.closing)) },
+        require self.idle(p);
+        any {
+            self.read_busy(p),
+            self.read_free(p),
+            any o: Owner { self.read_dead(p, o) },
         }
     }
 
-    // verify_state.py `claim_close`, its update: `update_verifying` sets the token when the
-    // claim is still the one that was read. CLAIM_CAS false sets it regardless.
+    action read_busy(self, p: Owner) -> State {
+        require any o: Owner { o in self.closing && o in self.alive };
+        Self { ..self, lost: self.lost | {p} }
+    }
+
+    action read_free(self, p: Owner) -> State {
+        require self.closing == {};
+        Self { ..self, read_none: self.read_none | {p} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:claim_gone
+    // The takeover test: the claim's host is this one and its process is gone.
+    action read_dead(self, p: Owner, o: Owner) -> State {
+        require self.closing == {o};
+        require !(o in self.alive);
+        Self { ..self, read_some: self.read_some | {(p, o)} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:claim_close
+    // The update: `update_verifying` sets the token only when the claim is still the one that
+    // was read. CLAIM_CAS false sets it whatever it is.
     action claim_cas(self, p: Owner) -> State {
         require p in self.alive;
-        require let Read(seen) = self.claim[p];
-        if !CLAIM_CAS || self.closing == seen {
-            Self { ..self, closing: Some(p), claim: self.claim.update(p, Won) }
+        any { self.cas_none(p), any o: Owner { self.cas_some(p, o) } }
+    }
+
+    action cas_none(self, p: Owner) -> State {
+        require p in self.read_none;
+        let rest = self.read_none - {p};
+        if !CLAIM_CAS || self.closing == {} {
+            Self { ..self, read_none: rest, closing: {p}, won: self.won | {p} }
         } else {
-            Self { ..self, claim: self.claim.update(p, Lost) }
+            Self { ..self, read_none: rest, lost: self.lost | {p} }
         }
     }
 
-    // verify_state.py `release_close`: the holder gives the claim up.
+    action cas_some(self, p: Owner, o: Owner) -> State {
+        require (p, o) in self.read_some;
+        let rest = self.read_some - {(p, o)};
+        if !CLAIM_CAS || self.closing == {o} {
+            Self { ..self, read_some: rest, closing: {p}, won: self.won | {p} }
+        } else {
+            Self { ..self, read_some: rest, lost: self.lost | {p} }
+        }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:release_close
+    // The holder gives the claim up when it is still the holder's.
     action claim_release(self, p: Owner) -> State {
-        require self.claim[p] == Won;
+        require p in self.won;
         Self {
             ..self,
-            closing: if self.closing == Some(p) { None } else { self.closing },
-            claim: self.claim.update(p, Done),
+            closing: self.closing - {p},
+            won: self.won - {p},
+            done: self.done | {p},
         }
     }
 
-    // verify_state.py `claim_gone`: a process that holds or reads a claim ends.
-    action claim_gone(self, p: Owner) -> State {
+    // A process ends, holding or reading a claim, or neither.
+    action process_ends(self, p: Owner) -> State {
         require p in self.alive;
         Self { ..self, alive: self.alive - {p} }
     }
@@ -186,27 +265,36 @@ impl State {
             any f: Unit { any u: Unit { any { self.draft_fix(f, u), self.fix_verify(f, u) } } },
             any a: Commit { any b: Commit { any k: RewriteKind { self.rewrite(a, b, k) } } },
             any c: Commit { self.land_verdict(c) },
-            self.land(),
-            any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.claim_gone(p) } },
+            any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
         }
     }
 
-    // A unit's head is covered by a commit of a clean landing range: the same commit, a rebase of
-    // it (the patch is there), a squash (the tree is the head's) and, only when TREE_ANY, any
-    // rewrite at all.
+    fn has_head(self, u: Unit) -> Bool {
+        any c: Commit { (u, c) in self.head }
+    }
+
+    fn idle(self, p: Owner) -> Bool {
+        !(p in self.read_none || p in self.won || p in self.lost || p in self.done
+            || any o: Owner { (p, o) in self.read_some })
+    }
+
+    // The code's rule for a landing verdict: the same commit, a rebase of it (git finds the
+    // patch), a squash (git finds the tree) and, only when TREE_ANY, any rewrite at all.
     fn landed(self, u: Unit, tree_any: Bool) -> Bool {
-        match self.head[u] {
-            Some(h) => any lc: Commit {
-                lc in self.landing
-                    && (lc == h
-                        || (lc, h) in self.rebased
-                        || (lc, h) in self.squashed
-                        || (tree_any && (lc, h) in self.other))
-            },
-            None => false,
+        any h: Commit {
+            (u, h) in self.head
+                && any lc: Commit {
+                    lc in self.landing
+                        && (lc == h
+                            || (lc, h) in self.rebased
+                            || (lc, h) in self.squashed
+                            || (tree_any && (lc, h) in self.other))
+                }
         }
     }
 
+    // The code's rule for a fix: its own clean verdict, and a pair that names a reject, or, only
+    // when FIX_ANY, any other verdict.
     fn fixed_by(self, u: Unit, fix_any: Bool) -> Bool {
         any f: Unit {
             f != u && f in self.clean
@@ -214,29 +302,111 @@ impl State {
         }
     }
 
-    // What the code decides.
-    fn covered(self, u: Unit) -> Bool {
-        u in self.clean || self.landed(u, TREE_ANY) || self.fixed_by(u, FIX_ANY)
+    // Commit v holds commit h's change: it is h, a rebase of it or a squash of it.
+    fn carries(self, v: Commit, h: Commit) -> Bool {
+        v == h || (v, h) in self.rebased || (v, h) in self.squashed
     }
 
-    // What the evidence is worth: a squash or a rebase carries the verified change, another
-    // rewrite does not, and a fix covers a unit only through a reject that names it.
-    fn truth(self, u: Unit) -> Bool {
-        u in self.clean || self.landed(u, false) || self.fixed_by(u, false)
-    }
-
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:clean_verdict_for
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:landing_range_covering
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:commit_tree
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:verified_fix
+    // models skills/pstack-kitchen/scripts/kitchen_core/units.py:inclusion
+    // Target 1: every way land-check can cover an accepted unit carries a change the world
+    // verified. A unit is verified when a verifier ran on a commit that holds its head's change
+    // (`carries`), directly or through a fix that builds on it. One clause per way, each with its
+    // witnesses in the premise and none in the conclusion, since `spock prove` cannot settle an
+    // existential under a universal.
     fn no_land_without_cover(self) -> Bool {
-        !self.bad_land
+        // Its own clean verdict: the head was run.
+        (all u in self.accepted {
+            all h: Commit { (u in self.clean && (u, h) in self.head) ==> h in self.verified }
+        })
+        // A landing verdict: a commit that was run and that holds the head's change.
+        && (all u in self.accepted {
+            all h: Commit {
+                all lc in self.landing {
+                    ((u, h) in self.head
+                        && (lc == h
+                            || (lc, h) in self.rebased
+                            || (lc, h) in self.squashed
+                            || (TREE_ANY && (lc, h) in self.other)))
+                        ==> (lc in self.verified && self.carries(lc, h))
+                }
+            }
+        })
+        // A fix: it builds on the unit and its head was run.
+        && (all u in self.accepted {
+            all f in self.clean {
+                all fh: Commit {
+                    ((f != u
+                        && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
+                        && (f, fh) in self.head))
+                        ==> ((f, u) in self.builds_on && fh in self.verified)
+                }
+            }
+        })
+    }
+
+    // Bounded checks only: the rewrite pairs `other` and the fix pairs `fix_other` are read by no
+    // clause while TREE_ANY and FIX_ANY are false, so `fixed` leaves them empty. The unbounded
+    // proof does not need the cut, and the controls that read them keep them.
+    fn no_other(self) -> Bool {
+        self.other == {}
+    }
+
+    fn no_fix_other(self) -> Bool {
+        self.fix_other == {}
+    }
+
+    fn no_noise(self) -> Bool {
+        self.other == {} && self.fix_other == {}
     }
 
     fn one_closer(self) -> Bool {
         all p in self.alive {
-            all q in self.alive { (self.claim[p] == Won && self.claim[q] == Won) ==> p == q }
+            all q in self.alive { (p in self.won && q in self.won) ==> p == q }
         }
     }
-}
 
-type RewriteKind = | Rebase | Squash | Other
+    // Strengthening: a head is a function of the unit.
+    fn head_function(self) -> Bool {
+        all u: Unit {
+            all a: Commit { all b: Commit { ((u, a) in self.head && (u, b) in self.head) ==> a == b } }
+        }
+    }
+
+    // Strengthening: an accepted unit has a head (`accept` requires one, and a head is never
+    // taken away).
+    fn accepted_headed(self) -> Bool {
+        all u in self.accepted { any c: Commit { (u, c) in self.head } }
+    }
+
+    // Strengthening: a unit with a clean verdict has a verified head (no step moved it).
+    fn clean_verified(self) -> Bool {
+        all u in self.clean { any c: Commit { (u, c) in self.head && c in self.verified } }
+    }
+
+    // Strengthening: a landing commit was run, and a fix pair that names a reject builds on it.
+    fn landing_verified(self) -> Bool {
+        all c in self.landing { c in self.verified }
+    }
+
+    fn reject_builds_on(self) -> Bool {
+        all p in self.fix_reject { p in self.builds_on }
+    }
+
+    // Strengthening: a live winner is the one the claim names.
+    fn winner_holds(self) -> Bool {
+        all p in self.alive { p in self.won ==> self.closing == {p} }
+    }
+
+    // Strengthening: a read that saw an owner saw one already gone, and a gone owner stays gone.
+    fn read_saw_gone(self) -> Bool {
+        all p: Owner { all o: Owner { (p, o) in self.read_some ==> !(o in self.alive) } }
+    }
+}
 
 model fixed {
     type Unit = {u1, u2};
@@ -245,9 +415,11 @@ model fixed {
     const TREE_ANY = false;
     const FIX_ANY = false;
     const CLAIM_CAS = true;
+    const STEP_AFTER_CLEAN = false;
     init = State::init;
     next = State::next;
     invariants = [State::no_land_without_cover, State::one_closer];
+    constraints = [State::no_noise];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
 }
@@ -257,6 +429,7 @@ model fixed {
 model fix_without_reject {
     ..fixed;
     const FIX_ANY = true;
+    constraints = [State::no_other];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -266,6 +439,7 @@ model fix_without_reject {
 model no_tree_match {
     ..fixed;
     const TREE_ANY = true;
+    constraints = [State::no_fix_other];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -276,4 +450,27 @@ model claim_no_cas {
     const CLAIM_CAS = false;
     invariants = [State::one_closer];
     expect = invariant(State::one_closer);
+}
+
+// Every size at once, by `spock prove`. The actions are the ones `fixed` checks.
+model unbounded {
+    const TREE_ANY = false;
+    const FIX_ANY = false; // flip: FIX_WITHOUT_REJECT
+    const CLAIM_CAS = true;
+    const STEP_AFTER_CLEAN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_land_without_cover, State::one_closer];
+    inductive = [
+        State::no_land_without_cover,
+        State::one_closer,
+        State::head_function,
+        State::accepted_headed,
+        State::clean_verified,
+        State::landing_verified,
+        State::reject_builds_on,
+        State::winner_holds,
+        State::read_saw_gone,
+    ];
+    deadlock = false;
 }

@@ -58,6 +58,8 @@ paths = ["models/**", "flake.nix", "flake.lock"]
 fast = [
   "nix develop --command spock check --no-cache --model fixed models/kitchen/lifecycle.spock",
   "for m in fix_without_reject no_tree_match claim_no_cas; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock; test $? -eq 12 || exit 1; done",
+  "nix develop --command spock prove --no-cache --model unbounded models/kitchen/lifecycle.spock",
+  "nix develop --command python3 scripts/spock-mutant.py models/kitchen/lifecycle.spock unbounded FIX_WITHOUT_REJECT; test $? -eq 12",
 ]
 verify = "gates"
 sample = 0.0
