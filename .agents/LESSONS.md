@@ -195,7 +195,7 @@ evidence:
 
 ## L012: Check every Optional a stdlib call returns (re.match, spec_from_file_location, spec.loader) for None before use, and run uv check --frozen before kitchen.sh step.
 
-status: active
+status: promoted
 kind: gate-fail
 class: pstack
 match: fast uv check --frozen
@@ -203,6 +203,7 @@ layer: gate
 area: skills
 since: 2026-10-26
 active: 2026-10-26T22:54:02Z
+note: 8d7ca852 uv check --frozen (ty unresolved-attribute) in [profile.pstack].fast
 
 evidence:
 
