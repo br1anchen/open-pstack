@@ -12,7 +12,6 @@ once in the model's block, a marked line without exactly one `= false;`, spock n
 or a spawn that gave no exit status.
 """
 
-import os
 import re
 import shutil
 import subprocess
@@ -92,7 +91,6 @@ def main(argv: list[str]) -> int:
         try:
             run = subprocess.run(
                 ['spock', 'prove', '--no-cache', '--model', model, str(copy)],
-                env=os.environ,
                 check=False,
             )
         except OSError as error:

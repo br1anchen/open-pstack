@@ -7,9 +7,11 @@
 //   one_master                 at most one master runs once a hand-over ends; a generation goes down only
 //                              when an open hand-over is rolled back before its master took over.
 //
-// `fixed` and `unbounded` hold all five, with stale_never_approves and the fix clause of
-// no_land_without_cover resting on an assumption (STEP_AFTER_VERDICT false). `stale_question` and
-// `stale_fix_question` drop it and ask.
+// `fixed` holds all five. `spock prove` splits them in two so that each proof stays small:
+// `unbounded` proves no_land_without_cover, one_closer and one_master, and `unbounded_heads`
+// proves discarded_never_evidence and the head clause of the fix route (fix_on_current_head).
+// stale_never_approves and the fix clauses rest on an assumption (STEP_AFTER_VERDICT false).
+// `stale_question`, `stale_fix_question` and `aba_question` drop an assumption and ask.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -19,9 +21,12 @@
 // The ghost layer is what happened in the world and the code cannot see: `verified` (the commits
 // a verifier ran on), `builds_on` (a fix drafted from a reject carries the rejected unit's
 // change at its head then), `gates_moved` and `verify_moved` (a step happened during the run) and
-// the rewrite kinds. `covered` is the code's rule over the first layer. Target 1 says
-// that each way the rule covers an accepted unit leads to a change the world verified, so a
-// `land` that passes (every accepted unit covered) lands only verified work.
+// the rewrite kinds. The code's rule over the first layer has three premises: the unit's own
+// clean verdict, a clean landing verdict whose range holds the unit (directly, by patch-id after a
+// rebase, or by tree after a squash), or a fix whose verdict is clean and whose brief names a
+// reject of the unit. Target 1 says that each premise, on an accepted unit, leads to a change
+// the world verified, so a `land` that passes (every accepted unit covered) lands only verified
+// work.
 //
 // Assumed, not a code guard: RETURN_DURING_RUN false means no step during a run of the gates or
 // of the Verify commands returns the unit's head to the one the run started on, because
@@ -685,7 +690,7 @@ model fixed {
 model fix_without_reject {
     ..fixed;
     const FIX_ANY = true;
-    constraints = [State::no_other, State::few_generations];
+    constraints = [State::no_other, State::few_generations, State::one_subsystem];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -695,7 +700,7 @@ model fix_without_reject {
 model no_tree_match {
     ..fixed;
     const TREE_ANY = true;
-    constraints = [State::no_fix_other, State::few_generations];
+    constraints = [State::no_fix_other, State::few_generations, State::one_subsystem];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }

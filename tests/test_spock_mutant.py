@@ -1,7 +1,7 @@
 """scripts/spock-mutant.py reports its own failures as 64, and the Spock model cites real functions."""
 
-import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -26,8 +26,11 @@ model two {
 }
 
 model three {
-    const FLAG = false; // flip: NOFALSE
     const KEPT = true; // flip: TRUE
+}
+
+model four {
+    const A = false; const B = false; // flip: BOTH
 }
 """
 
@@ -58,8 +61,11 @@ def run_mutant(args, spock_exit=None, with_spock=True, kill_spock=False):
         spec = tmp / 'spec.spock'
         spec.write_text(SPEC)
         log = tmp / 'log'
+        # The fake spock's own tool, linked from wherever the host keeps it, is all its PATH holds.
+        for tool in ('cat',):
+            (bin_dir / tool).symlink_to(shutil.which(tool))
         env = {
-            'PATH': f'{bin_dir}:/usr/bin:/bin',
+            'PATH': str(bin_dir),
             'FAKE_SPOCK_LOG': str(log),
             'FAKE_SPOCK_EXIT': str(spock_exit if spock_exit is not None else 0),
         }
@@ -117,6 +123,7 @@ class OwnFailureTests(unittest.TestCase):
             ),
             ('a flip that is not marked', ['SPEC', 'one', 'MISSING'], None, True, 64),
             ('a marked line with no false', ['SPEC', 'three', 'TRUE'], None, True, 64),
+            ('a marked line with two falses', ['SPEC', 'four', 'BOTH'], None, True, 64),
             ('spock not on PATH', ['SPEC', 'one', 'ONE'], None, False, 64),
             ('spock killed by a signal', ['SPEC', 'one', 'ONE'], 'kill', True, 64),
             ('a proof', ['SPEC', 'one', 'ONE'], 0, True, 0),
@@ -160,5 +167,4 @@ class ModelCitationTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
     unittest.main()
