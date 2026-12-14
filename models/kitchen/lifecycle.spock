@@ -479,24 +479,24 @@ impl State {
             }
         })
         // A fix: it builds on the unit and its head was run.
-        && self.fix_cover_verified()
+        && self.fix_on_current_head()
+        && self.fix_head_verified()
     }
 
     // The fix clause: the fix builds on the head the unit has now and its own head was run. A fix
     // is drafted at the unit's head then, and `fix_covers` and `verified_fix` compare no head, so a
     // later step on the unit breaks the first part, and one on the fix the second.
-    fn fix_cover_verified(self) -> Bool {
-        self.fix_on_current_head()
-            && (all u in self.accepted {
-                all f in self.clean {
-                    all fh: Commit {
-                        ((f != u
-                            && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
-                            && (f, fh) in self.head))
-                            ==> fh in self.verified
-                    }
+    fn fix_head_verified(self) -> Bool {
+        all u in self.accepted {
+            all f in self.clean {
+                all fh: Commit {
+                    ((f != u
+                        && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
+                        && (f, fh) in self.head))
+                        ==> fh in self.verified
                 }
-            })
+            }
+        }
     }
 
     fn fix_on_current_head(self) -> Bool {
@@ -611,16 +611,18 @@ impl State {
     // Strengthening: a run's start head is one head of a running unit, and the unit's head is
     // still it unless a step moved the unit, which (RETURN_DURING_RUN false) it never leaves.
     fn runs_track_head(self) -> Bool {
-        (all p in self.gates_at {
-            p.0 in self.gates_running
-                && (p.0 in self.gates_moved ==> !((p.0, p.1) in self.head))
-                && (!(p.0 in self.gates_moved) ==> (p.0, p.1) in self.head)
+        (all u: Unit {
+            all h: Commit {
+                (((u, h) in self.gates_at)
+                    ==> (u in self.gates_running
+                        && (u in self.gates_moved ==> !((u, h) in self.head))
+                        && (!(u in self.gates_moved) ==> (u, h) in self.head)))
+                    && (((u, h) in self.verify_at)
+                        ==> (u in self.verify_running
+                            && (u in self.verify_moved ==> !((u, h) in self.head))
+                            && (!(u in self.verify_moved) ==> (u, h) in self.head)))
+            }
         })
-            && (all p in self.verify_at {
-                p.0 in self.verify_running
-                    && (p.0 in self.verify_moved ==> !((p.0, p.1) in self.head))
-                    && (!(p.0 in self.verify_moved) ==> (p.0, p.1) in self.head)
-            })
             && (all u in self.gates_running { self.has_head(u) })
             && (all u in self.verify_running { self.has_head(u) })
             && (all u in self.gates_moved { u in self.gates_running })
