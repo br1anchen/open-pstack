@@ -15176,6 +15176,168 @@ class FormalRunTests(KitchenTests):
             with self.subTest(args=args):
                 self.assertEqual(self.formal.outcome(*args), want)
 
+    REPORT_OK: dict = {'name': 'fixed', 'expect': 'ok', 'floors': {'N': 3}}
+    REPORT_BUG: dict = {
+        'name': 'before_fix',
+        'expect': 'bug',
+        'breaks': 'no_stale_write',
+    }
+    REPORT_PROP: dict = {'model': [REPORT_OK, REPORT_BUG], 'floors': {'D': 2}}
+
+    def report_entry(self, **kw):
+        return {
+            'name': 'fixed',
+            'outcome': 'pass',
+            'expect': 'ok',
+            'bounds': {'N': 3, 'D': 2},
+            **kw,
+        }
+
+    def test_formal_report_problems_table(self):
+        good = self.report_entry()
+        rows = [
+            (self.formal.NOT_JSON, 'not valid JSON'),
+            ([], 'not a JSON object'),
+            ({'models': {}}, 'models is not a list'),
+            ({'models': [1]}, 'models[0] is not an object'),
+            ({'models': [{**good, 'name': ''}]}, 'models[0].name is not a non-empty'),
+            ({'models': [{**good, 'name': 'zzz'}]}, 'zzz is not a model of this'),
+            ({'models': [good, good]}, 'fixed is a duplicate'),
+            ({'models': [{**good, 'outcome': 'ok'}]}, 'outcome is not one of'),
+            ({'models': [{**good, 'detail': 3}]}, 'detail is not a string'),
+            ({'models': [{**good, 'expect': 'maybe'}]}, 'expect is not ok or bug'),
+            (
+                {'models': [{**good, 'expect': 'bug'}]},
+                'models[0].expect is bug but the manifest says ok',
+            ),
+            ({'models': [{**good, 'violated': 'x'}]}, 'violated needs a string'),
+            (
+                {'models': [{**good, 'outcome': 'fail', 'violated': 4}]},
+                'violated needs a string',
+            ),
+            ({'models': [{**good, 'bounds': None}]}, 'bounds is not an object'),
+            ({'models': [{**good, 'bounds': {'N': True}}]}, 'bounds is not an object'),
+            ({'models': [{**good, 'bounds': {'N': -1}}]}, 'bounds is not an object'),
+            ({'models': [{**good, 'bounds': {'N': 1.5}}]}, 'bounds is not an object'),
+            ({'counterexample': ''}, 'counterexample is not a non-empty'),
+            ({'counterexample': 3}, 'counterexample is not a non-empty'),
+            ({'counterexample': '/etc/passwd'}, 'counterexample is not a non-empty'),
+            ({'counterexample': 'a/../b'}, 'counterexample is not a non-empty'),
+        ]
+        for data, text in rows:
+            with self.subTest(text=text):
+                got = self.formal.read_report(data, self.REPORT_PROP)
+                self.assertIsNone(got.models)
+                self.assertIsNone(got.counterexample)
+                self.assertTrue(got.problems)
+                self.assertTrue(all(p.startswith('report: ') for p in got.problems))
+                self.assertIn(text, ' | '.join(got.problems))
+
+    def test_formal_report_read_keeps_raw_entries_and_ignores_unknown_keys(self):
+        bug = {
+            'name': 'before_fix',
+            'outcome': 'fail',
+            'detail': 'trace',
+            'expect': 'bug',
+            'violated': 'no_stale_write',
+            'bounds': {'N': 3},
+            'extra': 1,
+        }
+        data = {
+            'models': [self.report_entry(extra=1), bug],
+            'x': 2,
+            'counterexample': 't/x',
+        }
+        got = self.formal.read_report(data, self.REPORT_PROP)
+        self.assertEqual(got.problems, [])
+        self.assertEqual(got.counterexample, 't/x')
+        want_bug = {k: v for k, v in bug.items() if k != 'extra'}
+        self.assertEqual(got.models, [{**self.report_entry(), 'detail': ''}, want_bug])
+
+    def test_formal_report_read_without_models_key_has_no_models(self):
+        for data in ({}, {'counterexample': 'a/b'}):
+            with self.subTest(data=data):
+                got = self.formal.read_report(data, self.REPORT_PROP)
+                self.assertEqual((got.models, got.problems), (None, []))
+
+    def test_formal_report_model_reading_table(self):
+        ok, bug = self.REPORT_OK, self.REPORT_BUG
+        floors = self.REPORT_PROP['floors']
+        e = self.report_entry
+        rows = [
+            (e(), ok, 'pass', ''),
+            (e(outcome='fail'), ok, 'fail', ''),
+            (e(outcome='error'), ok, 'error', ''),
+            (e(outcome='timeout'), ok, 'timeout', ''),
+            (e(outcome='vacuous'), ok, 'vacuous', ''),
+            (e(bounds={'N': 2, 'D': 2}), ok, 'vacuous', 'bound N = 2 below floor 3'),
+            (e(bounds={'N': 3}), ok, 'vacuous', 'bound D not reported (floor 2)'),
+            (e(bounds={'N': 3, 'D': 1}), ok, 'vacuous', 'bound D = 1 below floor 2'),
+            (e(bounds={'N': 3, 'D': 9}), ok, 'pass', ''),
+            (
+                e(bounds={'N': 3, 'D': 1}),
+                {**ok, 'floors': {'N': 3, 'D': 1}},
+                'pass',
+                '',
+            ),
+            (e(outcome='fail', bounds={}), ok, 'fail', ''),
+            (
+                e(
+                    name='before_fix',
+                    expect='bug',
+                    outcome='fail',
+                    violated='no_stale_write',
+                ),
+                bug,
+                'pass',
+                '',
+            ),
+            (
+                e(name='before_fix', expect='bug', outcome='fail', violated='other'),
+                bug,
+                'vacuous',
+                'violated other',
+            ),
+            (
+                e(name='before_fix', expect='bug', outcome='fail'),
+                bug,
+                'vacuous',
+                'violated none',
+            ),
+            (
+                e(name='before_fix', expect='bug', outcome='pass'),
+                bug,
+                'vacuous',
+                'outcome pass',
+            ),
+            (e(name='before_fix', expect='bug', outcome='error'), bug, 'error', ''),
+            (e(name='before_fix', expect='bug', outcome='timeout'), bug, 'timeout', ''),
+        ]
+        for entry, model, reading, why in rows:
+            with self.subTest(entry=entry, model=model['name']):
+                got = self.formal.model_reading(entry, model, floors)
+                self.assertEqual(got[0], reading)
+                self.assertIn(why, got[1])
+
+    def test_formal_report_omitted_reading_table(self):
+        ok, bug = self.REPORT_OK, self.REPORT_BUG
+        self.assertEqual(self.formal.omitted_reading(ok), 'vacuous')
+        self.assertIsNone(self.formal.omitted_reading(bug))
+
+    def test_formal_report_combine_table(self):
+        rows = [
+            ([], 'pass'),
+            (['pass'], 'pass'),
+            (['pass', 'vacuous'], 'vacuous'),
+            (['vacuous', 'fail', 'pass'], 'fail'),
+            (['fail', 'timeout'], 'timeout'),
+            (['timeout', 'error', 'fail'], 'error'),
+            (['pass', 'pass', 'error'], 'error'),
+        ]
+        for results, want in rows:
+            with self.subTest(results=results):
+                self.assertEqual(self.formal.combine(results), want)
+
     def test_formal_run_control_outcome_table(self):
         rows = [
             ((0, '', None, None), 'missed'),

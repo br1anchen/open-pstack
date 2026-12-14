@@ -11,7 +11,7 @@ import tomllib
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 KEBAB = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
 HEX = re.compile(r'^[0-9a-fA-F]{7,64}$')
@@ -419,6 +419,140 @@ def outcome(command_exit: int, version_failed: bool, controls: list[str]) -> str
     if command_exit != 0:
         return 'fail'
     return 'vacuous' if 'missed' in controls else 'pass'
+
+
+REPORT_ENV = 'PSTACK_FORMAL_REPORT'
+NOT_JSON = object()
+OUTCOMES = ('pass', 'fail', 'vacuous', 'error', 'timeout')
+SEVERITY = ('error', 'timeout', 'fail', 'vacuous', 'pass')
+
+
+class Report(NamedTuple):
+    """What a tool's report says. `models` is None when the report has no `models` key or any problem."""
+
+    models: list[dict] | None
+    counterexample: str | None
+    problems: list[str]
+
+
+def _is_count(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _entry(n: int, e, by_name: dict[str, dict], seen: set[str], bad: list[str]):
+    """The kept form of `models[n]`, or None with its problems appended to `bad`."""
+    at = f'report: models[{n}]'
+    if not isinstance(e, dict):
+        bad.append(f'{at} is not an object')
+        return None
+    before = len(bad)
+    name = e.get('name')
+    if not _is_str(name):
+        bad.append(f'{at}.name is not a non-empty string')
+    elif name not in by_name:
+        bad.append(f'{at}.name {name} is not a model of this property')
+    elif name in seen:
+        bad.append(f'{at}.name {name} is a duplicate')
+    else:
+        seen.add(name)
+    outcome = e.get('outcome')
+    if outcome not in OUTCOMES:
+        bad.append(f'{at}.outcome is not one of {", ".join(OUTCOMES)}')
+    if 'detail' in e and not isinstance(e['detail'], str):
+        bad.append(f'{at}.detail is not a string')
+    expect = e.get('expect')
+    if expect not in ('ok', 'bug'):
+        bad.append(f'{at}.expect is not ok or bug')
+    elif _is_str(name) and name in by_name and expect != by_name[name].get('expect'):
+        bad.append(
+            f'{at}.expect is {expect} but the manifest says {by_name[name].get("expect")}'
+        )
+    if 'violated' in e and (not isinstance(e['violated'], str) or outcome != 'fail'):
+        bad.append(f'{at}.violated needs a string and outcome fail')
+    bounds = e.get('bounds')
+    if not isinstance(bounds, dict) or not all(_is_count(v) for v in bounds.values()):
+        bad.append(f'{at}.bounds is not an object of non-negative integers')
+    if len(bad) > before:
+        return None
+    kept = {
+        'name': name,
+        'outcome': outcome,
+        'detail': e.get('detail', ''),
+        'expect': expect,
+        'bounds': bounds,
+    }
+    if 'violated' in e:
+        kept['violated'] = e['violated']
+    return kept
+
+
+def read_report(data, prop: dict) -> Report:
+    """Check a parsed report (or NOT_JSON) against the property's manifest models."""
+    if data is NOT_JSON:
+        return Report(None, None, ['report: not valid JSON'])
+    if not isinstance(data, dict):
+        return Report(None, None, ['report: not a JSON object'])
+    bad: list[str] = []
+    models = None
+    if 'models' in data:
+        if not isinstance(data['models'], list):
+            bad.append('report: models is not a list')
+        else:
+            by_name = {
+                m['name']: m for m in prop.get('model', []) if _is_str(m.get('name'))
+            }
+            seen: set[str] = set()
+            kept = [
+                _entry(n, e, by_name, seen, bad) for n, e in enumerate(data['models'])
+            ]
+            models = [k for k in kept if k is not None]
+    trace = data.get('counterexample')
+    if 'counterexample' in data and (
+        not _is_str(trace) or trace.startswith('/') or '..' in Path(trace).parts
+    ):
+        bad.append('report: counterexample is not a non-empty relative path without ..')
+        trace = None
+    if bad:
+        return Report(None, None, bad)
+    return Report(models, trace, [])
+
+
+def model_reading(
+    entry: dict, manifest_model: dict, prop_floors: dict[str, int]
+) -> tuple[str, str]:
+    """`(reading, why)` of one reported model: what it counts as in `result`."""
+    outcome = entry['outcome']
+    if manifest_model.get('expect') == 'bug':
+        if outcome == 'fail' and entry.get('violated') == manifest_model.get('breaks'):
+            return 'pass', ''
+        if outcome in ('error', 'timeout'):
+            return outcome, ''
+        return (
+            'vacuous',
+            f'bug model not caught (outcome {outcome}, violated {entry.get("violated", "none")}, breaks {manifest_model.get("breaks")})',
+        )
+    if outcome != 'pass':
+        return outcome, ''
+    floors = {**prop_floors, **manifest_model.get('floors', {})}
+    for name, floor in sorted(floors.items()):
+        if name not in entry['bounds']:
+            return 'vacuous', f'bound {name} not reported (floor {floor})'
+        if entry['bounds'][name] < floor:
+            return (
+                'vacuous',
+                f'bound {name} = {entry["bounds"][name]} below floor {floor}',
+            )
+    return 'pass', ''
+
+
+def omitted_reading(manifest_model: dict) -> str | None:
+    """What a manifest model a present `models` list omits reads as: `vacuous` for an ok model, None (a warning only) for a bug model."""
+    return 'vacuous' if manifest_model.get('expect') == 'ok' else None
+
+
+def combine(results: list[str]) -> str:
+    """The most severe of `results` by error, timeout, fail, vacuous, pass."""
+    return min(results, key=SEVERITY.index, default='pass')
 
 
 NOT_A_REJECTION = frozenset({0, 124, 126, 127})
