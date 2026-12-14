@@ -33,6 +33,7 @@ const TREE_ANY: Bool;
 const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
 const STEP_AFTER_CLEAN: Bool;
+const DISCARD_MOVED: Bool;
 
 struct State {
     head: Set<(Unit, Commit)>,
@@ -47,6 +48,11 @@ struct State {
     other: Set<(Commit, Commit)>,
     verified: Set<Commit>,
     builds_on: Set<(Unit, Unit)>,
+    gates_running: Set<Unit>,
+    gates_moved: Set<Unit>,
+    verify_running: Set<Unit>,
+    verify_moved: Set<Unit>,
+    moved_recorded: Set<Unit>,
     closing: Set<Owner>,
     alive: Set<Owner>,
     read_none: Set<Owner>,
@@ -71,6 +77,11 @@ impl State {
             other: {},
             verified: {},
             builds_on: {},
+            gates_running: {},
+            gates_moved: {},
+            verify_running: {},
+            verify_moved: {},
+            moved_recorded: {},
             closing: {},
             alive: { p for p: Owner },
             read_none: {},
@@ -94,12 +105,23 @@ impl State {
 
     action first_step(self, u: Unit, c: Commit) -> State {
         require !self.has_head(u);
-        Self { ..self, head: self.head | {(u, c)} }
+        Self {
+            ..self,
+            head: self.head | {(u, c)},
+            gates_moved: self.gates_moved | (self.gates_running & {u}),
+            verify_moved: self.verify_moved | (self.verify_running & {u}),
+        }
     }
 
     action next_step(self, u: Unit, c: Commit, old: Commit) -> State {
         require (u, old) in self.head;
-        Self { ..self, head: (self.head - {(u, old)}) | {(u, c)} }
+        require c != old;
+        Self {
+            ..self,
+            head: (self.head - {(u, old)}) | {(u, c)},
+            gates_moved: self.gates_moved | (self.gates_running & {u}),
+            verify_moved: self.verify_moved | (self.verify_running & {u}),
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:accepted_units
@@ -179,6 +201,62 @@ impl State {
     // A clean landing verdict for a range that holds the commit c.
     action land_verdict(self, c: Commit) -> State {
         Self { ..self, landing: self.landing | {c}, verified: self.verified | {c} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/step.py:start_gates
+    // The gates run on the checkout, which a step can move while they run.
+    action gates_start(self, u: Unit) -> State {
+        require self.has_head(u);
+        require !(u in self.gates_running);
+        Self { ..self, gates_running: self.gates_running | {u} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_gates
+    // models skills/pstack-kitchen/scripts/kitchen_core/step.py:settle_gates
+    // The end of a run: a run whose checkout moved is consumed and writes no row
+    // (DISCARD_MOVED), and any other run writes its row.
+    action gates_end(self, u: Unit) -> State {
+        require u in self.gates_running;
+        let ended = Self {
+            ..self,
+            gates_running: self.gates_running - {u},
+            gates_moved: self.gates_moved - {u},
+        };
+        if DISCARD_MOVED && u in self.gates_moved {
+            ended
+        } else {
+            Self {
+                ..ended,
+                moved_recorded: self.moved_recorded | (self.gates_moved & {u}),
+            }
+        }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/step.py:finish_and_notice
+    // The brief's Verify commands run on the checkout at the report's head.
+    action verify_start(self, u: Unit) -> State {
+        require self.has_head(u);
+        require !(u in self.verify_running);
+        Self { ..self, verify_running: self.verify_running | {u} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_verify
+    // A moved run is removed and its result never reaches the master.
+    action verify_end(self, u: Unit) -> State {
+        require u in self.verify_running;
+        let ended = Self {
+            ..self,
+            verify_running: self.verify_running - {u},
+            verify_moved: self.verify_moved - {u},
+        };
+        if DISCARD_MOVED && u in self.verify_moved {
+            ended
+        } else {
+            Self {
+                ..ended,
+                moved_recorded: self.moved_recorded | (self.verify_moved & {u}),
+            }
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:claim_close
@@ -265,6 +343,7 @@ impl State {
             any f: Unit { any u: Unit { any { self.draft_fix(f, u), self.fix_verify(f, u) } } },
             any a: Commit { any b: Commit { any k: RewriteKind { self.rewrite(a, b, k) } } },
             any c: Commit { self.land_verdict(c) },
+            any u: Unit { any { self.gates_start(u), self.gates_end(u), self.verify_start(u), self.verify_end(u) } },
             any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
         }
     }
@@ -371,6 +450,24 @@ impl State {
         }
     }
 
+    // Target 2: no gate row and no Verify result is recorded from a run whose checkout moved.
+    // `moved_recorded` is a ghost: the code has no such field, only the comparison at the end of
+    // the run that DISCARD_MOVED stands for.
+    fn discarded_never_evidence(self) -> Bool {
+        self.moved_recorded == {}
+    }
+
+    // Bounded checks only: one run in flight at a time reaches every interleaving a step can make
+    // with a run (before, during, after), and keeps the product of the independent parts small.
+    fn one_run(self) -> Bool {
+        self.gates_running.len() + self.verify_running.len() <= 1
+    }
+
+    // Bounded checks only: every violation the controls show needs one accepted unit.
+    fn one_accepted(self) -> Bool {
+        self.accepted.len() <= 1
+    }
+
     fn one_closer(self) -> Bool {
         all p in self.alive {
             all q in self.alive { (p in self.won && q in self.won) ==> p == q }
@@ -423,10 +520,11 @@ model fixed {
     const FIX_ANY = false;
     const CLAIM_CAS = true;
     const STEP_AFTER_CLEAN = false;
+    const DISCARD_MOVED = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer];
-    constraints = [State::no_noise];
+    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence];
+    constraints = [State::no_noise, State::one_run, State::one_accepted];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
 }
@@ -436,7 +534,7 @@ model fixed {
 model fix_without_reject {
     ..fixed;
     const FIX_ANY = true;
-    constraints = [State::no_other];
+    constraints = [State::no_other, State::one_run];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -446,7 +544,7 @@ model fix_without_reject {
 model no_tree_match {
     ..fixed;
     const TREE_ANY = true;
-    constraints = [State::no_fix_other];
+    constraints = [State::no_fix_other, State::one_run];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -457,6 +555,15 @@ model claim_no_cas {
     const CLAIM_CAS = false;
     invariants = [State::one_closer];
     expect = invariant(State::one_closer);
+}
+
+// step.py `settle_gates` and `finish` without the end comparison: a run whose checkout moved
+// still records its result.
+model record_discarded {
+    ..fixed;
+    const DISCARD_MOVED = false;
+    invariants = [State::discarded_never_evidence];
+    expect = invariant(State::discarded_never_evidence);
 }
 
 // Can a step move the head of a unit that already holds a clean verdict? Nothing in the code says
@@ -475,12 +582,14 @@ model unbounded {
     const FIX_ANY = false; // flip: FIX_WITHOUT_REJECT
     const CLAIM_CAS = true;
     const STEP_AFTER_CLEAN = false;
+    const DISCARD_MOVED = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer];
+    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence];
     inductive = [
         State::no_land_without_cover,
         State::one_closer,
+        State::discarded_never_evidence,
         State::head_function,
         State::accepted_headed,
         State::clean_verified,
