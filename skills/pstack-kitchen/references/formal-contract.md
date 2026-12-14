@@ -429,8 +429,10 @@ no property has, `--at` and `--head`. Reads come from two places:
   | manifest `ok` model missing from a report that has `models` | `vacuous` |
   | manifest `bug` model missing from a report that has `models` | none; the kitchen only warns, since a control may prove it, while joo still flags any manifest model a result omits (the `models` bullets above), so the review sees it |
 
-  A report without a `models` key, and no report at all, leave `result` and the
-  file's keys as without the sidecar. A report that is not JSON or UTF-8, or has
+  No report, or a report with neither `models` nor `counterexample`, leaves
+  `result` and the file's keys as without the sidecar. A report with a valid
+  `counterexample` and no `models` keeps today's `result` and adds only
+  `counterexample`. A report that is not JSON or UTF-8, or has
   any problem gives `result` `error`, `report_problems` listing each problem
   (every string starts `report: `), and no `models` or `counterexample`. The
   problems are:

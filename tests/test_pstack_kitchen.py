@@ -16506,6 +16506,16 @@ class FormalRunCommandTests(KitchenTests):
                 self.assertEqual(found['result'], 'pass')
                 self.assertEqual(set(found), self.TODAY_KEYS)
 
+    def test_formal_report_run_counterexample_without_models_adds_only_it(self):
+        head = self.report_run(
+            {'counterexample': 'out/trace.txt'}, command='tools/traced', code=0
+        )
+        found = self.written(head)
+        copy = self.result_path(head).with_name(f'{head}.counterexample')
+        self.assertEqual(found['result'], 'pass')
+        self.assertEqual(set(found), self.TODAY_KEYS | {'counterexample'})
+        self.assertEqual(found['counterexample'], str(copy))
+
     def test_formal_report_run_folds_models_into_result(self):
         ok, bug = self.entry('fixed'), self.caught()
         rows = [
