@@ -29,11 +29,14 @@
 // work.
 //
 // Assumed, not a code guard: RETURN_DURING_RUN false means no step during a run of the gates or
-// of the Verify commands returns the unit's head to the one the run started on, because
-// `checkout_moved` compares the head the run ended on with the one it started on and nothing in
-// between. `aba_question` sets it true. STEP_AFTER_VERDICT false means no step moves the head of
-// a unit that holds or has held a clean or reject verdict (`judged`), because a unit verdict names
-// no head and a fix names none of the unit's. `stale_question` and `stale_fix_question` set it true.
+// of the Verify commands returns the unit's head to the one the run started on (`gates_at`,
+// `verify_at`), because `checkout_moved` compares the head the run ended on with the one it
+// started on and nothing in between. `aba_question` sets it true. STEP_AFTER_VERDICT false means
+// no step moves the head of a unit whose head is evidence (`head_is_evidence`): it holds a clean
+// verdict, holds an open reject, or a fix was drafted from a reject of it (`builds_on`). A unit
+// verdict names no head and a fix names none of the unit's. A void, or a reject closed with no
+// fix, releases the unit; a reject closed by `fix_verify` still binds it through `builds_on`.
+// `stale_question` and `stale_fix_question` set STEP_AFTER_VERDICT true.
 //
 // Left out: more than one verdict file per unit (voiding one voids the unit's cover), a
 // malformed verdict (never recorded as evidence), a fix chain longer than one link (FIX_LINKS),
@@ -59,7 +62,6 @@ struct State {
     head: Set<(Unit, Commit)>,
     accepted: Set<Unit>,
     clean: Set<Unit>,
-    judged: Set<Unit>,
     rejected: Set<Unit>,
     landing: Set<Commit>,
     fix_reject: Set<(Unit, Unit)>,
@@ -72,9 +74,11 @@ struct State {
     builds_on: Set<(Unit, Unit)>,
     gates_running: Set<Unit>,
     gates_same: Set<Unit>,
+    gates_at: Set<(Unit, Commit)>,
     gates_moved: Set<Unit>,
     verify_running: Set<Unit>,
     verify_same: Set<Unit>,
+    verify_at: Set<(Unit, Commit)>,
     verify_moved: Set<Unit>,
     moved_recorded: Set<Unit>,
     generation: Int,
@@ -96,7 +100,6 @@ impl State {
             head: {},
             accepted: {},
             clean: {},
-            judged: {},
             rejected: {},
             landing: {},
             fix_reject: {},
@@ -109,9 +112,11 @@ impl State {
             builds_on: {},
             gates_running: {},
             gates_same: {},
+            gates_at: {},
             gates_moved: {},
             verify_running: {},
             verify_same: {},
+            verify_at: {},
             verify_moved: {},
             moved_recorded: {},
             generation: 1,
@@ -132,10 +137,10 @@ impl State {
     // A step moves the unit's head to the commit it records: the first one gives it a head, a
     // later one replaces the head it had.
     action step(self, u: Unit, c: Commit) -> State {
-        require STEP_AFTER_VERDICT || !(u in self.judged);
+        require STEP_AFTER_VERDICT || self.head_free(u);
         any {
             self.first_step(u, c),
-            any old: Commit { any back: Bool { self.next_step(u, c, old, back) } },
+            any old: Commit { self.next_step(u, c, old) },
         }
     }
 
@@ -149,19 +154,21 @@ impl State {
         }
     }
 
-    // `back` says the new head is the head a run of this unit started on (A -> B -> A). It holds
-    // only with RETURN_DURING_RUN, and only after the run saw a step already.
-    action next_step(self, u: Unit, c: Commit, old: Commit, back: Bool) -> State {
+    // A step to the head a run of this unit started on (A -> B -> A) is possible only with
+    // RETURN_DURING_RUN. The run is unmoved again then (`gates_same`) though `gates_moved` says a
+    // step happened during it.
+    action next_step(self, u: Unit, c: Commit, old: Commit) -> State {
         require (u, old) in self.head;
         require c != old;
-        require !back || (RETURN_DURING_RUN && (u in self.gates_moved || u in self.verify_moved));
+        require RETURN_DURING_RUN || !((u in self.gates_running && (u, c) in self.gates_at)
+            || (u in self.verify_running && (u, c) in self.verify_at));
         Self {
             ..self,
             head: (self.head - {(u, old)}) | {(u, c)},
             gates_moved: self.gates_moved | (self.gates_running & {u}),
             verify_moved: self.verify_moved | (self.verify_running & {u}),
-            gates_same: (self.gates_same - {u}) | (if back { self.gates_moved & {u} } else { {} }),
-            verify_same: (self.verify_same - {u}) | (if back { self.verify_moved & {u} } else { {} }),
+            gates_same: (self.gates_same - {u}) | { x for x: Unit if x == u && x in self.gates_running && (x, c) in self.gates_at },
+            verify_same: (self.verify_same - {u}) | { x for x: Unit if x == u && x in self.verify_running && (x, c) in self.verify_at },
         }
     }
 
@@ -179,7 +186,6 @@ impl State {
         Self {
             ..self,
             clean: self.clean | {u},
-            judged: self.judged | {u},
             verified: self.verified | { c for c: Commit if (u, c) in self.head },
         }
     }
@@ -195,7 +201,6 @@ impl State {
         Self {
             ..self,
             rejected: self.rejected | {u},
-            judged: self.judged | {u},
             rejected_at: self.rejected_at | {(u, h)},
         }
     }
@@ -241,7 +246,6 @@ impl State {
             ..self,
             rejected: self.rejected - {u},
             clean: self.clean | {f},
-            judged: self.judged | {f},
             verified: self.verified | { c for c: Commit if (f, c) in self.head },
         }
     }
@@ -267,9 +271,18 @@ impl State {
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:start_gates
     // The gates run on the checkout, which a step can move while they run.
     action gates_start(self, u: Unit) -> State {
-        require self.has_head(u);
         require !(u in self.gates_running);
-        Self { ..self, gates_running: self.gates_running | {u}, gates_same: self.gates_same | {u} }
+        any c: Commit { self.gates_start_at(u, c) }
+    }
+
+    action gates_start_at(self, u: Unit, c: Commit) -> State {
+        require (u, c) in self.head;
+        Self {
+            ..self,
+            gates_running: self.gates_running | {u},
+            gates_same: self.gates_same | {u},
+            gates_at: self.gates_at | {(u, c)},
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_gates
@@ -282,6 +295,7 @@ impl State {
             ..self,
             gates_running: self.gates_running - {u},
             gates_same: self.gates_same - {u},
+            gates_at: { q for q in self.gates_at if q.0 != u },
             gates_moved: self.gates_moved - {u},
         };
         if DISCARD_MOVED && !(u in self.gates_same) {
@@ -297,9 +311,18 @@ impl State {
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:finish_and_notice
     // The brief's Verify commands run on the checkout at the report's head.
     action verify_start(self, u: Unit) -> State {
-        require self.has_head(u);
         require !(u in self.verify_running);
-        Self { ..self, verify_running: self.verify_running | {u}, verify_same: self.verify_same | {u} }
+        any c: Commit { self.verify_start_at(u, c) }
+    }
+
+    action verify_start_at(self, u: Unit, c: Commit) -> State {
+        require (u, c) in self.head;
+        Self {
+            ..self,
+            verify_running: self.verify_running | {u},
+            verify_same: self.verify_same | {u},
+            verify_at: self.verify_at | {(u, c)},
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_verify
@@ -310,6 +333,7 @@ impl State {
             ..self,
             verify_running: self.verify_running - {u},
             verify_same: self.verify_same - {u},
+            verify_at: { q for q in self.verify_at if q.0 != u },
             verify_moved: self.verify_moved - {u},
         };
         if DISCARD_MOVED && !(u in self.verify_same) {
@@ -456,6 +480,14 @@ impl State {
             any { self.rotate_master(), self.abort_rotate(), self.take_master() },
             any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
         }
+    }
+
+    // head_is_evidence(u): the head of u is something a verdict or a fix rests on: u holds a clean verdict, holds an open
+    // reject, or a fix was drafted from a reject of it (`builds_on`). A void or a reject closed
+    // without a fix releases the unit; a reject closed by `fix_verify` still binds it.
+    // `head_free` is its negation, written with a universal so that a proof can use it.
+    fn head_free(self, u: Unit) -> Bool {
+        !(u in self.clean) && !(u in self.rejected) && !(u in { p.1 for p in self.builds_on })
     }
 
     fn has_head(self, u: Unit) -> Bool {
@@ -617,8 +649,8 @@ impl State {
         all u in self.clean { any c: Commit { (u, c) in self.head && c in self.verified } }
     }
 
-    // Strengthening: a unit with a verdict is judged, and a judged unit's head never moves, so a
-    // fix pair that names a reject builds on the unit's head.
+    // Strengthening: a unit that holds a reject, or that a fix builds on, has its head recorded in
+    // `rejected_at`, and (STEP_AFTER_VERDICT false) that head never moves.
     fn landing_verified(self) -> Bool {
         all c in self.landing { c in self.verified }
     }
@@ -627,17 +659,8 @@ impl State {
         all p in self.fix_reject { p in self.builds_on }
     }
 
-    fn clean_judged(self) -> Bool {
-        all u in self.clean { u in self.judged }
-    }
-
-    fn judged_has_head(self) -> Bool {
-        (all u in self.rejected { u in self.judged })
-            && (all p in self.fix_reject { p.1 in self.judged })
-            && (all q in self.rejected_at { q.0 in self.judged })
-            && (all q in self.rejected_at { q in self.head })
-            && (all u in self.rejected { all h: Commit { (u, h) in self.head ==> (u, h) in self.rejected_at } })
-            && (all p in self.fix_reject { all h: Commit { (p.1, h) in self.head ==> (p.1, h) in self.rejected_at } })
+    fn rejects_at_head(self) -> Bool {
+        all q in self.head { (q.0 in self.rejected || q.0 in { p.1 for p in self.builds_on }) ==> q in self.rejected_at }
     }
 
     fn runs_track_head(self) -> Bool {
@@ -645,6 +668,10 @@ impl State {
             && (all u in self.verify_same { u in self.verify_running })
             && (all u in self.gates_running { self.has_head(u) })
             && (all u in self.verify_running { self.has_head(u) })
+            && (all q in self.gates_at { q.0 in self.gates_running })
+            && (all q in self.verify_at { q.0 in self.verify_running })
+            && (all q in self.head { (q.0 in self.gates_running) ==> ((q.0 in self.gates_same) == (q in self.gates_at)) })
+            && (all q in self.head { (q.0 in self.verify_running) ==> ((q.0 in self.verify_same) == (q in self.verify_at)) })
             && (all u in self.gates_moved { u in self.gates_running })
             && (all u in self.verify_moved { u in self.verify_running })
             && (all u in self.gates_running { !(u in self.gates_moved) ==> u in self.gates_same })
@@ -783,7 +810,6 @@ model unbounded {
         State::one_master,
         State::head_function,
         State::clean_verified,
-        State::clean_judged,
         State::landing_verified,
         State::reject_builds_on,
         State::winner_holds,
@@ -813,8 +839,8 @@ model unbounded_heads {
         State::taken_closes,
         State::head_function,
         State::clean_verified,
-        State::clean_judged,
-        State::judged_has_head,
+        State::reject_builds_on,
+        State::rejects_at_head,
         State::runs_track_head,
     ];
     deadlock = false;
