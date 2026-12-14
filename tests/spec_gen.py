@@ -860,10 +860,14 @@ prefixes = [
 ]
 msg_out = []
 for p in prefixes:
+    # A prefix that starts (ends) with a word character matches only at a word start (end), so `REPORT` skips `PSTACK_FORMAL_REPORT` and `REPORT_ENV`.
+    needle = re.escape(p)
+    if re.match(r'\w', p):
+        needle = f'(^|[^A-Za-z0-9_]){needle}'
+    if re.search(r'\w$', p):
+        needle = f'{needle}($|[^A-Za-z0-9_])'
     hits = [
-        l
-        for l in git_grep(re.escape(p), *PROD)
-        if not re.match(r'^[^:]+:\d+:\s*(#|""")', l)
+        l for l in git_grep(needle, *PROD) if not re.match(r'^[^:]+:\d+:\s*(#|""")', l)
     ]
     prod = [h for h in hits if '/references/' not in h]
     if not prod:
@@ -874,7 +878,7 @@ for p in prefixes:
         src = f'{m.group(1)}:{m.group(2)}'
     docs = [
         l
-        for l in git_grep(re.escape(p), *[d for d in DOCS], flags='-nE')
+        for l in git_grep(needle, *[d for d in DOCS], flags='-nE')
         if l.endswith('.md') is False
         and (':references/' in l or 'SKILL.md' in l or '/references/' in l)
     ]
