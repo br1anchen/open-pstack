@@ -6,8 +6,9 @@
 //   one_closer                 at most one live process holds the close claim of a verification.
 //   one_master                 at most one master runs once a hand-over ends; generations only rise.
 //
-// `fixed` and `unbounded` hold all but stale_never_approves, which only holds while no step moves
-// the head of a unit with a clean verdict; `stale_question` asks it with that step allowed.
+// `fixed` and `unbounded` hold all five, with stale_never_approves resting on an assumption
+// (STEP_AFTER_CLEAN false: no step moves the head of a unit with a clean verdict).
+// `stale_question` drops the assumption and asks it.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -396,30 +397,6 @@ impl State {
             || any o: Owner { (p, o) in self.read_some })
     }
 
-    // The code's rule for a landing verdict: the same commit, a rebase of it (git finds the
-    // patch), a squash (git finds the tree) and, only when TREE_ANY, any rewrite at all.
-    fn landed(self, u: Unit, tree_any: Bool) -> Bool {
-        any h: Commit {
-            (u, h) in self.head
-                && any lc: Commit {
-                    lc in self.landing
-                        && (lc == h
-                            || (lc, h) in self.rebased
-                            || (lc, h) in self.squashed
-                            || (tree_any && (lc, h) in self.other))
-                }
-        }
-    }
-
-    // The code's rule for a fix: its own clean verdict, and a pair that names a reject, or, only
-    // when FIX_ANY, any other verdict.
-    fn fixed_by(self, u: Unit, fix_any: Bool) -> Bool {
-        any f: Unit {
-            f != u && f in self.clean
-                && ((f, u) in self.fix_reject || (fix_any && (f, u) in self.fix_other))
-        }
-    }
-
     // Commit v holds commit h's change: it is h, a rebase of it or a squash of it.
     fn carries(self, v: Commit, h: Commit) -> Bool {
         v == h || (v, h) in self.rebased || (v, h) in self.squashed
@@ -536,12 +513,6 @@ impl State {
         all u: Unit {
             all a: Commit { all b: Commit { ((u, a) in self.head && (u, b) in self.head) ==> a == b } }
         }
-    }
-
-    // Strengthening: an accepted unit has a head (`accept` requires one, and a head is never
-    // taken away).
-    fn accepted_headed(self) -> Bool {
-        all u in self.accepted { any c: Commit { (u, c) in self.head } }
     }
 
     // Strengthening: a unit with a clean verdict has a verified head (no step moved it).
@@ -661,7 +632,6 @@ model unbounded {
         State::discarded_never_evidence,
         State::one_master,
         State::head_function,
-        State::accepted_headed,
         State::clean_verified,
         State::landing_verified,
         State::reject_builds_on,
