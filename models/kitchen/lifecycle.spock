@@ -320,9 +320,7 @@ impl State {
     // existential under a universal.
     fn no_land_without_cover(self) -> Bool {
         // Its own clean verdict: the head was run.
-        (all u in self.accepted {
-            all h: Commit { (u in self.clean && (u, h) in self.head) ==> h in self.verified }
-        })
+        self.stale_never_approves()
         // A landing verdict: a commit that was run and that holds the head's change.
         && (all u in self.accepted {
             all h: Commit {
@@ -362,6 +360,15 @@ impl State {
 
     fn no_noise(self) -> Bool {
         self.other == {} && self.fix_other == {}
+    }
+
+    // Target 3: a unit's own clean verdict approves the head the unit has now, not an older one.
+    // A unit verdict names no head, so this holds only while no step moves the head of a unit with
+    // a clean verdict (STEP_AFTER_CLEAN false).
+    fn stale_never_approves(self) -> Bool {
+        all u in self.accepted {
+            all h: Commit { (u in self.clean && (u, h) in self.head) ==> h in self.verified }
+        }
     }
 
     fn one_closer(self) -> Bool {
@@ -450,6 +457,16 @@ model claim_no_cas {
     const CLAIM_CAS = false;
     invariants = [State::one_closer];
     expect = invariant(State::one_closer);
+}
+
+// Can a step move the head of a unit that already holds a clean verdict? Nothing in the code says
+// no (step.py `step` reads no verdict, and `clean_verdict_for` compares no head), so this model
+// allows it and asks target 3. `spock check` exiting 12 puts the trace in the report as a finding.
+model stale_question {
+    ..fixed;
+    const STEP_AFTER_CLEAN = true;
+    invariants = [State::stale_never_approves];
+    expect = invariant(State::stale_never_approves);
 }
 
 // Every size at once, by `spock prove`. The actions are the ones `fixed` checks.
