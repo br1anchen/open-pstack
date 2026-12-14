@@ -43,9 +43,9 @@ the repo's.
   here, so the model still describes the code the profiles gate. It then
   reruns `kitchen.py formal validate` and `kitchen.py doctor`; each
   `formal coverage` failure names a file to add to the profile's `paths` or to
-  `[escalate].paths`. The pass also drops profile paths that no property's
-  `covers`, `spec`, `covered` or `replay` names any more (`doctor` does not
-  check this direction) and keeps the profile's stages equal to the properties'
+  `[escalate].paths`. The pass also drops profile paths that are neither the
+  manifest nor named by a property's `covers`, `spec`, `covered` or `replay`
+  (`doctor` does not check this direction) and keeps the profile's stages equal to the properties'
   commands. A repo with a
   `verify-*` skill runs `maintain-verification-skill` here too, so the
   feature map the profiles' `features` name still describes the app.
@@ -204,7 +204,9 @@ none, with one property per invariant the skill checks, and runs
 `replay[].file`, and the manifest path. Its `fast` runs each property's
 `command` as the manifest writes it, the tool itself. A property over the
 contract's time target (about 120 s) or with `tier = "behavioral"` goes in the
-profile's `behavioral` stage instead. The profile sets `verify = "gates"`.
+profile's `behavioral` stage instead. A property with `tier = "scheduled"`
+keeps its files in the profile's `paths` (`doctor` requires them), but its
+`command` goes in no stage. The profile sets `verify = "gates"`.
 Setup also adds every `spec` glob and the manifest path to `[escalate].paths`.
 Then `kitchen.py doctor` shows `formal coverage: ok`. For the contract's
 `formal-daily-run-lease` example:
