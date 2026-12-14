@@ -6,9 +6,9 @@
 //   one_closer                 at most one live process holds the close claim of a verification.
 //   one_master                 at most one master runs once a hand-over ends; generations only rise.
 //
-// `fixed` and `unbounded` hold all five, with stale_never_approves resting on an assumption
-// (STEP_AFTER_CLEAN false: no step moves the head of a unit with a clean verdict).
-// `stale_question` drops the assumption and asks it.
+// `fixed` and `unbounded` hold all five, with stale_never_approves and the fix clause of
+// no_land_without_cover resting on an assumption (STEP_AFTER_VERDICT false). `stale_question` and
+// `stale_fix_question` drop it and ask.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -21,8 +21,9 @@
 // that each way the rule covers an accepted unit leads to a change the world verified, so a
 // `land` that passes (every accepted unit covered) lands only verified work.
 //
-// Assumed, not a code guard: STEP_AFTER_CLEAN false means no step moves the head of a unit that
-// holds a clean verdict, because a unit verdict names no head. `stale_question` sets it true.
+// Assumed, not a code guard: STEP_AFTER_VERDICT false means no step moves the head of a unit that
+// holds or has held a clean or reject verdict (`judged`), because a unit verdict names no head and
+// a fix names none of the unit's. `stale_question` and `stale_fix_question` set it true.
 //
 // Left out: more than one verdict file per unit (voiding one voids the unit's cover), a
 // malformed verdict (never recorded as evidence), a fix chain longer than one link (FIX_LINKS),
@@ -39,7 +40,7 @@ type RewriteKind = | Rebase | Squash | Other
 const TREE_ANY: Bool;
 const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
-const STEP_AFTER_CLEAN: Bool;
+const STEP_AFTER_VERDICT: Bool;
 const DISCARD_MOVED: Bool;
 const TAKE_CLOSES: Bool;
 
@@ -47,6 +48,7 @@ struct State {
     head: Set<(Unit, Commit)>,
     accepted: Set<Unit>,
     clean: Set<Unit>,
+    judged: Set<Unit>,
     rejected: Set<Unit>,
     landing: Set<Commit>,
     fix_reject: Set<(Unit, Unit)>,
@@ -55,7 +57,7 @@ struct State {
     squashed: Set<(Commit, Commit)>,
     other: Set<(Commit, Commit)>,
     verified: Set<Commit>,
-    builds_on: Set<(Unit, Unit)>,
+    builds_on: Set<(Unit, Unit, Commit)>,
     gates_running: Set<Unit>,
     gates_moved: Set<Unit>,
     verify_running: Set<Unit>,
@@ -79,6 +81,7 @@ impl State {
             head: {},
             accepted: {},
             clean: {},
+            judged: {},
             rejected: {},
             landing: {},
             fix_reject: {},
@@ -110,7 +113,7 @@ impl State {
     // A step moves the unit's head to the commit it records: the first one gives it a head, a
     // later one replaces the head it had.
     action step(self, u: Unit, c: Commit) -> State {
-        require STEP_AFTER_CLEAN || !(u in self.clean);
+        require STEP_AFTER_VERDICT || !(u in self.judged);
         any {
             self.first_step(u, c),
             any old: Commit { self.next_step(u, c, old) },
@@ -152,6 +155,7 @@ impl State {
         Self {
             ..self,
             clean: self.clean | {u},
+            judged: self.judged | {u},
             verified: self.verified | { c for c: Commit if (u, c) in self.head },
         }
     }
@@ -160,7 +164,7 @@ impl State {
     // A verdict that rejects the unit.
     action verify_reject(self, u: Unit) -> State {
         require self.has_head(u);
-        Self { ..self, rejected: self.rejected | {u} }
+        Self { ..self, rejected: self.rejected | {u}, judged: self.judged | {u} }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/units.py:void_verdict
@@ -174,15 +178,25 @@ impl State {
     // builds on the unit's change; from any other verdict it covers nothing.
     action draft_fix(self, f: Unit, u: Unit) -> State {
         require f != u;
-        if u in self.rejected {
-            Self {
-                ..self,
-                fix_reject: self.fix_reject | {(f, u)},
-                builds_on: self.builds_on | {(f, u)},
-            }
-        } else {
-            Self { ..self, fix_other: self.fix_other | {(f, u)} }
+        any {
+            any h: Commit { self.draft_reject_fix(f, u, h) },
+            self.draft_other_fix(f, u),
         }
+    }
+
+    action draft_reject_fix(self, f: Unit, u: Unit, h: Commit) -> State {
+        require u in self.rejected;
+        require (u, h) in self.head;
+        Self {
+            ..self,
+            fix_reject: self.fix_reject | {(f, u)},
+            builds_on: self.builds_on | {(f, u, h)},
+        }
+    }
+
+    action draft_other_fix(self, f: Unit, u: Unit) -> State {
+        require !(u in self.rejected);
+        Self { ..self, fix_other: self.fix_other | {(f, u)} }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_unread
@@ -195,6 +209,7 @@ impl State {
             ..self,
             rejected: self.rejected - {u},
             clean: self.clean | {f},
+            judged: self.judged | {f},
             verified: self.verified | { c for c: Commit if (f, c) in self.head },
         }
     }
@@ -430,16 +445,37 @@ impl State {
             }
         })
         // A fix: it builds on the unit and its head was run.
-        && (all u in self.accepted {
+        && self.fix_cover_verified()
+    }
+
+    // The fix clause: the fix builds on the head the unit has now and its own head was run. A fix
+    // is drafted at the unit's head then, and `fix_covers` and `verified_fix` compare no head, so a
+    // later step on the unit breaks the first part, and one on the fix the second.
+    fn fix_cover_verified(self) -> Bool {
+        self.fix_on_current_head()
+            && (all u in self.accepted {
+                all f in self.clean {
+                    all fh: Commit {
+                        ((f != u
+                            && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
+                            && (f, fh) in self.head))
+                            ==> fh in self.verified
+                    }
+                }
+            })
+    }
+
+    fn fix_on_current_head(self) -> Bool {
+        all u in self.accepted {
             all f in self.clean {
-                all fh: Commit {
+                all uh: Commit {
                     ((f != u
                         && ((f, u) in self.fix_reject || (FIX_ANY && (f, u) in self.fix_other))
-                        && (f, fh) in self.head))
-                        ==> ((f, u) in self.builds_on && fh in self.verified)
+                        && (u, uh) in self.head))
+                        ==> (f, u, uh) in self.builds_on
                 }
             }
-        })
+        }
     }
 
     // Bounded checks only: the rewrite pairs `other` and the fix pairs `fix_other` are read by no
@@ -459,7 +495,7 @@ impl State {
 
     // Target 3: a unit's own clean verdict approves the head the unit has now, not an older one.
     // A unit verdict names no head, so this holds only while no step moves the head of a unit with
-    // a clean verdict (STEP_AFTER_CLEAN false).
+    // a clean verdict (STEP_AFTER_VERDICT false).
     fn stale_never_approves(self) -> Bool {
         all u in self.accepted {
             all h: Commit { (u in self.clean && (u, h) in self.head) ==> h in self.verified }
@@ -520,13 +556,22 @@ impl State {
         all u in self.clean { any c: Commit { (u, c) in self.head && c in self.verified } }
     }
 
-    // Strengthening: a landing commit was run, and a fix pair that names a reject builds on it.
+    // Strengthening: a unit with a verdict is judged, and a judged unit's head never moves, so a
+    // fix pair that names a reject builds on the unit's head.
     fn landing_verified(self) -> Bool {
         all c in self.landing { c in self.verified }
     }
 
     fn reject_builds_on(self) -> Bool {
-        all p in self.fix_reject { p in self.builds_on }
+        all p in self.fix_reject {
+            all h: Commit { (p.1, h) in self.head ==> (p.0, p.1, h) in self.builds_on }
+        }
+    }
+
+    fn judged_has_head(self) -> Bool {
+        (all u in self.clean { u in self.judged })
+            && (all u in self.rejected { u in self.judged })
+            && (all p in self.fix_reject { p.1 in self.judged })
     }
 
     // Strengthening: a live winner is the one the claim names.
@@ -547,7 +592,7 @@ model fixed {
     const TREE_ANY = false;
     const FIX_ANY = false;
     const CLAIM_CAS = true;
-    const STEP_AFTER_CLEAN = false;
+    const STEP_AFTER_VERDICT = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
@@ -604,14 +649,25 @@ model take_keeps_old {
     expect = invariant(State::one_master);
 }
 
-// Can a step move the head of a unit that already holds a clean verdict? Nothing in the code says
-// no (step.py `step` reads no verdict, and `clean_verdict_for` compares no head), so this model
-// allows it and asks target 3. `spock check` exiting 12 puts the trace in the report as a finding.
+// Can a step move the head of a unit that already holds or has held a verdict? Nothing in the code
+// says no (step.py `step` reads no verdict, `clean_verdict_for` compares no head, and `fix_covers`
+// and `verified_fix` compare none either), so this model allows it and asks target 3. `spock
+// check` exiting 12 puts the trace in the report as a finding.
 model stale_question {
     ..fixed;
-    const STEP_AFTER_CLEAN = true;
+    const STEP_AFTER_VERDICT = true;
     invariants = [State::stale_never_approves];
     expect = invariant(State::stale_never_approves);
+}
+
+// The same question for the fix route: step(u), accept(u), reject(u), draft_fix(f, u), step(f),
+// fix_verify(f, u), then step(u) again leaves a clean fix that builds on a head u no longer has.
+// Its clean-fix head moving is the clean-verdict case, which `stale_question` shows.
+model stale_fix_question {
+    ..fixed;
+    const STEP_AFTER_VERDICT = true;
+    invariants = [State::fix_on_current_head];
+    expect = invariant(State::fix_on_current_head);
 }
 
 // Every size at once, by `spock prove`. The actions are the ones `fixed` checks.
@@ -619,7 +675,7 @@ model unbounded {
     const TREE_ANY = false;
     const FIX_ANY = false; // flip: FIX_WITHOUT_REJECT
     const CLAIM_CAS = true;
-    const STEP_AFTER_CLEAN = false;
+    const STEP_AFTER_VERDICT = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
@@ -635,6 +691,7 @@ model unbounded {
         State::clean_verified,
         State::landing_verified,
         State::reject_builds_on,
+        State::judged_has_head,
         State::winner_holds,
         State::read_saw_gone,
     ];
