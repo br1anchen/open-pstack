@@ -5126,6 +5126,53 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
     return found
 
 
+def _take_report(root: Path, formal, prop: dict, report: Path, copy: Path):
+    """Read the tool's report and copy its trace, right after `command` returns. `(None, [])` when there is no report."""
+    if not report.exists():
+        return None, []
+    try:
+        data = json.loads(report.read_bytes().decode())
+    except (OSError, ValueError):
+        data = formal.NOT_JSON
+    found = formal.read_report(data, prop)
+    if found.problems or found.counterexample is None:
+        return found, found.problems
+    path = root / found.counterexample
+    inside = path.resolve().is_relative_to(root.resolve())
+    if path.is_symlink() or not path.is_file() or not inside:
+        bad = f'report: counterexample {found.counterexample} is not a regular file in the repo'
+        return formal.Report(None, None, [bad]), [bad]
+    shutil.copyfile(path, copy)
+    return found._replace(counterexample=str(copy)), []
+
+
+def _report_readings(
+    formal, prop: dict, models: list[dict]
+) -> tuple[list[str], list[str]]:
+    """The readings of a report's models plus the manifest models it omits, and the lines to print."""
+    manifest = {m['name']: m for m in prop.get('model', [])}
+    floors = prop.get('floors', {})
+    readings, lines = [], []
+    for entry in models:
+        reading, why = formal.model_reading(entry, manifest[entry['name']], floors)
+        readings.append(reading)
+        if reading != 'pass':
+            lines.append(
+                f'formal: {prop["id"]} model {entry["name"]} {reading}: {why or "reported " + entry["outcome"]}'
+            )
+    reported = {e['name'] for e in models}
+    for name, model in manifest.items():
+        if name in reported:
+            continue
+        omitted = formal.omitted_reading(model)
+        if omitted is None:
+            lines.append(f'warn: formal: {prop["id"]} report omits bug model {name}')
+        else:
+            readings.append(omitted)
+            lines.append(f'formal: {prop["id"]} model {name} {omitted}: not reported')
+    return readings, lines
+
+
 def _run_property(
     root: Path,
     formal,
@@ -5144,7 +5191,8 @@ def _run_property(
             text = _blob_text(root, oids[path])
             if text is not None:
                 texts[path] = text
-    version, version_failed = _tool_version(root, prop.get('tool_version_cmd'), env)
+    base = {k: v for k, v in env.items() if k != formal.REPORT_ENV}
+    version, version_failed = _tool_version(root, prop.get('tool_version_cmd'), base)
     out_dir = state_dir(root) / 'formal' / prop['id']
     out_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_dir / f'{head}.log'
@@ -5152,11 +5200,20 @@ def _run_property(
     (out_dir / f'{head}.json').unlink(missing_ok=True)
     for stale in out_dir.glob(f'{head}.*.log'):
         stale.unlink()
+    report_path = out_dir / f'{head}.report.json'
+    copy_path = out_dir / f'{head}.counterexample'
+    report_path.unlink(missing_ok=True)
+    copy_path.unlink(missing_ok=True)
     with open(log_path, 'wb') as log:
-        code, seconds, _ = _timed(root, prop['command'], log, env)
+        code, seconds, _ = _timed(
+            root, prop['command'], log, {**base, formal.REPORT_ENV: str(report_path)}
+        )
+        report, report_problems = _take_report(
+            root, formal, prop, report_path, copy_path
+        )
         controls = []
         for control in prop.get('negative_control', []):
-            control_code, _, output = _timed(root, control['command'], log, env)
+            control_code, _, output = _timed(root, control['command'], log, base)
             # The control's own output, apart from the property's log, is what `expect_output` searches.
             (out_dir / f'{head}.{control["id"]}.log').write_bytes(output)
             controls.append(
@@ -5184,6 +5241,19 @@ def _run_property(
         )
     runtime = round(seconds, 3)
     budget = prop.get('budget_s')
+    result_name = formal.outcome(code, version_failed, [c['outcome'] for c in controls])
+    extra: dict = {}
+    lines = [f'formal: {prop["id"]} {p}' for p in report_problems]
+    if report_problems:
+        result_name = 'error'
+        extra['report_problems'] = report_problems
+    elif report is not None:
+        if report.counterexample is not None:
+            extra['counterexample'] = report.counterexample
+        if report.models is not None:
+            readings, lines = _report_readings(formal, prop, report.models)
+            result_name = formal.combine([result_name, *readings])
+            extra['models'] = report.models
     result = {
         'schema': formal.SCHEMA,
         'property_id': prop['id'],
@@ -5193,21 +5263,20 @@ def _run_property(
         'commit': head,
         'manifest_path': prop['manifest'],
         **fingerprint,
-        'result': formal.outcome(
-            code, version_failed, [c['outcome'] for c in controls]
-        ),
+        'result': result_name,
         'negative_controls': controls,
         'bounds': prop.get('bounds', {}),
         'assumptions': formal.markers(texts, prop.get('trusted_markers', [])),
         'runtime_s': runtime,
         'budget_s': budget,
         'over_budget_reason': reason if budget is not None and runtime > budget else '',
+        **extra,
     }
     path = out_dir / f'{head}.json'
     tmp = out_dir / f'{head}.json.tmp'
     tmp.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     os.replace(tmp, path)
-    return {**result, 'path': str(path)}
+    return {**result, 'path': str(path), 'report_lines': lines}
 
 
 def formal_results(inv: Invocation, head: str | None) -> list[str]:
@@ -6171,6 +6240,7 @@ def main(argv: list[str] | None = None) -> int:
                         f'formal: {r["property_id"]} {r["result"]} {r["runtime_s"]}s '
                         f'(budget {"none" if budget is None else f"{budget}s"}) {r["path"]}'
                     )
+                    lines += r['report_lines']
                     if (
                         budget is not None
                         and r['runtime_s'] > budget

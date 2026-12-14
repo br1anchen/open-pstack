@@ -16443,6 +16443,249 @@ class FormalRunCommandTests(KitchenTests):
     def written(self, head):
         return json.loads(self.result_path(head).read_text())
 
+    REPORT_TOOLS = {
+        'tools/report': '#!/bin/sh\ncat "$1" > "$PSTACK_FORMAL_REPORT"\nexit "${2:-0}"\n',
+        'tools/traced': '#!/bin/sh\nmkdir -p out\necho trace > out/trace.txt\ncat "$1" > "$PSTACK_FORMAL_REPORT"\n',
+        'tools/maybe': '#!/bin/sh\nif [ -n "$TRACE_ON" ]; then\n  mkdir -p out\n  echo trace > out/trace.txt\n  cat "$1" > "$PSTACK_FORMAL_REPORT"\nfi\n',
+        'tools/probe': '#!/bin/sh\necho "var=${PSTACK_FORMAL_REPORT-unset}"\nexit 1\n',
+        'tools/vprobe': '#!/bin/sh\necho "v ${PSTACK_FORMAL_REPORT-unset}"\n',
+        'tools/rewrite': '#!/bin/sh\necho changed > out/trace.txt\nexit 1\n',
+    }
+
+    def report_run(self, report, command='tools/report', exit_code=0, code=None, **kw):
+        """Commit a manifest whose command writes `report` (a dict, or raw text) and run it; the head."""
+        text = report if isinstance(report, str) else json.dumps(report)
+        self.write('fixtures/report.json', text)
+        for path, body in self.REPORT_TOOLS.items():
+            self.write(path, body)
+            (self.repo / path).chmod(0o755)
+        tail = f' {exit_code}' if command == 'tools/report' else ''
+        head = self.committed(command=f'{command} fixtures/report.json{tail}', **kw)
+        self.output = self.run_kitchen('formal', 'run', code=code)
+        return head
+
+    @staticmethod
+    def entry(name, outcome='pass', expect='ok', **kw):
+        return {
+            'name': name,
+            'outcome': outcome,
+            'detail': '',
+            'expect': expect,
+            'bounds': {'holders': 3},
+            **kw,
+        }
+
+    def caught(self):
+        return self.entry(
+            'before_fix', 'fail', 'bug', violated='no_stale_write', detail='7 steps'
+        )
+
+    def test_formal_report_run_without_models_keeps_todays_result(self):
+        for report in (None, {}, {'extra': 1}):
+            with self.subTest(report=report):
+                if report is None:
+                    head = self.committed(command='tools/ok')
+                    self.run_kitchen('formal', 'run')
+                else:
+                    head = self.report_run(report, code=0)
+                found = self.written(head)
+                self.assertEqual(found['result'], 'pass')
+                for key in ('models', 'counterexample', 'report_problems'):
+                    self.assertNotIn(key, found)
+
+    def test_formal_report_run_folds_models_into_result(self):
+        ok, bug = self.entry('fixed'), self.caught()
+        rows = [
+            ('every model as expected', [ok, bug], 0, 'pass', 0, ''),
+            (
+                'bug model not caught',
+                [ok, self.entry('before_fix', 'pass', 'bug')],
+                0,
+                'vacuous',
+                2,
+                'model before_fix vacuous: bug model not caught',
+            ),
+            (
+                'bug caught on another invariant',
+                [ok, {**bug, 'violated': 'other'}],
+                0,
+                'vacuous',
+                2,
+                'model before_fix vacuous',
+            ),
+            (
+                'failed ok model',
+                [self.entry('fixed', 'fail'), bug],
+                0,
+                'fail',
+                2,
+                'model fixed fail: reported fail',
+            ),
+            (
+                'a report never raises a result',
+                [ok, bug],
+                1,
+                'fail',
+                2,
+                '',
+            ),
+            (
+                'floored bound unreported',
+                [{**ok, 'bounds': {}}, bug],
+                0,
+                'vacuous',
+                2,
+                'bound holders not reported (floor 2)',
+            ),
+            (
+                'bound below floor',
+                [{**ok, 'bounds': {'holders': 1}}, bug],
+                0,
+                'vacuous',
+                2,
+                'bound holders = 1 below floor 2',
+            ),
+            (
+                'omitted ok model',
+                [bug],
+                0,
+                'vacuous',
+                2,
+                'model fixed vacuous: not reported',
+            ),
+            (
+                'omitted bug model only warns',
+                [ok],
+                0,
+                'pass',
+                0,
+                'warn: formal: lease-fencing report omits bug model before_fix',
+            ),
+        ]
+        for label, models, exit_code, result, code, text in rows:
+            with self.subTest(label):
+                head = self.report_run(
+                    {'models': models}, exit_code=exit_code, code=code
+                )
+                found = self.written(head)
+                self.assertEqual(found['result'], result)
+                self.assertEqual(found['models'], models)
+                self.assertNotIn('report_problems', found)
+                self.assertIn(text, self.output)
+
+    def test_formal_report_run_malformed_report_is_an_error(self):
+        ok = self.entry('fixed')
+        rows = [
+            ('not json', '{nope', 'report: not valid JSON'),
+            ('bytes', '[1,', 'report: not valid JSON'),
+            ('not an object', '[]', 'report: not a JSON object'),
+            (
+                'expect mismatch',
+                {'models': [{**ok, 'expect': 'bug'}]},
+                'models[0].expect is bug but the manifest says ok',
+            ),
+            (
+                'unknown model',
+                {'models': [{**ok, 'name': 'zzz'}]},
+                'zzz is not a model',
+            ),
+        ]
+        for label, report, text in rows:
+            with self.subTest(label):
+                head = self.report_run(report, code=2)
+                found = self.written(head)
+                self.assertEqual(found['result'], 'error')
+                self.assertNotIn('models', found)
+                self.assertNotIn('counterexample', found)
+                self.assertTrue(found['report_problems'])
+                self.assertIn(
+                    f'formal: lease-fencing {found["report_problems"][0]}', self.output
+                )
+                self.assertIn(text, self.output)
+
+    def test_formal_report_run_controls_and_version_never_see_the_variable(self):
+        with mock.patch.dict(self.env, {'PSTACK_FORMAL_REPORT': '/preset/report'}):
+            head = self.report_run(
+                {'models': [self.entry('fixed'), self.caught()]},
+                code=0,
+                controls=['tools/probe'],
+                version='tools/vprobe',
+            )
+        found = self.written(head)
+        self.assertEqual(found['result'], 'pass')
+        self.assertEqual(found['tool_version'], 'v unset')
+        log = self.result_path(head).with_name(f'{head}.c0.log')
+        self.assertIn('var=unset', log.read_text())
+        report = self.result_path(head).with_name(f'{head}.report.json')
+        self.assertTrue(report.exists())
+
+    def test_formal_report_run_copies_the_counterexample_before_the_controls(self):
+        report = {
+            'models': [self.entry('fixed'), self.caught()],
+            'counterexample': 'out/trace.txt',
+        }
+        head = self.report_run(
+            report, command='tools/traced', code=0, controls=['tools/rewrite']
+        )
+        found = self.written(head)
+        copy = self.result_path(head).with_name(f'{head}.counterexample')
+        self.assertEqual(found['counterexample'], str(copy))
+        self.assertEqual(copy.read_text(), 'trace\n')
+        self.assertEqual((self.repo / 'out/trace.txt').read_text(), 'changed\n')
+
+    def test_formal_report_run_counterexample_must_be_a_file_in_the_repo(self):
+        outside = self.repo.parent / 'outside-trace.txt'
+        outside.write_text('x\n')
+        (self.repo / 'out').mkdir(exist_ok=True)
+        (self.repo / 'out/link').symlink_to(outside)
+        rows = [
+            ('missing', 'out/none.txt', 'is not a regular file in the repo'),
+            ('directory', 'tools', 'is not a regular file in the repo'),
+            ('symlink', 'out/link', 'is not a regular file in the repo'),
+            ('absolute', str(outside), 'not a non-empty relative path'),
+            ('parent', '../outside-trace.txt', 'not a non-empty relative path'),
+        ]
+        for label, trace, text in rows:
+            with self.subTest(label):
+                head = self.report_run(
+                    {
+                        'models': [self.entry('fixed'), self.caught()],
+                        'counterexample': trace,
+                    },
+                    code=2,
+                )
+                found = self.written(head)
+                self.assertEqual(found['result'], 'error')
+                self.assertNotIn('counterexample', found)
+                self.assertNotIn('models', found)
+                self.assertIn(text, found['report_problems'][0])
+                self.assertIn(found['report_problems'][0], self.output)
+
+    def test_formal_report_run_clears_a_stale_report_and_trace(self):
+        report = {
+            'models': [self.entry('fixed'), self.caught()],
+            'counterexample': 'out/trace.txt',
+        }
+        with mock.patch.dict(self.env, {'TRACE_ON': '1'}):
+            head = self.report_run(report, command='tools/maybe', code=0)
+        files = self.result_path(head).parent
+        self.assertTrue((files / f'{head}.report.json').exists())
+        self.assertTrue((files / f'{head}.counterexample').exists())
+        self.run_kitchen('formal', 'run')
+        self.assertFalse((files / f'{head}.report.json').exists())
+        self.assertFalse((files / f'{head}.counterexample').exists())
+        found = self.written(head)
+        for key in ('models', 'counterexample'):
+            self.assertNotIn(key, found)
+
+    def test_formal_report_run_results_list_only_the_result_file(self):
+        head = self.report_run({'models': [self.entry('fixed'), self.caught()]}, code=0)
+        self.assertTrue(
+            self.result_path(head).with_name(f'{head}.report.json').exists()
+        )
+        listed = self.run_kitchen('formal', 'results', '--head', head).split()
+        self.assertEqual(listed, [str(self.result_path(head))])
+
     def test_formal_run_result_follows_the_exits(self):
         rows = [
             ('0', ['1'], 'pass', ['caught'], 0),
