@@ -4,7 +4,8 @@
 //   discarded_never_evidence   no gate row or Verify result comes from a run whose checkout moved.
 //   stale_never_approves       a unit's clean verdict approves the head the unit has now.
 //   one_closer                 at most one live process holds the close claim of a verification.
-//   one_master                 at most one master runs once a hand-over ends; generations only rise.
+//   one_master                 at most one master runs once a hand-over ends; a generation goes down only
+//                              when an open hand-over is rolled back before its master took over.
 //
 // `fixed` and `unbounded` hold all five, with stale_never_approves and the fix clause of
 // no_land_without_cover resting on an assumption (STEP_AFTER_VERDICT false). `stale_question` and
@@ -72,6 +73,7 @@ struct State {
     moved_recorded: Set<Unit>,
     generation: Int,
     handover_open: Bool,
+    taken: Bool,
     masters: Int,
     closing: Set<Owner>,
     alive: Set<Owner>,
@@ -107,6 +109,7 @@ impl State {
             moved_recorded: {},
             generation: 1,
             handover_open: false,
+            taken: false,
             masters: 1,
             closing: {},
             alive: { p for p: Owner },
@@ -322,16 +325,36 @@ impl State {
     }
 
 
+    // models skills/pstack-kitchen/scripts/kitchen_core/master.py:hand_to_next_thread
+    // models skills/pstack-kitchen/scripts/kitchen_core/master.py:hand_to_next_session
     // models skills/pstack-kitchen/scripts/kitchen_core/master.py:record_handover
-    // `rotate-master` refuses while a hand-over is open, then starts the next master at the next
-    // generation and records the old one in `previous`.
+    // `rotate-master` refuses while a hand-over is open (`hand_to_next_thread`,
+    // `hand_to_next_session` and the pane path each test `master.previous.name`), then
+    // `record_handover` starts the next master at the next generation and records the old one in
+    // `previous`.
     action rotate_master(self) -> State {
         require !self.handover_open;
         Self {
             ..self,
             generation: self.generation + 1,
             handover_open: true,
+            taken: false,
             masters: self.masters + 1,
+        }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/master.py:hand_to_next_thread
+    // The rollback when `launch_master` fails: pair.json goes back to what it held before the
+    // hand-over, so the generation, the master count and the open hand-over all go back. The new
+    // master never ran, so `take_master` never ran for that generation.
+    action abort_rotate(self) -> State {
+        require self.handover_open;
+        require !self.taken;
+        Self {
+            ..self,
+            generation: self.generation - 1,
+            handover_open: false,
+            masters: self.masters - 1,
         }
     }
 
@@ -343,6 +366,7 @@ impl State {
         Self {
             ..self,
             handover_open: false,
+            taken: true,
             masters: if TAKE_CLOSES { self.masters - 1 } else { self.masters },
         }
     }
@@ -432,7 +456,7 @@ impl State {
             any a: Commit { any b: Commit { any k: RewriteKind { self.rewrite(a, b, k) } } },
             any c: Commit { self.land_verdict(c) },
             any u: Unit { any { self.gates_start(u), self.gates_end(u), self.verify_start(u), self.verify_end(u) } },
-            any { self.rotate_master(), self.take_master() },
+            any { self.rotate_master(), self.abort_rotate(), self.take_master() },
             any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
         }
     }
@@ -544,16 +568,25 @@ impl State {
     }
 
     // Target 5: with no hand-over open there is one master, and during one there are two, the old
-    // one and the next; the generation never goes down.
+    // one and the next.
     fn one_master(self) -> Bool {
         self.masters == (if self.handover_open { 2 } else { 1 })
     }
 
-    fn generation_never_down(self, next: State) -> Bool {
+    // The generation goes down only by `abort_rotate`, and then to the value before the open
+    // hand-over, whose master never took over.
+    fn generation_down_only_by_abort(self, next: State) -> Bool {
         self.generation <= next.generation
+            || (self.handover_open && !self.taken && !next.handover_open
+                && next.generation + 1 == self.generation)
     }
 
-    // Bounded checks only: the generation counts up for ever.
+    // Strengthening: a hand-over is open only until its master takes over.
+    fn taken_closes(self) -> Bool {
+        !(self.handover_open && self.taken)
+    }
+
+    // Bounded checks only: the generation counts up for ever, and each abort takes one back.
     fn few_generations(self) -> Bool {
         self.generation <= 3
     }
@@ -665,7 +698,7 @@ model fixed {
     init = State::init;
     next = State::next;
     invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence, State::one_master];
-    step_properties = [State::generation_never_down];
+    step_properties = [State::generation_down_only_by_abort];
     constraints = [State::no_noise, State::few_generations, State::one_subsystem];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
@@ -760,12 +793,13 @@ model unbounded {
     init = State::init;
     next = State::next;
     invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence, State::one_master];
-    step_properties = [State::generation_never_down];
+    step_properties = [State::generation_down_only_by_abort];
     inductive = [
         State::no_land_without_cover,
         State::one_closer,
         State::discarded_never_evidence,
         State::one_master,
+        State::taken_closes,
         State::head_function,
         State::clean_verified,
         State::landing_verified,
