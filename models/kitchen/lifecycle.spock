@@ -1,7 +1,13 @@
-// The kitchen's verification lifecycle, abstracted to what two promises need.
+// The kitchen's verification lifecycle, abstracted to what five promises need.
 //
-//   no_land_without_cover  land-check passes only when every accepted unit is covered.
-//   one_closer             at most one live process holds the close claim of a verification.
+//   no_land_without_cover      each way land-check covers an accepted unit carries verified work.
+//   discarded_never_evidence   no gate row or Verify result comes from a run whose checkout moved.
+//   stale_never_approves       a unit's clean verdict approves the head the unit has now.
+//   one_closer                 at most one live process holds the close claim of a verification.
+//   one_master                 at most one master runs once a hand-over ends; generations only rise.
+//
+// `fixed` and `unbounded` hold all but stale_never_approves, which only holds while no step moves
+// the head of a unit with a clean verdict; `stale_question` asks it with that step allowed.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -34,6 +40,7 @@ const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
 const STEP_AFTER_CLEAN: Bool;
 const DISCARD_MOVED: Bool;
+const TAKE_CLOSES: Bool;
 
 struct State {
     head: Set<(Unit, Commit)>,
@@ -53,6 +60,9 @@ struct State {
     verify_running: Set<Unit>,
     verify_moved: Set<Unit>,
     moved_recorded: Set<Unit>,
+    generation: Int,
+    handover_open: Bool,
+    masters: Int,
     closing: Set<Owner>,
     alive: Set<Owner>,
     read_none: Set<Owner>,
@@ -82,6 +92,9 @@ impl State {
             verify_running: {},
             verify_moved: {},
             moved_recorded: {},
+            generation: 1,
+            handover_open: false,
+            masters: 1,
             closing: {},
             alive: { p for p: Owner },
             read_none: {},
@@ -259,6 +272,31 @@ impl State {
         }
     }
 
+    // models skills/pstack-kitchen/scripts/kitchen_core/master.py:record_handover
+    // `rotate-master` refuses while a hand-over is open, then starts the next master at the next
+    // generation and records the old one in `previous`.
+    action rotate_master(self) -> State {
+        require !self.handover_open;
+        Self {
+            ..self,
+            generation: self.generation + 1,
+            handover_open: true,
+            masters: self.masters + 1,
+        }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/master.py:take_master
+    // The new master closes the old one and clears `previous`. TAKE_CLOSES false leaves the old
+    // master running.
+    action take_master(self) -> State {
+        require self.handover_open;
+        Self {
+            ..self,
+            handover_open: false,
+            masters: if TAKE_CLOSES { self.masters - 1 } else { self.masters },
+        }
+    }
+
     // models skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:claim_close
     // The read: a claim whose owner is alive is respected (the call returns false), no claim is
     // read as none, and one whose owner is gone is read as that owner.
@@ -344,6 +382,7 @@ impl State {
             any a: Commit { any b: Commit { any k: RewriteKind { self.rewrite(a, b, k) } } },
             any c: Commit { self.land_verdict(c) },
             any u: Unit { any { self.gates_start(u), self.gates_end(u), self.verify_start(u), self.verify_end(u) } },
+            any { self.rotate_master(), self.take_master() },
             any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
         }
     }
@@ -457,15 +496,33 @@ impl State {
         self.moved_recorded == {}
     }
 
-    // Bounded checks only: one run in flight at a time reaches every interleaving a step can make
-    // with a run (before, during, after), and keeps the product of the independent parts small.
-    fn one_run(self) -> Bool {
-        self.gates_running.len() + self.verify_running.len() <= 1
+    // Target 5: with no hand-over open there is one master, and during one there are two, the old
+    // one and the next; the generation never goes down.
+    fn one_master(self) -> Bool {
+        self.masters == (if self.handover_open { 2 } else { 1 })
     }
 
-    // Bounded checks only: every violation the controls show needs one accepted unit.
-    fn one_accepted(self) -> Bool {
-        self.accepted.len() <= 1
+    fn generation_never_down(self, next: State) -> Bool {
+        self.generation <= next.generation
+    }
+
+    // Bounded checks only: the generation counts up for ever.
+    fn few_generations(self) -> Bool {
+        self.generation <= 3
+    }
+
+    // Bounded checks only. The evidence, the close claim and the master hand-over share no state
+    // and no action touches two of them, and each invariant reads one, so a bounded check
+    // explores one at a time instead of their product. The unbounded proof covers all three at once.
+    fn one_subsystem(self) -> Bool {
+        let evidence = self.head != {} || self.landing != {} || self.rebased != {}
+            || self.squashed != {} || self.other != {} || self.fix_reject != {}
+            || self.fix_other != {};
+        let claims = self.closing != {} || self.read_none != {} || self.read_some != {}
+            || self.won != {} || self.lost != {} || self.done != {}
+            || any p: Owner { !(p in self.alive) };
+        let master = self.generation != 1 || self.handover_open;
+        (if evidence { 1 } else { 0 }) + (if claims { 1 } else { 0 }) + (if master { 1 } else { 0 }) <= 1
     }
 
     fn one_closer(self) -> Bool {
@@ -521,10 +578,12 @@ model fixed {
     const CLAIM_CAS = true;
     const STEP_AFTER_CLEAN = false;
     const DISCARD_MOVED = true;
+    const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence];
-    constraints = [State::no_noise, State::one_run, State::one_accepted];
+    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence, State::one_master];
+    step_properties = [State::generation_never_down];
+    constraints = [State::no_noise, State::few_generations, State::one_subsystem];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
 }
@@ -534,7 +593,7 @@ model fixed {
 model fix_without_reject {
     ..fixed;
     const FIX_ANY = true;
-    constraints = [State::no_other, State::one_run];
+    constraints = [State::no_other, State::few_generations];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -544,7 +603,7 @@ model fix_without_reject {
 model no_tree_match {
     ..fixed;
     const TREE_ANY = true;
-    constraints = [State::no_fix_other, State::one_run];
+    constraints = [State::no_fix_other, State::few_generations];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -566,6 +625,14 @@ model record_discarded {
     expect = invariant(State::discarded_never_evidence);
 }
 
+// master.py `take_master` without closing the old master: two masters run after the hand-over.
+model take_keeps_old {
+    ..fixed;
+    const TAKE_CLOSES = false;
+    invariants = [State::one_master];
+    expect = invariant(State::one_master);
+}
+
 // Can a step move the head of a unit that already holds a clean verdict? Nothing in the code says
 // no (step.py `step` reads no verdict, and `clean_verdict_for` compares no head), so this model
 // allows it and asks target 3. `spock check` exiting 12 puts the trace in the report as a finding.
@@ -583,13 +650,16 @@ model unbounded {
     const CLAIM_CAS = true;
     const STEP_AFTER_CLEAN = false;
     const DISCARD_MOVED = true;
+    const TAKE_CLOSES = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence];
+    invariants = [State::no_land_without_cover, State::one_closer, State::discarded_never_evidence, State::one_master];
+    step_properties = [State::generation_never_down];
     inductive = [
         State::no_land_without_cover,
         State::one_closer,
         State::discarded_never_evidence,
+        State::one_master,
         State::head_function,
         State::accepted_headed,
         State::clean_verified,
