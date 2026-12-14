@@ -4769,11 +4769,11 @@ def formal_run(
     ids: list[str],
     env: dict[str, str],
     reason: str,
-    report_lines: dict[str, list[str]] | None = None,
+    report_lines: dict[str, list[str]],
 ) -> list[dict]:
     """Run each formal property (all, or the `ids`) at HEAD and write its result file, `formal-contract.md` "Result file v1". The result
     describes a commit, so the tree must be clean; the manifest is read from the working tree (clean, so it equals the commit's) and the file lists come from the commit's tree. Returns the result objects,
-    each with its `path`. The lines a report adds to the printed output go into `report_lines`, by property id, when given."""
+    each with its `path`. The lines a report adds to the printed output go into `report_lines`, by property id."""
     root = repo_root(inv.root)
     formal = formal_module()
     if _tracked_changes(root):
@@ -4803,8 +4803,7 @@ def formal_run(
             continue
         result, lines = _run_property(root, formal, prop, head, entries, env, reason)
         results.append(result)
-        if report_lines is not None:
-            report_lines[prop['id']] = lines
+        report_lines[prop['id']] = lines
     return results
 
 
@@ -5134,28 +5133,28 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
 
 
 def _take_report(root: Path, formal, prop: dict, report: Path, copy: Path):
-    """Read the tool's report and copy its trace, right after `command` returns. `(None, [])` when there is no report."""
+    """Read the tool's report and copy its trace, right after `command` returns. None when there is no report; else a `Report`, whose `problems` are what was wrong with it."""
     if not report.exists():
-        return None, []
+        return None
     try:
         data = json.loads(report.read_bytes().decode())
     except (OSError, ValueError):
         data = formal.NOT_JSON
     found = formal.read_report(data, prop)
     if found.problems or found.counterexample is None:
-        return found, found.problems
+        return found
     path = root / found.counterexample
     inside = path.resolve().is_relative_to(root.resolve())
     if path.is_symlink() or not path.is_file() or not inside:
         bad = f'report: counterexample {found.counterexample} is not a regular file in the repo'
-        return formal.Report(None, None, [bad]), [bad]
+        return formal.Report(None, None, [bad])
     try:
         shutil.copyfile(path, copy)
     except OSError as e:
         copy.unlink(missing_ok=True)
         bad = f'report: counterexample {found.counterexample} could not be copied: {e.strerror or e}'
-        return formal.Report(None, None, [bad]), [bad]
-    return found._replace(counterexample=str(copy)), []
+        return formal.Report(None, None, [bad])
+    return found._replace(counterexample=str(copy))
 
 
 def _report_readings(
@@ -5220,9 +5219,7 @@ def _run_property(
         code, seconds, _ = _timed(
             root, prop['command'], log, {**base, formal.REPORT_ENV: str(report_path)}
         )
-        report, report_problems = _take_report(
-            root, formal, prop, report_path, copy_path
-        )
+        report = _take_report(root, formal, prop, report_path, copy_path)
         controls = []
         for control in prop.get('negative_control', []):
             control_code, _, output = _timed(root, control['command'], log, base)
@@ -5255,6 +5252,7 @@ def _run_property(
     budget = prop.get('budget_s')
     result_name = formal.outcome(code, version_failed, [c['outcome'] for c in controls])
     extra: dict = {}
+    report_problems = report.problems if report is not None else []
     lines = [f'formal: {prop["id"]} {p}' for p in report_problems]
     if report_problems:
         result_name = 'error'

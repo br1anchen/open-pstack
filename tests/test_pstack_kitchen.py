@@ -16680,6 +16680,8 @@ class FormalRunCommandTests(KitchenTests):
                 self.assertIn(found['report_problems'][0], self.output)
 
     def test_formal_report_run_an_uncopyable_counterexample_is_a_report_problem(self):
+        if os.geteuid() == 0:
+            self.skipTest('chmod 000 blocks no read as root')
         report = {
             'models': [self.entry('fixed'), self.caught()],
             'counterexample': 'out/locked.txt',
