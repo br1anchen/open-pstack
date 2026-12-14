@@ -62,8 +62,9 @@ def run_mutant(args, spock_exit=None, with_spock=True, kill_spock=False):
         spec.write_text(SPEC)
         log = tmp / 'log'
         # The fake spock's own tool, linked from wherever the host keeps it, is all its PATH holds.
-        for tool in ('cat',):
-            (bin_dir / tool).symlink_to(shutil.which(tool))
+        cat = shutil.which('cat')
+        assert cat is not None
+        (bin_dir / 'cat').symlink_to(cat)
         env = {
             'PATH': str(bin_dir),
             'FAKE_SPOCK_LOG': str(log),
