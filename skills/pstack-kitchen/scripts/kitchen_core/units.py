@@ -509,7 +509,7 @@ def started_at(text):
 
 class Verdict:
     """A verdict file: its status, the units it names, the range it was made over (the packet's, which the kitchen wrote, else the one the verifier
-    copied into the verdict), when its verification started (`started`, from the packet the kitchen wrote, else the sidecar it wrote beside a gates-mode verdict; None when neither
+    copied into the verdict), when its verification started (`started`, from the packet the kitchen wrote, else, for a verdict with no packet file, the sidecar it wrote beside a gates-mode verdict; None when neither
     exists, and never from the verdict's own text) and whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
     looks at it."""
 
@@ -521,6 +521,12 @@ class Verdict:
     @classmethod
     def parse(cls, path):
         packet = packet_of(path)
+        # A verdict with a packet takes its order from the packet header or has none: the verifier is told the sidecar's path and could write it.
+        started = (
+            header_field(packet, 'started')
+            if os.path.exists(packet)
+            else sidecar_start(path)
+        )
         span = header_field(packet, 'range') or header_field(path, 'range')
         span = re.split(r'[ \t\n\v\f\r]', span, maxsplit=1)[0]
         return cls(
@@ -529,7 +535,7 @@ class Verdict:
             header_field(path, 'units'),
             span.split('..', 1)[0],
             span.rsplit('..', 1)[-1],
-            started_at(header_field(packet, 'started') or sidecar_start(path)),
+            started_at(started),
         )
 
     @property

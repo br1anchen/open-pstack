@@ -13332,6 +13332,16 @@ esac
                 ['001'],
             ),
             (
+                'a sidecar beside a verifier verdict whose packet lacks started: orders nothing',
+                [('reject', '001', 1, 0), ('clean', '001', 'packet-sidecar', 0)],
+                ['001'],
+            ),
+            (
+                'a gates-mode verdict (no packet) is ordered by its sidecar',
+                [('reject', '001', 1, 0), ('clean', '001', 'sidecar', 0)],
+                [],
+            ),
+            (
                 'an older clean covers when the newest clean is stale and no reject is newer (M4)',
                 [
                     ('reject', '001', 1, 0),
@@ -13355,9 +13365,18 @@ esac
                         'clean' if stale else status,
                         units,
                         init if stale else heads[1],
-                        None if started == 'own' else started,
+                        None
+                        if started in ('own', 'sidecar', 'packet-sidecar')
+                        else started,
                         bool(malformed),
                     )
+                    if started == 'packet-sidecar':
+                        # A packet without `started:` and a sidecar the verifier could have written.
+                        (self.store / f'verdicts/001-u1-v{k}-packet.md').write_text(
+                            f'# Verify {units}\n\nverifier-outcome: clean\n'
+                        )
+                    if started in ('sidecar', 'packet-sidecar'):
+                        (self.store / f'verdicts/001-u1-v{k}-started').write_text('9\n')
                     if started == 'own':
                         # The verifier wrote its own start into its verdict; the packet has none.
                         path.write_text(

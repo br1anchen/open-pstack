@@ -442,6 +442,7 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
     text += '```\n'
     write_text(verdict, text)
     # The kitchen's order of verdicts (`Verdict.started`): the time it wrote this verdict in the call that checked it, which is its verification's start.
+    # The sidecar is written after the verdict and not atomically: a crash between the two leaves the clean verdict unordered, which fails closed.
     write_text(verdict.removesuffix('.md') + '-started', f'{int(time.time())}\n')
 
 
