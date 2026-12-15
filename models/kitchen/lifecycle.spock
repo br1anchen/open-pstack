@@ -64,7 +64,7 @@
 // stays looser than the code in one place: it never refuses a cover the code refuses for a step recorded
 // before the verification started.
 //
-// Assumed, not a code guard: RETURN_DURING_RUN false means no step during a run of the gates or
+// Assumed, not a code guard: REFLOG_WITNESS false means no step during a run of the gates or
 // of the Verify commands returns the unit's head to the one the run started on (`gates_at`,
 // `verify_at`), because `checkout_moved` compares the head the run ended on with the one it
 // started on and nothing in between. `aba_question` sets it true.
@@ -87,7 +87,7 @@ const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
 const COVER_HEAD: Bool;
 const FIX_COVER_HEAD: Bool;
-const RETURN_DURING_RUN: Bool;
+const REFLOG_WITNESS: Bool;
 const DISCARD_MOVED: Bool;
 const TAKE_CLOSES: Bool;
 
@@ -186,14 +186,12 @@ impl State {
         }
     }
 
-    // A step to the head a run of this unit started on (A -> B -> A) is possible only with
-    // RETURN_DURING_RUN. The run is unmoved again then (`gates_same`) though `gates_moved` says a
-    // step happened during it.
+    // A step may return the unit's head to the one a run of it started on (A -> B -> A). The head
+    // is the start head again then (`gates_same`) though `gates_moved` says a step happened during
+    // the run; REFLOG_WITNESS decides which of the two the end of the run reads.
     action next_step(self, u: Unit, c: Commit, old: Commit) -> State {
         require (u, old) in self.head;
         require c != old;
-        require RETURN_DURING_RUN || !((u in self.gates_running && (u, c) in self.gates_at)
-            || (u in self.verify_running && (u, c) in self.verify_at));
         Self {
             ..self,
             head: (self.head - {(u, old)}) | {(u, c)},
@@ -343,6 +341,7 @@ impl State {
         }
     }
 
+    // models skills/pstack-kitchen/scripts/variant.py:checkout_moved
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_gates
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:settle_gates
     // The end of a run: a run whose checkout moved is consumed and writes no row
@@ -356,7 +355,7 @@ impl State {
             gates_at: { q for q in self.gates_at if q.0 != u },
             gates_moved: self.gates_moved - {u},
         };
-        if DISCARD_MOVED && !(u in self.gates_same) {
+        if DISCARD_MOVED && ((REFLOG_WITNESS && u in self.gates_moved) || (!REFLOG_WITNESS && !(u in self.gates_same))) {
             ended
         } else {
             Self {
@@ -383,6 +382,7 @@ impl State {
         }
     }
 
+    // models skills/pstack-kitchen/scripts/variant.py:checkout_moved
     // models skills/pstack-kitchen/scripts/kitchen_core/step.py:discard_moved_verify
     // A moved run is removed and its result never reaches the master.
     action verify_end(self, u: Unit) -> State {
@@ -394,7 +394,7 @@ impl State {
             verify_at: { q for q in self.verify_at if q.0 != u },
             verify_moved: self.verify_moved - {u},
         };
-        if DISCARD_MOVED && !(u in self.verify_same) {
+        if DISCARD_MOVED && ((REFLOG_WITNESS && u in self.verify_moved) || (!REFLOG_WITNESS && !(u in self.verify_same))) {
             ended
         } else {
             Self {
@@ -748,9 +748,6 @@ impl State {
             && (all u in self.verify_moved { u in self.verify_running })
             && (all u in self.gates_running { !(u in self.gates_moved) ==> u in self.gates_same })
             && (all u in self.verify_running { !(u in self.verify_moved) ==> u in self.verify_same })
-            && (RETURN_DURING_RUN
-                || ((all u in self.gates_moved { !(u in self.gates_same) })
-                    && (all u in self.verify_moved { !(u in self.verify_same) })))
     }
 
     // Strengthening: a live winner is the one the claim names.
@@ -773,7 +770,7 @@ model fixed {
     const CLAIM_CAS = true;
     const COVER_HEAD = true;
     const FIX_COVER_HEAD = true;
-    const RETURN_DURING_RUN = false;
+    const REFLOG_WITNESS = true;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
@@ -850,15 +847,19 @@ model fix_cover_ignores_head {
     expect = invariant(State::fix_on_current_head);
 }
 
-// Can a step during a run return the head to the run's start head? step.py `checkout_moved`
-// compares only the HEAD a run ended on with the one it started on, so a run started at A that
-// sees A -> B -> A ends unmoved and records a result for a checkout that moved. This model allows
-// it and asks target 2; `spock check` reporting `ok` with its trace puts the trace in the report as a finding.
-model aba_question {
+// step.py `checkout_moved` before unit 043: the end-head rule. A run counts as moved only when
+// the HEAD it ended on differs from the one it started on, so a run started at A that sees
+// A -> B -> A ends unmoved and records a result for a checkout that moved. It is also what a
+// repo with no HEAD reflog gets.
+model end_head_only {
     ..fixed;
-    const RETURN_DURING_RUN = true;
+    const REFLOG_WITNESS = false;
     invariants = [State::discarded_never_evidence];
     expect = invariant(State::discarded_never_evidence);
+}
+
+model aba_question {
+    ..end_head_only;
 }
 
 // Every size at once, by `spock prove`: the targets that need no head bookkeeping. The mutant
@@ -869,7 +870,7 @@ model unbounded {
     const CLAIM_CAS = true;
     const COVER_HEAD = true;
     const FIX_COVER_HEAD = true;
-    const RETURN_DURING_RUN = false;
+    const REFLOG_WITNESS = true;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
@@ -900,7 +901,7 @@ model unbounded_heads {
     const CLAIM_CAS = true;
     const COVER_HEAD = true;
     const FIX_COVER_HEAD = true;
-    const RETURN_DURING_RUN = false;
+    const REFLOG_WITNESS = true;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
     init = State::init;
