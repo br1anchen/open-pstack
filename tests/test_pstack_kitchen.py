@@ -13223,6 +13223,20 @@ esac
         self.assertNotIn('unverified: unit 001', out)
         self.assertIn('land-check: pass', out)
 
+    def test_a_clean_landing_verdict_is_credited_before_a_verified_fix(self):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        rejected = self.verdict_file('001-u1-v1', 'reject', '001')
+        fix = self.revise_fix(rejected)
+        self.write_own_verdict(f'{fix.stem}-v1', init, head, units=fix.name[:3])
+        self.assertIn('covered: unit 001 by its verified fix', self.land_check(0))
+        landing = self.write_landing(1, init, head)
+        out = self.land_check(0)
+        self.assertIn(
+            f'covered: unit 001 by the clean landing verdict {landing}\n', out
+        )
+        self.assertNotIn('by its verified fix', out)
+
     def test_land_check_keeps_the_revert_check_inside_an_older_landing_verdict(self):
         init, heads = self.two_unit_stack()
         trunk = self.stack_on_a_new_trunk(init, heads)
