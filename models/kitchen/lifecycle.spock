@@ -47,8 +47,12 @@
 // fix drafted from it, `draft_reject_fix`) and only a fix's verification closes, as before unit 052. A reject
 // that is void (`void_verdict`) stops counting in the code; the model has no void reject. The model orders
 // verdicts as they happen, where the code orders them by when each verification started (the packet's
-// `started:`), and has one reject per unit. The bounded check cuts a reject beside a gates or Verify run
-// (`reject_apart_from_runs`), which share no state. Its limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
+// `started:`), and has one reject per unit. `fix_verify` closes `filed` and leaves `rejected`, as the code's
+// close of an unread reject does not void it for `reject_stands`. `reject_apart_from_runs` is a constraint of
+// the bounded `fixed` check only: it cuts every state with a reject (filed or standing) beside a gates or
+// Verify run or `moved_recorded`, which share no state with it, as `one_landing` does for a landing record.
+// Without it `fixed` explores 22.9M states, with it 3.65M. `unbounded` and `unbounded_heads` carry no such
+// constraint and prove the invariants without it. Its other limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
 // landing verdict or a verified fix still covers a rejected unit; a later unit may extend the rule there.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;

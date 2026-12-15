@@ -2,7 +2,7 @@
 
 Traces of `model conformance` in `models/kitchen/lifecycle.spock`, the script the replay of the kitchen's land-check follows. They are the generator's output, never edited by hand.
 
-Regenerated for unit 052 (a reject voids older clean verdicts, seed 3: a seed whose five traces hold every action and that observation). The replay writes `started:` into each verdict it fakes, one tick per verdict, so the order land-check reads is the trace's.
+Regenerated for unit 052 (a reject voids older clean verdicts, seed 3: a seed whose five traces hold every action and that observation). The replay writes `started:` into the packet it fakes for each verdict, one tick per verdict, so the order land-check reads is the trace's.
 
 Made with spock 0.18.0 (`nix develop`, from the repository root):
 
