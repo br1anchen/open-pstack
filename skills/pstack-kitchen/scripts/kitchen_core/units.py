@@ -396,48 +396,35 @@ def same_head(a, b):
     return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
 
 
-def verification_start(store, verdict_path):
-    """The epoch a verdict's verification started, or 0 when nothing says. The verdict `<unit>-v<k>.md` is the k-th `send-verify` row for that brief in
-    events.tsv (column 5; a landing verdict's rows name no brief and end their detail in `:landing`), when that row is no later than the verdict
-    file; else the packet file's mtime, else the verdict file's mtime."""
-    name = os.path.basename(verdict_path)
-    found = re.fullmatch(r'(.+)-v([0-9]+)\.md', name)
-
-    def mtime(path):
-        try:
-            return int(os.path.getmtime(path))
-        except OSError:
-            return 0
-
-    written = mtime(verdict_path)
-    if found:
-        brief, k = found.group(1), int(found.group(2))
-        rows = []
-        for line in events(store):
-            cols = line.split('\t')
-            if len(cols) < 5 or cols[3] != 'send-verify' or not cols[1].isdigit():
-                continue
-            if brief == 'landing':
-                match = cols[4] == '-' and cols[5:6] and cols[5].endswith(':landing')
-            else:
-                match = cols[4] == brief
-            if match:
-                rows.append(int(cols[1]))
-        if 1 <= k <= len(rows) and rows[k - 1] <= written:
-            return rows[k - 1]
-    return mtime(packet_of(verdict_path)) or written
+def report_time(store, brief):
+    """The epoch of the newest `report` row for a brief whose detail is `done` in events.tsv (column 5 the brief's `NNN-slug`, column 6 `done`; `brief` is its path or that name), or None
+    when it has none. The verifier proves the report's head, so a step recorded after this time is one it did not see."""
+    name = os.path.basename(brief).removesuffix('.md')
+    found = None
+    for line in events(store):
+        cols = line.split('\t')
+        if (
+            len(cols) >= 6
+            and cols[3] == 'report'
+            and cols[4] == name
+            and cols[5] == 'done'
+            and cols[1].isdigit()
+        ):
+            found = max(found or 0, int(cols[1]))
+    return found
 
 
-def recorded_heads(store, brief, verdict_path):
+def recorded_heads(store, brief):
     """The heads the store recorded for a unit that a verdict has to hold, as named: its report's head:, always (the verifier's range head judges it),
-    and its last step's sha when that step was recorded after the verdict's verification started (`verification_start` says when), whatever its
-    shape. A step recorded before it never counts: the verifier checked out the range head after it. A step with no epoch counts."""
+    and its last step's sha when that step was recorded after the report named its head (`report_time`), whatever its shape. A step recorded before
+    the report never counts: the report's head replaced it. A step with no epoch, or a unit with no done report row, counts."""
     report = expected_report(store, brief)
     named = header_field(report, 'head') if os.path.isfile(report) else ''
     heads = [named] if named else []
     last = StepLog(store, brief).last()
     if last and last.sha and last.sha not in heads:
-        if last.epoch is None or last.epoch > verification_start(store, verdict_path):
+        reported = report_time(store, brief)
+        if last.epoch is None or reported is None or last.epoch > reported:
             heads.append(last.sha)
     return heads
 
@@ -449,7 +436,7 @@ def verdict_cover(store, seq, verdict, indexes=None):
         brief = unit_brief(store, seq)
     except NoBrief:
         return Cover('unknown', unresolved=seq, cause='no brief')
-    heads = recorded_heads(store, brief, verdict.path)
+    heads = recorded_heads(store, brief)
     if not heads:
         return Cover('holds')
     proved = verdict.refs()[1]
