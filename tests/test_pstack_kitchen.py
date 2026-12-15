@@ -10516,6 +10516,7 @@ esac
         statuses=(),
         with_plan=True,
         reviews=(),
+        moved=(),
     ):
         """A landing over units (seq, slug, goal, acceptance) of briefs that name plans/900-demo.md, with reviews as (unit name, text) notes
         written before the packet is made; returns the landing packet's text."""
@@ -10559,6 +10560,10 @@ esac
             (self.store / f'verdicts/{seq}-v1.md').write_text(
                 f'# Verdict\n\nstatus: {status}\nunits: {seq}\nrange: {init}..{heads[seq]}\n\n## Evidence\n\n```\n$ true\n```\n'
             )
+        for seq in moved:
+            name = next(s + '-' + g for s, g, _, _ in units if s == seq)
+            self.write(f'src/moved{seq}.py', f'Y = {seq}\n')
+            self.done(self.store / 'briefs' / f'{name}.md', self.commit(f'moved {seq}'))
         for name, text in reviews:
             (self.store / f'reviews/{name}.md').write_text(text)
         self.run_sh(
@@ -10723,6 +10728,25 @@ esac
             ['Acceptance two holds.'],
         )
         self.assertNotIn('Acceptance one holds.', packet)
+
+    def test_a_landing_packet_folds_a_unit_that_moved_after_its_clean_verdict(self):
+        packet = self.landing_world(
+            [
+                ('001', 'util', 'g1', 'Acceptance one holds.'),
+                ('002', 'next', 'g2', 'Acceptance two holds.'),
+            ],
+            verified=('001', '002'),
+            moved=('001',),
+        )
+        stack = packet.split('## Stack\n\n')[1].split('\n- ')[0].split('\n')
+        self.assertEqual(
+            stack[:2],
+            [
+                'Verified on their own: 002-next.',
+                'Folded into this landing, with no verdict of their own: 001-util; their Acceptance is below, and you prove it here.',
+            ],
+        )
+        self.assertIn('Acceptance one holds.', packet)
 
     def test_a_landing_packet_gives_each_folded_unit_its_accepted_amendments(self):
         note = '# Review {n}\n\nverdict: accept\n\n## Amendments\n\n{text}\n\n## Checked\n\nread it\n'
