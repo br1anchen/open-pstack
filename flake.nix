@@ -10,15 +10,15 @@
         "aarch64-darwin"
         "x86_64-linux"
       ];
-      spockVersion = "0.13.0";
+      spockVersion = "0.18.0";
       spockArchives = {
         aarch64-darwin = {
           asset = "spock-aarch64-apple-darwin.tar.gz";
-          hash = "sha256-8/KVqTAoljhjepHNaHDxS76UxxiVfohYkFzIoRi08Uc=";
+          hash = "sha256-yz/Qo57dmMHQQazg71r+3INuYHn3FF2IrqLOVdN+xMA=";
         };
         x86_64-linux = {
           asset = "spock-x86_64-unknown-linux-musl.tar.gz";
-          hash = "sha256-OTdilPK+PZlBq/umO+ZXs1bIR1aH8DMP6ZQT5mqrqNI=";
+          hash = "sha256-965cp5pzhjYevDm2CSDtQ45qhnmGfP6q4ujvuoVvCO4=";
         };
       };
     in
