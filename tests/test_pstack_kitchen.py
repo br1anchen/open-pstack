@@ -13208,6 +13208,21 @@ esac
         self.assertNotIn('unverified: unit 001', out)
         self.assertIn('land-check: pass', out)
 
+    def test_a_unit_rebased_onto_a_moved_trunk_is_covered_by_its_own_clean_verdict(
+        self,
+    ):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        self.write_own_verdict('001-u1-v1', init, init)
+        self.assertIn('unverified: unit 001', self.land_check(2))
+        trunk = self.stack_on_a_new_trunk(init, [head])
+        tip = self.git('rev-parse', 'HEAD')
+        self.assertNotEqual(tip, head)
+        self.write_own_verdict('001-u1-v1', trunk, tip)
+        out = self.land_check(0)
+        self.assertNotIn('unverified: unit 001', out)
+        self.assertIn('land-check: pass', out)
+
     def test_land_check_keeps_the_revert_check_inside_an_older_landing_verdict(self):
         init, heads = self.two_unit_stack()
         trunk = self.stack_on_a_new_trunk(init, heads)
