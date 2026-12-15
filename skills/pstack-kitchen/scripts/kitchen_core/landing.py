@@ -441,11 +441,13 @@ def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
     if not unit.head:
         return ''
     root = unit.root
-    later = [
-        unit.at(commit)
-        for named in recorded_heads(store, brief)
-        if (commit := commit_of(root, named)) and commit != unit.head
-    ]
+    later = []
+    for named in recorded_heads(store, brief):
+        commit = commit_of(root, named)
+        if not commit:
+            return ''
+        if commit != unit.head:
+            later.append(unit.at(commit))
 
     def holds_later(held):
         return all(

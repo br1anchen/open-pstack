@@ -10486,6 +10486,22 @@ class CoreTests(unittest.TestCase):
                 },
                 events=reported(1000),
             ),
+            'a step after the report whose sha is gone and a clean landing verdict': world(
+                files={
+                    **clean,
+                    **landing('{c1}..{c3}'),
+                    'steps/001-x.tsv': '1\tdeadbeefcafe\t2000\t\tgone\n',
+                },
+                events=reported(1000),
+            ),
+            'a step after the report outside the landing range': world(
+                gitops=later,
+                files={
+                    **landing('{c1}..{c3}'),
+                    'steps/001-x.tsv': '1\t{later}\t2000\t\toutside\n',
+                },
+                events=reported(1000),
+            ),
             'a step with no report row to date it': world(
                 files={**clean, 'steps/001-x.tsv': '1\t{c3}\t500\t\tundated\n'},
             ),
@@ -10803,6 +10819,14 @@ class CoreTests(unittest.TestCase):
             'a step after the report whose sha is gone': (
                 2,
                 '(unit head: deadbeefcafe)',
+            ),
+            'a step after the report whose sha is gone and a clean landing verdict': (
+                2,
+                '(unit head: deadbeefcafe)',
+            ),
+            'a step after the report outside the landing range': (
+                2,
+                'unverified: unit 001',
             ),
             'a step with no report row to date it': (2, 'was recorded after it'),
             'a report rewritten after the step': (0, 'land-check: pass'),
