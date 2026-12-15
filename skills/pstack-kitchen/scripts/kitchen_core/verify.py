@@ -424,7 +424,7 @@ def scratch_path(ctx, store, scratch_id, head):
 def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
     """The verdict a gates-mode verification writes itself: every step passed its profiles' fast gates and the policy check."""
     text = (
-        f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base[:9]}..{head[:9]}\nverifier: gates\n\n'
+        f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base}..{head}\nverifier: gates\n\n'
         "## Findings\n\nnone\n\n## Evidence\n\nEvery step passed its profiles' fast gates and the policy check:\n\n```\n"
     )
     for u in allunits:

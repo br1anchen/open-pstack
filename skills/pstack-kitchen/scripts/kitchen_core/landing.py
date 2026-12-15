@@ -2,6 +2,7 @@
 
 A failing read inside land-check is an empty answer and the check goes on."""
 
+import copy
 import fnmatch
 import functools
 import glob
@@ -27,6 +28,7 @@ from pstack_core.variant import commit_of
 
 from . import kpy
 from .units import (
+    Cover,
     RecordedUnit,
     StackIndex,
     Verdict,
@@ -36,9 +38,11 @@ from .units import (
     inclusion,
     is_ancestor,
     patch_id,
+    recorded_heads,
     repo_root,
     unit_brief,
     unit_head,
+    verdict_cover,
     void_verdict,
 )
 
@@ -311,10 +315,11 @@ def accepted_units(store):
         yield review, seq, brief
 
 
-def clean_verdict_for(store, seq):
-    """The last well-formed clean, non-packet verdict whose units: line names the unit."""
-    found = ''
+def clean_cover(store, seq, indexes=None):
+    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds; with none that holds,
+    the newest clean one and its stale or unknown Cover; ('', Cover('none')) when no clean verdict names the unit."""
     pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
+    clean = []
     for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
         if not os.path.exists(f) or f.endswith('-packet.md'):
             continue
@@ -325,8 +330,21 @@ def clean_verdict_for(store, seq):
         if named:
             parsed = Verdict.parse(f)
             if parsed.status == 'clean' and not parsed.problem:
-                found = f
-    return found
+                clean.append(parsed)
+    newest = ('', Cover('none'))
+    for parsed in reversed(clean):
+        cover = verdict_cover(store, seq, parsed, indexes)
+        if cover.holds:
+            return parsed.path, cover
+        if not newest[0]:
+            newest = (parsed.path, cover)
+    return newest
+
+
+def clean_verdict_for(store, seq, indexes=None):
+    """The path of the newest clean verdict that names the unit and still covers it (`clean_cover`), '' when none does."""
+    path, cover = clean_cover(store, seq, indexes)
+    return path if cover.holds else ''
 
 
 def clean_landing_ranges(store, root, verdict, landing_verdict, say):
@@ -389,17 +407,22 @@ def fix_covers(store):
     return covers
 
 
-def verified_fix(store, seq, covers, links=1, seen=()):
-    """The seq of the fix with the clean verdict that covers unit seq, directly or through fixes of fixes within FIX_LINKS links. A cycle, a chain
-    longer than that and a last fix with no clean verdict give ''."""
+def verified_fix(store, seq, covers, links=1, seen=(), indexes=None):
+    """The seq of the fix with the clean verdict that covers unit seq, directly or through fixes of fixes within FIX_LINKS links. The verdict must
+    still cover the fix, and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A cycle, a chain
+    longer than that and a last fix with no such verdict give ''."""
     seen = (*seen, seq)
     for fix in covers.get(seq, ()):
         if fix in seen:
             continue
-        if clean_verdict_for(store, fix):
+        path = clean_verdict_for(store, fix, indexes)
+        if path and all(
+            verdict_cover(store, unit, Verdict.parse(path), indexes).holds
+            for unit in seen
+        ):
             return fix
         if links < FIX_LINKS:
-            deeper = verified_fix(store, fix, covers, links + 1, seen)
+            deeper = verified_fix(store, fix, covers, links + 1, seen, indexes)
             if deeper:
                 return deeper
     return ''
@@ -413,15 +436,32 @@ def commit_tree(root, rev):
 
 
 def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
-    """The path of the first clean landing verdict whose range holds the unit, or '' with the note for a unit the newest one does not match."""
+    """The path of the first clean landing verdict whose range holds the unit and every head the store recorded for it, or '' with the note for a
+    unit the newest one does not match."""
     unit = RecordedUnit(store, brief)
     if not unit.head:
         return ''
+    root = unit.root
+    later = []
+    for named in recorded_heads(store, brief):
+        commit = commit_of(root, named)
+        if commit and commit != unit.head:
+            moved = copy.copy(unit)
+            moved.head = commit
+            later.append(moved)
+
+    def holds_later(held):
+        return all(
+            inclusion(moved, held.index).covered
+            or commit_tree(root, moved.head) == commit_tree(root, held.head)
+            for moved in later
+        )
+
     newest = None
     for held in ranges:
         found = inclusion(unit, held.index)
         newest = newest or found
-        if found.covered:
+        if found.covered and holds_later(held):
             if found.sha:
                 say(
                     f'covered: unit {seq} (rebased as {found.sha[:9]}) by the clean landing verdict {held.path}\n'
@@ -433,7 +473,7 @@ def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
     # tree was verified, so only that one covers it.
     tree = commit_tree(unit.root, unit.head)
     for held in ranges:
-        if tree and tree == commit_tree(unit.root, held.head):
+        if tree and tree == commit_tree(unit.root, held.head) and holds_later(held):
             say(
                 f"covered: unit {seq} (its head's tree is the landing head {held.head[:9]}'s, rewritten) by the clean landing verdict {held.path}\n"
             )
@@ -600,9 +640,18 @@ def recovery_command(store, root, seq):
     )
 
 
-def unverified_line(store, root, seq, brief):
-    """The problem line for a unit nothing covers: what evidence of it is gone and how to prove it again, else that it has no clean verdict."""
+def unverified_line(store, root, seq, brief, cover=None):
+    """The problem line for a unit nothing covers: that its clean verdict is stale (the unit moved after it), what evidence of it is gone and how to
+    prove it again, else that it has no clean verdict. `cover` is the Cover of the unit's newest clean verdict, when it has one."""
     gone = missing_evidence(store, root, brief)
+    if cover is not None and cover.kind == 'stale' and not gone:
+        path = clean_cover(store, seq)[0]
+        return (
+            f'unverified: unit {seq}: clean verdict {path} proved {cover.proved[:9]}; unit head {cover.recorded[:9]} was recorded after it '
+            f'(kitchen.sh verify {store} {seq}, or verify --landing)\n'
+        )
+    if gone is None and cover is not None and cover.kind == 'unknown':
+        gone = ('verdict range head', cover.unresolved or 'none')
     if not gone:
         return f'unverified: unit {seq} has no clean verdict (kitchen.sh verify {store} {seq})\n'
     command, carried = recovery_command(store, root, seq)
@@ -670,6 +719,7 @@ def land_check(store, say=out):
         )
         ranges = clean_landing_ranges(store, root, verdict, landing_verdict, say)
     fixes = fix_covers(store)
+    indexes = {}
     for review, seq, brief in accepted_units(store):
         required = unit_engine(brief, engine)
         if required:
@@ -685,18 +735,19 @@ def land_check(store, say=out):
             say(
                 f'warning: unit {seq} touches {security}; {review} has no "security:" line saying how its change was reviewed for security\n'
             )
-        covering = clean_verdict_for(store, seq)
+        covering, cover = clean_cover(store, seq, indexes)
+        covering = covering if cover.holds else ''
         if not covering and ranges:
             covering = landing_range_covering(
                 store, seq, brief, ranges, landing_verdict, say
             )
         if not covering:
-            fix = verified_fix(store, seq, fixes)
+            fix = verified_fix(store, seq, fixes, indexes=indexes)
             if fix:
                 say(f'covered: unit {seq} by its verified fix, unit {fix}\n')
                 covering = fix
         if not covering:
-            problems.append(unverified_line(store, repo_root(store), seq, brief))
+            problems.append(unverified_line(store, repo_root(store), seq, brief, cover))
             say(problems[-1])
     say_landing_verification(
         store, root, verdict, landing_verdict, verdict_base_rev, verdict_head_rev, say

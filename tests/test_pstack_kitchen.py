@@ -8843,9 +8843,8 @@ esac
         self.dispatch(first)
         self.write('src/util.py', 'X = 5\n')
         self.write('tests/test_app.py', 'x = 5\n')
-        self.commit('first')
         (self.store / 'reports' / first.name).write_text(
-            '# Report\n\nstatus: partial\nhead: x\n'
+            f'# Report\n\nstatus: partial\nhead: {self.commit("first")}\n'
         )
         fix = self.brief('002', 'util-fix', ['src/**', 'tests/**'], playbook='bug-fix')
         self.dispatch(fix)
@@ -10526,6 +10525,7 @@ esac
         plan.parent.mkdir(exist_ok=True)
         plan.write_text(self.PLAN_VERIFICATION if plan_text is None else plan_text)
         (self.store / 'reviews/900-demo.md').write_text('verdict: agreed\n')
+        heads = {}
         for seq, slug, goal, acceptance in units:
             b = self.brief(
                 seq,
@@ -10552,11 +10552,12 @@ esac
             self.dispatch(b)
             self.write(f'src/mod{seq}.py', f'X = {seq}\n')
             self.write(f'tests/test_mod{seq}.py', f'x = {seq}\n')
-            self.done(b, self.commit(slug))
+            heads[seq] = self.commit(slug)
+            self.done(b, heads[seq])
         for seq, status in [(seq, 'clean') for seq in verified] + list(statuses):
             (self.store / 'verdicts').mkdir(exist_ok=True)
             (self.store / f'verdicts/{seq}-v1.md').write_text(
-                f'# Verdict\n\nstatus: {status}\nunits: {seq}\n\n## Evidence\n\n```\n$ true\n```\n'
+                f'# Verdict\n\nstatus: {status}\nunits: {seq}\nrange: {init}..{heads[seq]}\n\n## Evidence\n\n```\n$ true\n```\n'
             )
         for name, text in reviews:
             (self.store / f'reviews/{name}.md').write_text(text)
@@ -12380,10 +12381,10 @@ esac
         self.assertIn("note: unit 001's recorded base", out)
         self.assertIn(f'measuring from {landed[:9]}', out)
         verdict = (self.store / 'verdicts/001-docs-v1.md').read_text()
-        self.assertIn(f'range: {landed[:9]}..{head[:9]}', verdict)
+        self.assertIn(f'range: {landed}..{head}', verdict)
         out = self.run_sh('verify', str(self.store), '001', '--base', init)
         self.assertIn(
-            f'range: {init[:9]}..{head[:9]}',
+            f'range: {init}..{head}',
             (self.store / 'verdicts/001-docs-v2.md').read_text(),
         )
 

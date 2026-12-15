@@ -4,12 +4,14 @@
 A failing git command is an empty answer and the function goes on; a git result is read for what it prints. A git stderr that is not dropped
 (quiet) stays on stderr."""
 
+import copy
 import glob
 import os
 import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 
 from pstack_core import git
 from pstack_core.errors import (
@@ -314,35 +316,43 @@ def inclusion(unit, index):
     return rebased_in(unit, index)
 
 
+def stack_index(root, head, indexes=None):
+    """The StackIndex of trunk's merge-base with head up to head; `indexes`, when given, keeps it by head for the caller's one pass."""
+    if indexes is not None and (root, head) in indexes:
+        return indexes[root, head]
+    trunk = trunk_ref(root) or ''
+    base = git.run(root, 'merge-base', trunk, head, quiet=True).stdout.rstrip('\n')
+    index = StackIndex.build(root, base, head)
+    if indexes is not None:
+        indexes[root, head] = index
+    return index
+
+
+def carried(unit, head, indexes=None):
+    """Whether the unit's head is in `head`: 'direct' when it is an ancestor, else what `rebased_in` says of the unit against head's stack."""
+    if is_ancestor(unit.root, unit.head, head):
+        return Inclusion('direct')
+    return rebased_in(unit, stack_index(unit.root, head, indexes))
+
+
 def heads_in(store, head, units):
     """unit_heads_in: every unit this verification names must be in the head it checks out, the last unit's. A unit is judged at its head, or for
     a covered unit with none, at its last recorded step; one with no usable head passes with a note. Notes go to stderr; a unit that is not in
     the head ends the command with exit 2."""
     last = units[-1]
-    root = repo_root(store)
     for unit in units:
         if unit == last:
             continue
-        brief = unit_brief(store, unit)
-        uhead = unit_head(store, brief)
+        recorded = RecordedUnit(store, unit_brief(store, unit))
+        uhead = recorded.head
         if not uhead:
             sys.stderr.write(
                 f'note: unit {unit} has no usable head; its inclusion was not checked\n'
             )
             continue
-        if is_ancestor(root, uhead, head):
+        found = carried(recorded, head)
+        if found.kind == 'direct':
             continue
-        trunk = trunk_ref(root) or ''
-        found = rebased_in(
-            RecordedUnit(store, brief),
-            StackIndex.build(
-                root,
-                git.run(root, 'merge-base', trunk, head, quiet=True).stdout.rstrip(
-                    '\n'
-                ),
-                head,
-            ),
-        )
         if found.kind == 'rebased':
             sys.stderr.write(
                 f"note: unit {unit}'s head is not in {head[:9]}; its commits match by patch-id (rebased as {found.sha[:9]})\n"
@@ -355,6 +365,74 @@ def heads_in(store, head, units):
             raise HeadNotCarried(
                 f"unit {unit}'s head {uhead[:9]} is not in the checked-out head {head[:9]} (unit {last}); name the unit that carries all the others last"
             )
+
+
+@dataclass(frozen=True)
+class Cover:
+    """Whether a clean verdict still covers a unit: kind 'holds', 'stale' (`proved`, the head the verdict proved, is not where `recorded`, a head the
+    store recorded for the unit afterwards, is) or 'unknown' (`unresolved` names a head that does not resolve here, or is missing)."""
+
+    kind: str
+    proved: str = ''
+    recorded: str = ''
+    unresolved: str = ''
+
+    @property
+    def holds(self):
+        return self.kind == 'holds'
+
+
+def same_head(a, b):
+    """Whether two names are one commit by their text: equal, or one the abbreviation of the other (7 or more characters)."""
+    return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
+
+
+def recorded_heads(store, brief):
+    """The heads the store records for a unit, as named: its report's head:, and its last step's sha when that step came after the report (the
+    report's head is an ancestor of it) or either name does not resolve. A step sha the report's head holds, or that sits beside it (an amended step
+    leaves an orphan the report's head replaced), is left out: the report decides then."""
+    report = expected_report(store, brief)
+    named = header_field(report, 'head') if os.path.isfile(report) else ''
+    last = StepLog(store, brief).last()
+    step = last.sha if last else ''
+    heads = [h for h in (named,) if h]
+    if step and not (named and same_head(step, named)):
+        root = repo_root(store)
+        a, b = commit_of(root, step), commit_of(root, named) if named else ''
+        if not (a and b) or (a != b and is_ancestor(root, b, a)):
+            heads.append(step)
+    return heads
+
+
+def verdict_cover(store, seq, verdict, indexes=None):
+    """The Cover of a clean verdict for unit seq: it holds while every head the store recorded for the unit is in the head the verdict proved (its
+    range head), by ancestry or by patch-id as `heads_in` judges; a unit with no recorded head has nothing past the verdict."""
+    try:
+        brief = unit_brief(store, seq)
+    except NoBrief:
+        return Cover('unknown', unresolved=seq)
+    heads = recorded_heads(store, brief)
+    if not heads:
+        return Cover('holds')
+    proved = verdict.refs()[1]
+    if not proved:
+        return Cover('unknown', unresolved='range head')
+    if all(same_head(h, proved) for h in heads):
+        return Cover('holds')
+    root = repo_root(store)
+    proved_commit = commit_of(root, proved)
+    if not proved_commit:
+        return Cover('unknown', proved=proved, unresolved=proved)
+    unit = RecordedUnit(store, brief)
+    for named in heads:
+        commit = commit_of(root, named)
+        if not commit:
+            return Cover('unknown', proved=proved_commit, unresolved=named)
+        moved = copy.copy(unit)
+        moved.head = commit
+        if carried(moved, proved_commit, indexes).kind not in ('direct', 'rebased'):
+            return Cover('stale', proved=proved_commit, recorded=commit)
+    return Cover('holds')
 
 
 # The outcomes a packet keeps when its verification closed with no verdict (verify_state.set_outcome).

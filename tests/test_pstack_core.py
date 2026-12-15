@@ -5657,8 +5657,14 @@ class CoreTests(unittest.TestCase):
         from kitchen_core import landing
 
         covers = {'001': ['002'], '002': ['003', '005'], '003': ['001', '004']}
-        with mock.patch.object(
-            landing, 'clean_verdict_for', lambda store, seq: seq in {'004', '005'}
+        clean = lambda store, seq, indexes=None: (
+            '/st/verdicts/x.md' if seq in {'004', '005'} else ''
+        )
+        holds = lambda *args: landing.Cover('holds')
+        with (
+            mock.patch.object(landing, 'clean_verdict_for', clean),
+            mock.patch.object(landing, 'verdict_cover', holds),
+            mock.patch.object(landing.Verdict, 'parse', lambda path: path),
         ):
             self.assertEqual(landing.verified_fix('/st', '001', covers), '004')
 
@@ -5931,7 +5937,7 @@ class CoreTests(unittest.TestCase):
             f'verdict: {verdict}\nstatus: clean (gates only; mode gates)\n',
         )
         self.assertIn(
-            'status: clean\nunits: 001\nrange: aaaaaaaaa..bbbbbbbbb\nverifier: gates\n',
+            f'status: clean\nunits: 001\nrange: {"a" * 40}..{"b" * 40}\nverifier: gates\n',
             verdict.read_text(),
         )
         self.assertIn('10\t001-x\tabc\tpass\tdocs\n```\n', verdict.read_text())
@@ -10080,7 +10086,7 @@ class CoreTests(unittest.TestCase):
     def formal_land(self, label, ops=FORMAL_LAND_STACK, manifest=True, **extra):
         """A world whose one accepted unit is verified and whose stack edits a formal property's covered file, and the commands to drive it: `(land, formal, repo, env, st)`."""
         clean = {
-            'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n'
+            'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1}..{c2}\n\n## Evidence\n\n```\n$ true\n```\n'
         }
         spec = self.land_world(
             files={**clean, **extra.pop('files', {})},
@@ -10235,7 +10241,7 @@ class CoreTests(unittest.TestCase):
     def test_land_check_behaviour(self):
         world, verdict = self.land_world, self.lc_verdict
         clean = {
-            'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n'
+            'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1}..{c2}\n\n## Evidence\n\n```\n$ true\n```\n'
         }
         landing = lambda rng, **kw: {'verdicts/landing-v1.md': verdict(rng, **kw)}
         stack = [
@@ -10284,14 +10290,110 @@ class CoreTests(unittest.TestCase):
             review_engine=True,
             gitops=ops,
             pair={'heads': {'001-x': '{b0}'}, **(pair or {})},
-            files={**skipped, **clean, **(files or {})},
+            files={
+                **skipped,
+                'verdicts/001-x-v1.md': clean['verdicts/001-x-v1.md'].replace(
+                    '{c1}..{c2}', '{b0}..{h}'
+                ),
+                **(files or {}),
+            },
         )
         toml_manifests = self.KITCHEN_TOML.replace(
             'paths = ["contracts/**"]\n',
             'paths = ["contracts/**"]\nmanifests = ["requirements.txt"]\n',
         )
+        later = [('write', 'later.txt', 'L\n'), ('commit', 'later')]
+        fix_files = {
+            'briefs/002-fix.md': '# B\n\nplaybook: bug-fix\ncommit: yes\n\n## Context\n\n- verdict: {st}/verdicts/001-x-v1.md\n- original brief: {st}/briefs/001-x.md\n',
+            'verdicts/001-x-v1.md': '# V\n\nstatus: reject\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n',
+            'verdicts/002-fix-v1.md': '# V\n\nstatus: clean\nunits: 002\nrange: {c1}..{c3}\n\n## Evidence\n\n```\n$ true\n```\n',
+            'reports/002-fix.md': '# R\n\nstatus: done\nhead: {c3}\n',
+        }
         gap = 'skipped is only for a deletion-only range'
         cases = {
+            'a unit stepped after its clean verdict': world(
+                files={**clean, 'reports/001-x.md': '# R\n\nstatus: done\nhead: {c3}\n'}
+            ),
+            'a unit moved after its clean verdict and covered by a landing verdict': world(
+                files={
+                    **clean,
+                    **landing('{c1}..{c3}'),
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {c3}\n',
+                }
+            ),
+            'a step recorded after the report': world(
+                files={**clean, 'steps/001-x.tsv': '1\t{c3}\t1\t\tlater\n'}
+            ),
+            'an amended step sha beside the report head': world(
+                gitops=[
+                    ('git', 'checkout', '-q', '-b', 'side', '{c1}'),
+                    ('write', 'amend.txt', 'A\n'),
+                    ('commit', 'amended'),
+                    ('git', 'checkout', '-q', 'main'),
+                ],
+                files={
+                    'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1}..{c2}\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'steps/001-x.tsv': '1\t{amended}\t1\t\tamended\n',
+                },
+            ),
+            'a nine character range head': world(
+                files={
+                    'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1s}..{c2s}\n\n## Evidence\n\n```\n$ true\n```\n'
+                }
+            ),
+            'a batch verdict where one unit moved': world(
+                files={
+                    'briefs/002-y.md': self.LC_BRIEF,
+                    'reports/002-y.md': '# R\n\nstatus: done\nhead: {c2}\n',
+                    'reviews/002-y.md': '# R\n\nverdict: accept\n',
+                    'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001 002\nrange: {c1}..{c2}\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {c3}\n',
+                }
+            ),
+            'a verdict whose range head does not resolve': world(
+                files={
+                    'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1}..deadbeef0\n\n## Evidence\n\n```\n$ true\n```\n'
+                }
+            ),
+            'a fix verified over the unit at its head': world(
+                gitops=later,
+                files={
+                    **fix_files,
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {c2}\n',
+                },
+            ),
+            'a unit stepped after its fix was verified': world(
+                gitops=later,
+                files={
+                    **fix_files,
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {later}\n',
+                },
+            ),
+            'a fix whose branch does not hold the unit head': world(
+                gitops=[
+                    ('git', 'checkout', '-q', '-b', 'side', '{c1}'),
+                    ('write', 'side.txt', 'S\n'),
+                    ('commit', 'sidefix'),
+                    ('git', 'checkout', '-q', 'main'),
+                ],
+                files={
+                    **fix_files,
+                    'verdicts/002-fix-v1.md': '# V\n\nstatus: clean\nunits: 002\nrange: {c1}..{sidefix}\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'reports/002-fix.md': '# R\n\nstatus: done\nhead: {sidefix}\n',
+                },
+            ),
+            'a middle fix stepped after the last fix was verified': world(
+                gitops=later,
+                files={
+                    **fix_files,
+                    'briefs/003-fix2.md': '# B\n\nplaybook: bug-fix\ncommit: yes\n\n## Context\n\n- verdict: {st}/verdicts/002-fix-v1.md\n- original brief: {st}/briefs/002-fix.md\n',
+                    'verdicts/002-fix-v1.md': '# V\n\nstatus: reject\nunits: 002\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'reports/002-fix.md': '# R\n\nstatus: done\nhead: {later}\n',
+                    'reports/003-fix2.md': '# R\n\nstatus: done\nhead: {c3}\n',
+                    'verdicts/003-fix2-v1.md': '# V\n\nstatus: clean\nunits: 003\nrange: {c1}..{c3}\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {c2}\n',
+                },
+            ),
             'a verified unit passes': world(files=clean),
             'an unverified unit': world(),
             'a unit covered by the landing verdict': world(files=landing('{c1}..{c3}')),
@@ -10496,6 +10598,35 @@ class CoreTests(unittest.TestCase):
             'two arguments': dict(args=['land-check', '{st}', 'x']),
         }
         expect = {
+            'a unit stepped after its clean verdict': (2, 'was recorded after it'),
+            'a unit moved after its clean verdict and covered by a landing verdict': (
+                0,
+                'covered: unit 001 by the clean landing verdict',
+            ),
+            'a step recorded after the report': (2, 'was recorded after it'),
+            'an amended step sha beside the report head': (0, 'land-check: pass'),
+            'a nine character range head': (0, 'land-check: pass'),
+            'a batch verdict where one unit moved': (
+                2,
+                'unverified: unit 001: clean verdict',
+            ),
+            'a verdict whose range head does not resolve': (
+                2,
+                'verdict range head: deadbeef0',
+            ),
+            'a fix verified over the unit at its head': (
+                0,
+                'covered: unit 001 by its verified fix, unit 002',
+            ),
+            'a unit stepped after its fix was verified': (2, 'unverified: unit 001'),
+            'a fix whose branch does not hold the unit head': (
+                2,
+                'unverified: unit 001',
+            ),
+            'a middle fix stepped after the last fix was verified': (
+                2,
+                'unverified: unit 001',
+            ),
             'a verified unit passes': (0, 'land-check: pass (review engine: none)'),
             'an unverified unit': (2, 'unverified: unit 001 has no clean verdict'),
             'a unit covered by the landing verdict': (
