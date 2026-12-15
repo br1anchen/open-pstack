@@ -2194,7 +2194,7 @@ class CoreTests(unittest.TestCase):
             (fake / rel).write_text(text)
         (st / 'events.tsv').write_text(
             '2026-01-01T00:00:00Z\t1\tmaster\tinit\t-\tbefore\n'
-            + spec.get('events', '')
+            + fill(spec.get('events', ''))
         )
         if spec.get(
             'live_wait',
@@ -5700,7 +5700,7 @@ class CoreTests(unittest.TestCase):
         )
         self.assertIn('unit 007 has no brief', line)
 
-    def test_a_report_is_dated_by_its_newest_done_row_and_nothing_else(self):
+    def test_a_report_is_dated_by_the_first_passing_finish_at_its_head(self):
         sys.path.insert(0, str(root / 'skills/pstack-kitchen/scripts'))
         try:
             import variant as kitchen_variant
@@ -5710,7 +5710,11 @@ class CoreTests(unittest.TestCase):
         from kitchen_core import units
 
         store = self.path / 'st'
-        store.mkdir()
+        (store / 'reports').mkdir(parents=True)
+        for name, head in (('001-x', 'abcdef0123456789'), ('002-y', 'fedcba9876')):
+            (store / 'reports' / f'{name}.md').write_text(
+                f'# R\n\nstatus: done\nhead: {head}\n'
+            )
 
         def row(epoch, event, unit, detail):
             return (
@@ -5719,14 +5723,17 @@ class CoreTests(unittest.TestCase):
 
         (store / 'events.tsv').write_text(
             row(100, 'report', '001-x', 'done')
-            + row(300, 'report', '001-x', 'done')
-            + row(200, 'report', '001-x', 'blocked')
-            + row(900, 'report', '002-y', 'done')
-            + row(950, 'send-verify', '001-x', 'claude:001')
+            + row(300, 'finish-verify-pass', '001-x', 'abcdef012')
+            + row(200, 'finish-verify-pass', '001-x', '999999999')
+            + row(400, 'finish-verify-pass', '001-x', 'abcdef012')
+            + row(500, 'report', '001-x', 'done')
+            + row(900, 'finish-verify-fail', '002-y', 'fedcba987')
+            + row(950, 'finish-verify-pass', '002-y', 'fedcba987')
+            + row(960, 'finish-verify-pass', '003-z', 'abcdef012')
         )
         when = lambda brief: units.report_time(str(store), brief)
         self.assertEqual(when('001-x'), 300)
-        self.assertEqual(when('002-y'), 900)
+        self.assertEqual(when('002-y'), 950)
         self.assertIsNone(when('003-z'))
 
     def test_a_fix_brief_takes_the_last_briefs_sections_or_the_units_scopes_and_the_findings_for_a_landing_verdict(
@@ -10364,11 +10371,12 @@ class CoreTests(unittest.TestCase):
             'paths = ["contracts/**"]\nmanifests = ["requirements.txt"]\n',
         )
         later = [('write', 'later.txt', 'L\n'), ('commit', 'later')]
-        # A step counts against a verdict when it was recorded after the unit's done report row; the events file says when that was.
-        reported = lambda *epochs: ''.join(
-            f'2026-01-01T00:00:00Z\t{e}\tsidekick\treport\t001-x\tdone\n'
+        # A step counts against a verdict when it was recorded after the first passing finish at the report's head; the events file says when that was.
+        reported = lambda *epochs, head='{c2}': ''.join(
+            f'2026-01-01T00:00:00Z\t{e}\tsidekick\tfinish-verify-pass\t001-x\t{head}\n'
             for e in epochs
         )
+        repeat = '2026-01-01T00:00:00Z\t3000\tsidekick\treport\t001-x\tdone\n'
         amend = [
             ('git', 'checkout', '-q', '-b', 'side', '{c1}'),
             ('write', 'amend.txt', 'A\n'),
@@ -10417,6 +10425,7 @@ class CoreTests(unittest.TestCase):
             ),
             'an amend before the report that the report head names': world(
                 gitops=amend,
+                events=reported(1000, head='{amended}'),
                 files={
                     'verdicts/001-x-v1.md': clean['verdicts/001-x-v1.md'].replace(
                         '{c2}', '{amended}'
@@ -10424,7 +10433,6 @@ class CoreTests(unittest.TestCase):
                     'reports/001-x.md': '# R\n\nstatus: done\nhead: {amended}\n',
                     'steps/001-x.tsv': '1\t{c2}\t500\t\tbefore the amend\n',
                 },
-                events=reported(1000),
             ),
             'an orphan step sha before the report': world(
                 files={
@@ -10444,9 +10452,27 @@ class CoreTests(unittest.TestCase):
                 files={**clean, 'steps/001-x.tsv': '1\t{c3}\t500\t\tundated\n'},
             ),
             'a report rewritten after the step': world(
+                gitops=amend,
+                files={
+                    'verdicts/001-x-v1.md': clean['verdicts/001-x-v1.md'].replace(
+                        '{c2}', '{amended}'
+                    ),
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {amended}\n',
+                    'steps/001-x.tsv': '1\t{c3}\t2000\t\tbefore the rewrite\n',
+                },
+                events=reported(1000) + reported(3000, head='{amended}'),
+            ),
+            'a repeat report row after the step': world(
                 files={
                     **clean,
-                    'steps/001-x.tsv': '1\t{c3}\t2000\t\tbefore the rewrite\n',
+                    'steps/001-x.tsv': '1\t{c3}\t2000\t\tafter the first finish\n',
+                },
+                events=reported(1000) + repeat,
+            ),
+            'a repeat finish at the same head after the step': world(
+                files={
+                    **clean,
+                    'steps/001-x.tsv': '1\t{c3}\t2000\t\tafter the first finish\n',
                 },
                 events=reported(1000, 3000),
             ),
@@ -10742,6 +10768,11 @@ class CoreTests(unittest.TestCase):
             ),
             'a step with no report row to date it': (2, 'was recorded after it'),
             'a report rewritten after the step': (0, 'land-check: pass'),
+            'a repeat report row after the step': (2, 'was recorded after it'),
+            'a repeat finish at the same head after the step': (
+                2,
+                'was recorded after it',
+            ),
             'a nine character range head': (0, 'land-check: pass'),
             'a batch verdict where one unit moved': (
                 2,
