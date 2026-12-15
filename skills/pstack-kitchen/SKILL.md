@@ -656,7 +656,8 @@ its children may do beyond these shared rules.
    proves the stack tip with a fresh verifier, and its clean verdict covers
    the last units that were not verified on their own (review them against it,
    then run land-check). A unit verdict covers a unit only while the heads the
-   store recorded for it (report head, last step) are inside the head it
+   store recorded for it (the report's head, and the last step when it was
+   recorded after that report) are inside the head it
    proved; a unit stepped after its verdict needs `verify` again or `verify
    --landing`, and a commit made with no step and no report rewrite is not
    seen. land-check covers a unit rebased into the stack by

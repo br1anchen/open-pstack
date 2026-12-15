@@ -7,9 +7,13 @@ The detail behind step 8 of [master.md](master.md).
    `revise` refuses it; read it before a fix brief.
    A clean verdict covers a unit only while every head the store recorded for
    it is inside the head the verdict proved: the report's `head:`, and the
-   last step when it was recorded after the verdict's verification started
-   (its `send-verify` row in events.tsv, else the packet's or the verdict's
-   file time). A step recorded before that never counts, whatever its sha.
+   last step when it was recorded after that report (the newest `report` row
+   for the brief with detail `done` in events.tsv; with no such row, or a step
+   with no time, the step counts). The verifier proves the report's head, so a
+   step recorded after the report is one it did not see, whether it came before
+   or after the verification started. A step recorded before the report never
+   counts, whatever its sha: the report's head replaced it. No file time
+   decides it.
    A unit stepped after it, an amend recorded with `step` included, fails
    land-check with `clean verdict <file> proved <head>; unit head <head> was
    recorded after it`: verify it again, or run `verify --landing`, which folds
