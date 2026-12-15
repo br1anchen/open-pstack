@@ -5700,6 +5700,34 @@ class CoreTests(unittest.TestCase):
         )
         self.assertIn('unit 007 has no brief', line)
 
+    def test_a_unit_with_no_clean_verdict_gets_the_no_clean_verdict_line_from_its_none_cover(
+        self,
+    ):
+        sys.path.insert(0, str(root / 'skills/pstack-kitchen/scripts'))
+        try:
+            import variant as kitchen_variant
+        finally:
+            sys.path.pop(0)
+        kitchen_variant.load_kitchen_core()
+        from kitchen_core import landing, units
+
+        store = self.path / 'st'
+        (store / 'briefs').mkdir(parents=True)
+        (store / 'briefs' / '007-x.md').write_text('# B\n')
+        (store / 'pair.json').write_text('{"git_root": "%s"}' % self.path)
+        line = landing.unverified_line(
+            str(store),
+            str(self.path),
+            '007',
+            str(store / 'briefs' / '007-x.md'),
+            units.Cover('none'),
+            '',
+        )
+        self.assertEqual(
+            line,
+            f'unverified: unit 007 has no clean verdict (kitchen.sh verify {store} 007)\n',
+        )
+
     def test_a_report_is_dated_by_the_first_passing_finish_at_its_head(self):
         sys.path.insert(0, str(root / 'skills/pstack-kitchen/scripts'))
         try:
