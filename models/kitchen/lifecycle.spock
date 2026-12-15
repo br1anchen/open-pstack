@@ -30,9 +30,8 @@
 //                    (each reports `ok`, its violation found): fix_without_reject and
 //                    no_tree_match no_land_without_cover, cover_ignores_head stale_never_approves,
 //                    fix_cover_ignores_head fix_on_current_head, claim_no_cas one_closer, record_discarded discarded_never_evidence,
-//                    take_keeps_old one_master.
-//   the question     aba_question (discarded_never_evidence) drops an assumption (RETURN_DURING_RUN)
-//                    and asks: `ok` is the answer (the trace is found), a trace of what the code allows.
+//                    take_keeps_old one_master, and end_head_only discarded_never_evidence (the
+//                    end-head rule, REFLOG_WITNESS false: the A -> B -> A trace).
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -64,10 +63,15 @@
 // stays looser than the code in one place: it never refuses a cover the code refuses for a step recorded
 // before the verification started.
 //
-// Assumed, not a code guard: REFLOG_WITNESS false means no step during a run of the gates or
-// of the Verify commands returns the unit's head to the one the run started on (`gates_at`,
-// `verify_at`), because `checkout_moved` compares the head the run ended on with the one it
-// started on and nothing in between. `aba_question` sets it true.
+// REFLOG_WITNESS is a premise of the code (variant.py `checkout_moved`), not a guard the model proves: a
+// run of the gates or of the Verify commands counts as moved when any step happened during it
+// (`gates_moved`, `verify_moved`), which the code reads from HEAD's reflog at the run's start and end,
+// including a step that returns the head to the one the run started on (A -> B -> A). False is the
+// end-head rule, which compares only the head the run started on with the one it ended on
+// (`gates_same`, `verify_same`); `end_head_only` shows it breaks discarded_never_evidence.
+// Stated limits: a tracked file changed and restored during a run with no HEAD update is not seen (the
+// model has no tree content apart from the head), and a repo with no HEAD reflog falls back to the
+// end-head rule, which is the behaviour of `end_head_only`.
 //
 // Left out: more than one verdict file per unit (a new verdict replaces the proved commit; voiding
 // one voids the unit's cover), a malformed verdict (never recorded as evidence), a fix chain longer
@@ -856,10 +860,6 @@ model end_head_only {
     const REFLOG_WITNESS = false;
     invariants = [State::discarded_never_evidence];
     expect = invariant(State::discarded_never_evidence);
-}
-
-model aba_question {
-    ..end_head_only;
 }
 
 // Every size at once, by `spock prove`: the targets that need no head bookkeeping. The mutant
