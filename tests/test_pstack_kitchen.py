@@ -25125,12 +25125,14 @@ class ConformanceWorld:
         path = (
             self.store / 'verdicts' / f'{self.name[unit]}-v{self.counter[unit]:03d}.md'
         )
-        self.write_verdict(path, status, self.seq[unit], span)
+        # The verification's start, one tick per verdict, so the order the code reads is the order of the trace.
+        self.write_verdict(path, status, self.seq[unit], span, started=self.tick())
         self.newest[unit, status] = path
         return path
 
-    def write_verdict(self, path, status, units, span=''):
+    def write_verdict(self, path, status, units, span='', started=None):
         rng = f'range: {span}\n' if span else ''
+        rng += f'started: {started}\n' if started else ''
         path.write_text(
             f'# Verdict\n\nstatus: {status}\nunits: {units}\n{rng}\n## Evidence\n\n```\n$ true\n```\n'
         )
@@ -25379,11 +25381,12 @@ class KitchenConformanceTests(unittest.TestCase):
     def test_kitchen_conformance_replays_trace_001(self):
         self.replay('trace-001')
 
-    # Line 24 of trace-002: the model's `void` removes the unit's proved commit, and a new verdict replaces it (the model keeps one
-    # proved commit per unit). land-check reads every clean verdict file of the unit, so an earlier clean verdict of u1 that still holds
-    # covers it by its own route after the newer one is void; the model says the landing verdict covers it (a finding of brief 047).
+    # The model's `void` removes the unit's proved commit, and a new verdict replaces it (the model keeps one proved commit per unit).
+    # land-check reads every clean verdict file of the unit, so an earlier clean verdict that still holds covers it by its own route after
+    # the newer one is void, where the model says the landing verdict covers it (a finding of brief 047, trace-002 line 24 then). The
+    # regenerated traces (brief 052) reach no such state, so no trace names a known divergence now.
     def test_kitchen_conformance_replays_trace_002(self):
-        self.replay('trace-002', known={24: 'expected a landing line, got []'})
+        self.replay('trace-002')
 
     def test_kitchen_conformance_replays_trace_003(self):
         self.replay('trace-003')
@@ -25453,9 +25456,9 @@ class KitchenConformanceTests(unittest.TestCase):
         ):
             world.draft_reject({'action': 'draft_reject_fix', 'args': ['u2', 'u1']})
 
-    def test_kitchen_conformance_a_known_divergence_with_another_problem_fails(self):
-        with self.assertRaises(AssertionError):
-            self.replay('trace-002', known={24: 'expected an unverified line'})
+    def test_kitchen_conformance_a_known_divergence_that_is_gone_fails(self):
+        with self.assertRaisesRegex(AssertionError, 'a known divergence is gone'):
+            self.replay('trace-002', known={24: 'expected a landing line, got []'})
 
     def test_kitchen_conformance_an_action_with_no_row_fails_by_name(self):
         with self.assertRaisesRegex(ConformanceError, 'action frobnicate has no row'):
