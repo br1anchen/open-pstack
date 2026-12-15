@@ -128,8 +128,7 @@ class OwnFailureTests(unittest.TestCase):
             ('spock not on PATH', ['SPEC', 'one', 'ONE'], None, False, 64),
             ('spock killed by a signal', ['SPEC', 'one', 'ONE'], 'kill', True, 64),
             ('a proof', ['SPEC', 'one', 'ONE'], 0, True, 0),
-            ('a vacuous proof', ['SPEC', 'one', 'ONE'], 10, True, 10),
-            ('a failed proof', ['SPEC', 'one', 'ONE'], 12, True, 12),
+            ('an unexpected answer', ['SPEC', 'one', 'ONE'], 1, True, 1),
             ('a timeout', ['SPEC', 'one', 'ONE'], 15, True, 15),
             ('a spec error', ['SPEC', 'one', 'ONE'], 150, True, 150),
         ]
@@ -144,8 +143,8 @@ class OwnFailureTests(unittest.TestCase):
                 self.assertEqual(code, want)
 
     def test_one_flip_reaches_spock_and_its_output_comes_back(self):
-        code, output, log = run_mutant(['SPEC', 'one', 'ONE'], spock_exit=12)
-        self.assertEqual(code, 12)
+        code, output, log = run_mutant(['SPEC', 'one', 'ONE'], spock_exit=1)
+        self.assertEqual(code, 1)
         self.assertIn('fake spock output', output)
         first, _, spec = log.partition('\n')
         self.assertRegex(first, r'^prove --no-cache --model one .*spec\.spock$')

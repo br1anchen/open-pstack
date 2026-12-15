@@ -20,13 +20,14 @@
 //                    generation_down_only_by_abort. The fix clause needs `builds_on` and the head
 //                    bookkeeping, which `unbounded` leaves out so its proof stays small.
 //   the controls     each flips one premise of `fixed` and checks the one invariant it breaks
-//                    (exit 12): fix_without_reject and no_tree_match no_land_without_cover,
+//                    (each reports `ok`, its violation found): fix_without_reject and
+//                    no_tree_match no_land_without_cover,
 //                    claim_no_cas one_closer, record_discarded discarded_never_evidence,
 //                    take_keeps_old one_master.
 //   the questions    stale_question (stale_never_approves), stale_fix_question
 //                    (fix_on_current_head) and aba_question (discarded_never_evidence) drop an
-//                    assumption (STEP_AFTER_VERDICT, RETURN_DURING_RUN) and ask: exit 12 is the
-//                    answer, a trace of what the code allows.
+//                    assumption (STEP_AFTER_VERDICT, RETURN_DURING_RUN) and ask: `ok` is the
+//                    answer (the trace is found), a trace of what the code allows.
 // The fix clauses rest on an assumption (STEP_AFTER_VERDICT false) that `fixed` and the proofs
 // make and the questions drop.
 //
@@ -771,7 +772,7 @@ model take_keeps_old {
 // Can a step move the head of a unit that already holds or has held a verdict? Nothing in the code
 // says no (step.py `step` reads no verdict, `clean_verdict_for` compares no head, and `fix_covers`
 // and `verified_fix` compare none either), so this model allows it and asks target 3. `spock
-// check` exiting 12 puts the trace in the report as a finding.
+// check` reporting `ok` with its trace puts the trace in the report as a finding.
 model stale_question {
     ..fixed;
     const STEP_AFTER_VERDICT = true;
@@ -792,7 +793,7 @@ model stale_fix_question {
 // Can a step during a run return the head to the run's start head? step.py `checkout_moved`
 // compares only the HEAD a run ended on with the one it started on, so a run started at A that
 // sees A -> B -> A ends unmoved and records a result for a checkout that moved. This model allows
-// it and asks target 2; `spock check` exiting 12 puts the trace in the report as a finding.
+// it and asks target 2; `spock check` reporting `ok` with its trace puts the trace in the report as a finding.
 model aba_question {
     ..fixed;
     const RETURN_DURING_RUN = true;

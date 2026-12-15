@@ -6,7 +6,8 @@
 The spec marks the flip on one line of the model's block with `// flip: <FLIP>`; that line
 holds one `= false;`, which becomes `= true;` in a temporary copy. The copy is proved with
 `spock prove --no-cache --model <model>`, and spock's output and exit code come back as they
-are (0 proved, 10 vacuous, 12 failed, 15 timeout, 150 error). Exit 64 is this tool's own
+are, as `spock prove` grades them against the model's expectation (0 as expected, 1 an unexpected
+answer, 15 incomplete, 150 error; suite/mod.rs `exit_code` in spock 0.18.0). Exit 64 is this tool's own
 failure, which no spock exit reads as: the wrong arguments, a flip marker found other than
 once in the model's block, a marked line without exactly one `= false;`, spock not on PATH,
 or a spawn that gave no exit status.
