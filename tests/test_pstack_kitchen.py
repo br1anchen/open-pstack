@@ -24728,7 +24728,11 @@ CONFORMANCE_TABLE = {
         'chain whose tree is the original and whose patch differs); a repeated rewrite adds nothing',
         'skills/pstack-kitchen/scripts/kitchen_core/units.py:rebased_in',
     ),
-    'rewrite_first': Row('skip', 'same as rewrite', ''),
+    'rewrite_first': Row(
+        'skip',
+        'same as rewrite: a rewrite of the model, built up front from the same triple, and it comes first like any rewrite',
+        'skills/pstack-kitchen/scripts/kitchen_core/units.py:rebased_in',
+    ),
     'step': Row('step', 'composite of first_step and next_step', ''),
     'first_step': Row(
         'step',
@@ -24841,10 +24845,10 @@ def conformance_names(events):
                 units.add(arg)
             elif re.fullmatch(r'c\d+', arg):
                 commits.add(arg)
-        if action == 'rewrite':
+        if action in ('rewrite', 'rewrite_first'):
             if started:
                 raise ConformanceError(
-                    f'rewrite {event["args"]} comes after another event; rewrites must come first'
+                    f'{action} {event["args"]} comes after another event; rewrites must come first'
                 )
             triple = tuple(event['args'])
             if triple not in rewrites:
@@ -24862,8 +24866,8 @@ class ConformanceWorld:
         self.host, self.store = host, host.store
         self.made = []
         self.counter, self.newest = {}, {}
-        toml = (host.repo / '.agents/kitchen.toml').read_text()
-        if re.search(r'(?m)^engine\s*=|^\[formal|\[\[formal', toml):
+        kitchen = tomllib.loads((host.repo / '.agents/kitchen.toml').read_text())
+        if kitchen.get('review', {}).get('engine') or 'formal' in kitchen:
             raise ConformanceError(
                 'the fixture kitchen names a review engine or a formal manifest; land-check would ask for what the traces do not model'
             )
@@ -25029,6 +25033,10 @@ class ConformanceWorld:
 
     def draft_reject(self, event):
         fix, unit = event['args']
+        if (unit, 'reject') not in self.newest:
+            raise ConformanceError(
+                f'draft_reject of fix {fix} for {unit}, which has no earlier reject verdict'
+            )
         self.fix_of[fix] = ('reject', unit, self.newest[unit, 'reject'])
         self.context(fix)
 
@@ -25156,9 +25164,11 @@ class KitchenConformanceTests(unittest.TestCase):
         self.addCleanup(host.doCleanups)
         return ConformanceWorld(host, events)
 
-    def replay(self, name, known=()):
-        """Replays the trace and asserts each observation. `known` lists the lines (1-based) that diverge, each named in a comment at its test: the
-        replay asserts that exactly those diverge, so a fix of the divergence fails the test until its row is removed."""
+    def replay(self, name, known=None):
+        """Replays the trace and asserts each observation. `known` maps a line (1-based) that diverges to a substring of its problem text, each
+        named in a comment at its test: the replay asserts that exactly those lines diverge, each with that problem, so a fix of the divergence
+        or a different failure on its line fails the test until its row is changed."""
+        known = known or {}
         events = conformance_trace(name)
         world = self.world(events)
         asserted, diverged = 0, {}
@@ -25176,14 +25186,18 @@ class KitchenConformanceTests(unittest.TestCase):
             asserted += 1
             if problem:
                 diverged[line] = (
-                    f'{name} line {line}: {event["action"]} {event["args"]}: {problem}\n{output}'
+                    problem,
+                    f'{name} line {line}: {event["action"]} {event["args"]}: {problem}\n{output}',
                 )
         self.assertGreater(asserted, 0, f'{name} has no observation')
         self.assertEqual(
             sorted(diverged),
             sorted(known),
-            '\n'.join(diverged.values()) or f'{name}: a known divergence is gone',
+            '\n'.join(d[1] for d in diverged.values())
+            or f'{name}: a known divergence is gone',
         )
+        for line, expected in known.items():
+            self.assertIn(expected, diverged[line][0], diverged[line][1])
 
     def test_kitchen_conformance_replays_trace_001(self):
         self.replay('trace-001')
@@ -25192,7 +25206,7 @@ class KitchenConformanceTests(unittest.TestCase):
     # proved commit per unit). land-check reads every clean verdict file of the unit, so an earlier clean verdict of u1 that still holds
     # covers it by its own route after the newer one is void; the model says the landing verdict covers it (a finding of brief 047).
     def test_kitchen_conformance_replays_trace_002(self):
-        self.replay('trace-002', known=[24])
+        self.replay('trace-002', known={24: 'expected a landing line, got []'})
 
     def test_kitchen_conformance_replays_trace_003(self):
         self.replay('trace-003')
@@ -25241,6 +25255,31 @@ class KitchenConformanceTests(unittest.TestCase):
         self.assertIn('exit 0', conformance_answer_problem(0, ''))
         self.assertIn('no refusal line', conformance_answer_problem(2, 'usage: x\n'))
 
+    def test_kitchen_conformance_a_rewrite_first_after_another_event_fails_by_name(
+        self,
+    ):
+        events = [
+            {'action': 'init'},
+            {'action': 'accept', 'args': ['u1']},
+            {'action': 'rewrite_first', 'args': ['c1', 'c2', 'Rebase']},
+        ]
+        with self.assertRaisesRegex(
+            ConformanceError, 'rewrite_first .* rewrites must come first'
+        ):
+            conformance_names(events)
+
+    def test_kitchen_conformance_a_draft_reject_with_no_reject_fails_by_name(self):
+        world = self.world([{'action': 'init'}, {'action': 'accept', 'args': ['u1']}])
+        with self.assertRaisesRegex(
+            ConformanceError,
+            'draft_reject of fix u2 for u1, which has no earlier reject',
+        ):
+            world.draft_reject({'action': 'draft_reject_fix', 'args': ['u2', 'u1']})
+
+    def test_kitchen_conformance_a_known_divergence_with_another_problem_fails(self):
+        with self.assertRaises(AssertionError):
+            self.replay('trace-002', known={24: 'expected an unverified line'})
+
     def test_kitchen_conformance_an_action_with_no_row_fails_by_name(self):
         with self.assertRaisesRegex(ConformanceError, 'action frobnicate has no row'):
             conformance_names([{'action': 'frobnicate', 'args': []}])
@@ -25286,7 +25325,7 @@ class KitchenConformanceTests(unittest.TestCase):
     def test_kitchen_conformance_the_world_holds_the_graph_the_model_assumes(self):
         events = [
             {'action': 'init'},
-            {'action': 'rewrite', 'args': ['c1', 'c2', 'Rebase']},
+            {'action': 'rewrite_first', 'args': ['c1', 'c2', 'Rebase']},
             {'action': 'rewrite', 'args': ['c3', 'c4', 'Squash']},
             {'action': 'accept', 'args': ['u1']},
         ]
