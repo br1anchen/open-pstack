@@ -19,12 +19,12 @@
 //
 // What each model's `invariants` hold:
 //   fixed            no_land_without_cover, stale_never_approves, fix_on_current_head, one_closer,
-//                    discarded_never_evidence, one_master (all five promises, bounded), and the
-//                    step property generation_down_only_by_abort.
-//   unbounded        no_land_without_cover, stale_never_approves, one_closer, one_master
-//                    (`spock prove`), and generation_down_only_by_abort.
-//   unbounded_heads  fix_on_current_head, discarded_never_evidence (`spock prove`), and
-//                    generation_down_only_by_abort. The head bookkeeping of the runs
+//                    discarded_never_evidence, one_master, reject_never_lands (all six promises,
+//                    bounded), and the step property generation_down_only_by_abort.
+//   unbounded        no_land_without_cover, stale_never_approves, one_closer, one_master,
+//                    reject_never_lands (`spock prove`), and generation_down_only_by_abort.
+//   unbounded_heads  fix_on_current_head, discarded_never_evidence, reject_never_lands (`spock prove`),
+//                    and generation_down_only_by_abort. The head bookkeeping of the runs
 //                    (`runs_track_head`) is only here, which `unbounded` leaves out so its proof stays small.
 //   conformance      no_land_without_cover, stale_never_approves, fix_on_current_head over the evidence and
 //                    landing actions only, plus four observations (obs_covered_own, obs_covered_landing,
@@ -36,8 +36,16 @@
 //                    (each reports `ok`, its violation found): fix_without_reject and
 //                    no_tree_match no_land_without_cover, cover_ignores_head stale_never_approves,
 //                    fix_cover_ignores_head fix_on_current_head, claim_no_cas one_closer, record_discarded discarded_never_evidence,
-//                    take_keeps_old one_master, and end_head_only discarded_never_evidence (the
-//                    end-head rule, REFLOG_WITNESS false: the A -> B -> A trace).
+//                    take_keeps_old one_master, end_head_only discarded_never_evidence (the
+//                    end-head rule, REFLOG_WITNESS false: the A -> B -> A trace), and reject_keeps_cover
+//                    reject_never_lands (REJECT_KEEPS true: a reject leaves an older clean verdict covering).
+//
+// The reject rule (landing.py `reject_stands`, `clean_cover`) voids the clean verdicts older than a reject
+// that names the unit, for land-check's own route: `verify_reject` drops the unit's `proved` pairs and `prove`
+// (a clean verdict after it) clears the reject. The model orders verdicts as they happen, where the code
+// orders them by when each verification started (the packet's `started:`), and has one reject per unit. Its
+// limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
+// landing verdict or a verified fix still covers a rejected unit; a later unit may extend the rule there.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -104,6 +112,7 @@ const FIX_COVER_HEAD: Bool;
 const REFLOG_WITNESS: Bool;
 const DISCARD_MOVED: Bool;
 const TAKE_CLOSES: Bool;
+const REJECT_KEEPS: Bool;
 
 struct State {
     head: Set<(Unit, Commit)>,
@@ -138,6 +147,7 @@ struct State {
     lost: Set<Owner>,
     done: Set<Owner>,
     landed: Set<(Unit, Commit, Commit)>,
+    rejected_landed: Set<Unit>,
     landed_fix: Set<(Unit, Unit, Commit, Commit, Commit)>,
 }
 
@@ -176,6 +186,7 @@ impl State {
             lost: {},
             done: {},
             landed: {},
+            rejected_landed: {},
             landed_fix: {},
         }
     }
@@ -235,16 +246,26 @@ impl State {
         require exists h: Commit { (u, h) in self.head && self.carries(p, h) };
         Self {
             ..self,
+            rejected: self.rejected - {u},
             proved: { q for q in self.proved if q.0 != u } | {(u, p)},
             verified: self.verified | {p},
         }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
-    // A verdict that rejects the unit.
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:reject_stands
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:clean_cover
+    // A verdict that rejects the unit. It is newer than every clean verdict that exists, so `reject_stands`
+    // voids them all for land-check's own route: the unit's `proved` pairs go (REJECT_KEEPS true: the code
+    // before unit 052, where a reject left an older clean verdict covering). A clean verdict that comes
+    // after it (`prove`) covers again.
     action verify_reject(self, u: Unit) -> State {
         require self.has_head(u);
-        Self { ..self, rejected: self.rejected | {u} }
+        Self {
+            ..self,
+            rejected: self.rejected | {u},
+            proved: if REJECT_KEEPS { self.proved } else { { q for q in self.proved if q.0 != u } },
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/units.py:void_verdict
@@ -301,7 +322,11 @@ impl State {
     action land_own_at(self, u: Unit, h: Commit, p: Commit) -> State {
         require (u, h) in self.head && (u, p) in self.proved;
         require self.own_cover(p, h);
-        Self { ..self, landed: self.landed | {(u, h, p)} }
+        Self {
+            ..self,
+            landed: self.landed | {(u, h, p)},
+            rejected_landed: if u in self.rejected { self.rejected_landed | {u} } else { self.rejected_landed },
+        }
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check
@@ -754,6 +779,19 @@ impl State {
         }
     }
 
+    // Target 4: a unit whose newest verdict rejects it never lands by its own clean verdict. The ghost
+    // `rejected_landed` takes the unit when `land_own_at` records a landing while the unit is in
+    // `rejected`; REJECT_KEEPS (a reject leaves the older clean verdicts covering) is what fills it.
+    fn reject_never_lands(self) -> Bool {
+        self.rejected_landed == {}
+    }
+
+    // Strengthening: a rejected unit has no clean verdict left to cover it (`verify_reject` drops them,
+    // `prove` clears the reject), so `land_own_at` never finds a `proved` pair for it.
+    fn rejected_unproved(self) -> Bool {
+        REJECT_KEEPS || (all u in self.rejected { all p: Commit { !((u, p) in self.proved) } })
+    }
+
     // Bounded checks only: the rewrite pairs `other` and the fix pairs `fix_other` are read by no
     // clause while TREE_ANY and FIX_ANY are false, so `fixed` leaves them empty. The unbounded
     // proof does not need the cut, and the controls that read them keep them.
@@ -892,9 +930,10 @@ model fixed {
     const REFLOG_WITNESS = true;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
+    const REJECT_KEEPS = false;
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::stale_never_approves, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master];
+    invariants = [State::no_land_without_cover, State::stale_never_approves, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master, State::reject_never_lands];
     step_properties = [State::generation_down_only_by_abort];
     constraints = [State::no_noise, State::few_generations, State::one_subsystem, State::one_landing];
     symmetry = [Unit, Commit, Owner];
@@ -989,6 +1028,16 @@ model end_head_only {
     expect = invariant(State::discarded_never_evidence);
 }
 
+// landing.py `clean_cover` before unit 052 (`reject_stands`): a reject left an older clean verdict of the
+// unit covering it. The trace: step(u), accept(u), verify_clean(u), verify_reject(u), then land_own(u)
+// records a landing of a unit in `rejected`.
+model reject_keeps_cover {
+    ..fixed;
+    const REJECT_KEEPS = true;
+    invariants = [State::reject_never_lands];
+    expect = invariant(State::reject_never_lands);
+}
+
 // Every size at once, by `spock prove`: the targets that need no head bookkeeping. The mutant
 // control flips FIX_ANY here, so the strengthening this model carries stays small.
 model unbounded {
@@ -1000,15 +1049,18 @@ model unbounded {
     const REFLOG_WITNESS = true;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
+    const REJECT_KEEPS = false; // flip: REJECT_KEEPS
     init = State::init;
     next = State::next;
-    invariants = [State::no_land_without_cover, State::stale_never_approves, State::one_closer, State::one_master];
+    invariants = [State::no_land_without_cover, State::stale_never_approves, State::one_closer, State::one_master, State::reject_never_lands];
     step_properties = [State::generation_down_only_by_abort];
     inductive = [
         State::no_land_without_cover,
         State::stale_never_approves,
         State::one_closer,
         State::one_master,
+        State::reject_never_lands,
+        State::rejected_unproved,
         State::head_function,
         State::proved_verified,
         State::landing_verified,
@@ -1031,13 +1083,16 @@ model unbounded_heads {
     const REFLOG_WITNESS = true;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
+    const REJECT_KEEPS = false;
     init = State::init;
     next = State::next;
-    invariants = [State::fix_on_current_head, State::discarded_never_evidence];
+    invariants = [State::fix_on_current_head, State::discarded_never_evidence, State::reject_never_lands];
     step_properties = [State::generation_down_only_by_abort];
     inductive = [
         State::fix_on_current_head,
         State::discarded_never_evidence,
+        State::reject_never_lands,
+        State::rejected_unproved,
         State::head_function,
         State::proved_verified,
         State::reject_builds_on,
