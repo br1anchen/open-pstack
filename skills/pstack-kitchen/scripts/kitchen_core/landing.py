@@ -637,10 +637,10 @@ def recovery_command(store, root, seq):
     )
 
 
-def unverified_line(store, root, seq, brief, cover=None, path=''):
+def unverified_line(store, root, seq, brief, cover, path):
     """The problem line for a unit nothing covers: that its clean verdict is stale (the unit moved after it) or says nothing of a head (no range, no
     brief), what evidence of it is gone and how to prove it again, else that it has no clean verdict. `cover` is the Cover of the unit's newest clean
-    verdict, when it has one, and `path` that verdict's file."""
+    verdict, when it has one, and `path` that verdict's file (both always given, so no line names an empty verdict)."""
     unknown = cover is not None and cover.kind == 'unknown'
     if unknown and cover.cause == 'no range':
         return (

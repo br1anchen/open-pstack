@@ -5695,7 +5695,9 @@ class CoreTests(unittest.TestCase):
             str(store), '007', units.Verdict('v.md', 'clean', '007', '', '')
         )
         self.assertEqual((cover.kind, cover.cause), ('unknown', 'no brief'))
-        line = landing.unverified_line(str(store), str(self.path), '007', '', cover)
+        line = landing.unverified_line(
+            str(store), str(self.path), '007', '', cover, 'v.md'
+        )
         self.assertIn('unit 007 has no brief', line)
 
     def test_a_report_is_dated_by_its_newest_done_row_and_nothing_else(self):
