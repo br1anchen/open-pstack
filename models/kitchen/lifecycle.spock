@@ -421,7 +421,7 @@ impl State {
     }
 
     action read_busy(self, p: Owner) -> State {
-        require any o: Owner { o in self.closing && o in self.alive };
+        require exists o: Owner { o in self.closing && o in self.alive };
         Self { ..self, lost: self.lost | {p} }
     }
 
@@ -506,12 +506,12 @@ impl State {
     }
 
     fn has_head(self, u: Unit) -> Bool {
-        any c: Commit { (u, c) in self.head }
+        exists c: Commit { (u, c) in self.head }
     }
 
     fn idle(self, p: Owner) -> Bool {
         !(p in self.read_none || p in self.won || p in self.lost || p in self.done
-            || any o: Owner { (p, o) in self.read_some })
+            || exists o: Owner { (p, o) in self.read_some })
     }
 
     // Commit v holds commit h's change: it is h, a rebase of it or a squash of it.
@@ -637,7 +637,7 @@ impl State {
             || self.fix_other != {};
         let claims = self.closing != {} || self.read_none != {} || self.read_some != {}
             || self.won != {} || self.lost != {} || self.done != {}
-            || any p: Owner { !(p in self.alive) };
+            || exists p: Owner { !(p in self.alive) };
         let master = self.generation != 1 || self.handover_open;
         (if evidence { 1 } else { 0 }) + (if claims { 1 } else { 0 }) + (if master { 1 } else { 0 }) <= 1
     }
@@ -657,7 +657,7 @@ impl State {
 
     // Strengthening: a unit with a clean verdict has a verified head (no step moved it).
     fn clean_verified(self) -> Bool {
-        all u in self.clean { any c: Commit { (u, c) in self.head && c in self.verified } }
+        all u in self.clean { exists c: Commit { (u, c) in self.head && c in self.verified } }
     }
 
     // Strengthening: a unit that holds a reject, or that a fix builds on, has its head recorded in
