@@ -5667,6 +5667,16 @@ class CoreTests(unittest.TestCase):
             mock.patch.object(landing.Verdict, 'parse', lambda path: path),
         ):
             self.assertEqual(landing.verified_fix('/st', '001', covers), '004')
+        # A unit on the way to the fix that its verdict no longer covers breaks the chain: 002 moved after the verdict that covers it.
+        stale = lambda store, seq, verdict, indexes=None: landing.Cover(
+            'stale' if seq == '002' else 'holds'
+        )
+        with (
+            mock.patch.object(landing, 'clean_verdict_for', clean),
+            mock.patch.object(landing, 'verdict_cover', stale),
+            mock.patch.object(landing.Verdict, 'parse', lambda path: path),
+        ):
+            self.assertEqual(landing.verified_fix('/st', '001', covers), '')
 
     def test_a_unit_with_no_brief_has_a_verdict_that_covers_nothing_and_says_so(self):
         sys.path.insert(0, str(root / 'skills/pstack-kitchen/scripts'))

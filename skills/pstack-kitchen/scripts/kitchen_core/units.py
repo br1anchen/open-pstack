@@ -199,6 +199,12 @@ class RecordedUnit:
     def status(self):
         return header_field(expected_report(self.store, self.brief), 'status')
 
+    def at(self, head):
+        """This unit judged at another head: a copy whose head is `head`."""
+        moved = copy.copy(self)
+        moved.head = head
+        return moved
+
 
 class StackIndex:
     """The commits of <base>..<head> (merges left out), oldest first, with each one's patch-id at the default context and with none. It reads git
@@ -467,9 +473,10 @@ def verdict_cover(store, seq, verdict, indexes=None):
                 unresolved=named,
                 cause='unit head unresolved',
             )
-        moved = copy.copy(unit)
-        moved.head = commit
-        if carried(moved, proved_commit, indexes).kind not in ('direct', 'rebased'):
+        if carried(unit.at(commit), proved_commit, indexes).kind not in (
+            'direct',
+            'rebased',
+        ):
             return Cover('stale', proved=proved_commit, recorded=commit)
     return Cover('holds')
 

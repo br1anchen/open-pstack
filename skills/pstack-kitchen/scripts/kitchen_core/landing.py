@@ -2,7 +2,6 @@
 
 A failing read inside land-check is an empty answer and the check goes on."""
 
-import copy
 import fnmatch
 import functools
 import glob
@@ -451,9 +450,7 @@ def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
             for named in recorded_heads(store, brief, held.path):
                 commit = commit_of(root, named)
                 if commit and commit != unit.head:
-                    moved = copy.copy(unit)
-                    moved.head = commit
-                    laters[held.path].append(moved)
+                    laters[held.path].append(unit.at(commit))
         return laters[held.path]
 
     def holds_later(held):
@@ -646,13 +643,12 @@ def recovery_command(store, root, seq):
     )
 
 
-def unverified_line(store, root, seq, brief, cover=None):
+def unverified_line(store, root, seq, brief, cover=None, path=''):
     """The problem line for a unit nothing covers: that its clean verdict is stale (the unit moved after it) or says nothing of a head (no range, no
     brief), what evidence of it is gone and how to prove it again, else that it has no clean verdict. `cover` is the Cover of the unit's newest clean
-    verdict, when it has one."""
+    verdict, when it has one, and `path` that verdict's file."""
     unknown = cover is not None and cover.kind == 'unknown'
     if unknown and cover.cause == 'no range':
-        path = clean_cover(store, seq)[0]
         return (
             f'unverified: unit {seq}: clean verdict {path} has no range: line, so it proves no head '
             f'(kitchen.sh verify {store} {seq}, or verify --landing)\n'
@@ -661,7 +657,6 @@ def unverified_line(store, root, seq, brief, cover=None):
         return f'unverified: unit {seq} has no brief under {store}/briefs, so no verdict can cover it\n'
     gone = missing_evidence(store, root, brief)
     if cover is not None and cover.kind == 'stale' and not gone:
-        path = clean_cover(store, seq)[0]
         return (
             f'unverified: unit {seq}: clean verdict {path} proved {cover.proved[:9]}; unit head {cover.recorded[:9]} was recorded after it '
             f'(kitchen.sh verify {store} {seq}, or verify --landing)\n'
@@ -756,8 +751,8 @@ def land_check(store, say=out):
             say(
                 f'warning: unit {seq} touches {security}; {review} has no "security:" line saying how its change was reviewed for security\n'
             )
-        covering, cover = clean_cover(store, seq, indexes)
-        covering = covering if cover.holds else ''
+        verdict_path, cover = clean_cover(store, seq, indexes)
+        covering = verdict_path if cover.holds else ''
         if not covering and ranges:
             covering = landing_range_covering(
                 store, seq, brief, ranges, landing_verdict, say
@@ -768,7 +763,11 @@ def land_check(store, say=out):
                 say(f'covered: unit {seq} by its verified fix, unit {fix}\n')
                 covering = fix
         if not covering:
-            problems.append(unverified_line(store, repo_root(store), seq, brief, cover))
+            problems.append(
+                unverified_line(
+                    store, repo_root(store), seq, brief, cover, verdict_path
+                )
+            )
             say(problems[-1])
     say_landing_verification(
         store, root, verdict, landing_verdict, verdict_base_rev, verdict_head_rev, say
