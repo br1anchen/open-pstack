@@ -378,13 +378,15 @@ def heads_in(store, head, units):
 class Cover:
     """Whether a clean verdict still covers a unit: kind 'holds', 'stale' (`proved`, the head the verdict proved, is not where `recorded`, a head the
     store recorded for the unit afterwards, is) or 'unknown', whose `cause` is 'no range' (the verdict names no range head), 'range head unresolved'
-    or 'unit head unresolved' (`unresolved` is the head this checkout does not have) or 'no brief' (`unresolved` is the unit)."""
+    or 'unit head unresolved' (`unresolved` is the head this checkout does not have) or 'no brief' (`unresolved` is the unit). Kind 'rejected' is a
+    unit whose newest verdict that names it rejects it (`reject` is that verdict's path), however clean an older one was."""
 
     kind: str
     proved: str = ''
     recorded: str = ''
     unresolved: str = ''
     cause: str = ''
+    reject: str = ''
 
     @property
     def holds(self):
@@ -490,14 +492,22 @@ def void_verdict(path):
     return header_field(packet_of(path), 'verifier-outcome') in CLOSED_WITHOUT_VERDICT
 
 
+def started_at(text):
+    """The epoch a `started:` header holds, or None when it is missing or not a whole number."""
+    word = text.split(None, 1)[0] if text.strip() else ''
+    return int(word) if word.isdigit() else None
+
+
 class Verdict:
     """A verdict file: its status, the units it names, the range it was made over (the packet's, which the kitchen wrote, else the one the verifier
-    copied into the verdict) and whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
+    copied into the verdict), when its verification started (`started`, the packet's, else the verdict's own line, None when neither has one) and
+    whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
     looks at it."""
 
-    def __init__(self, path, status, units, range_base, range_head):
+    def __init__(self, path, status, units, range_base, range_head, started=None):
         self.path, self.status, self.units = path, status, units
         self.range_base, self.range_head = range_base, range_head
+        self.started = started
 
     @classmethod
     def parse(cls, path):
@@ -510,6 +520,9 @@ class Verdict:
             header_field(path, 'units'),
             span.split('..', 1)[0],
             span.rsplit('..', 1)[-1],
+            started_at(
+                header_field(packet, 'started') or header_field(path, 'started')
+            ),
         )
 
     @property

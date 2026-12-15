@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import time
 from types import SimpleNamespace
 
 from pstack_core.commands.report import require_pair
@@ -68,7 +69,7 @@ from .verify_launch import (
     verifier_identity,
 )
 from .verify_options import parse_options
-from .verify_packet import Packet, write_packet
+from .verify_packet import Packet, stamp_started, write_packet
 from .verify_wait import (
     CLOSED_BY_ANOTHER_CALL,
     Waiter,
@@ -340,6 +341,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     )
     pane, started = launch_verifier(v)
     record_start(v, pane, started)
+    stamp_started(packet, read(store, 'verifying.started'))
     deliver_packet(v)
     return (
         Waiter(ctx, store, o.every_m, retry=lambda again: verify(ctx, again)).run().rc
@@ -424,7 +426,7 @@ def scratch_path(ctx, store, scratch_id, head):
 def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
     """The verdict a gates-mode verification writes itself: every step passed its profiles' fast gates and the policy check."""
     text = (
-        f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base}..{head}\nverifier: gates\n\n'
+        f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base}..{head}\nverifier: gates\nstarted: {int(time.time())}\n\n'
         "## Findings\n\nnone\n\n## Evidence\n\nEvery step passed its profiles' fast gates and the policy check:\n\n```\n"
     )
     for u in allunits:

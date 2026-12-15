@@ -7145,6 +7145,10 @@ esac
         base = self.git('rev-parse', 'HEAD~1')
         out = self.run_sh('verify', str(self.store), '001')
         self.assertIn('status: clean (gates only', out)
+        self.assertRegex(
+            (self.store / 'verdicts/001-docs-v1.md').read_text(),
+            r'(?m)^verifier: gates\nstarted: [0-9]+$',
+        )
         self.assertNotIn(
             'agent start demo-verifier', (self.fake / 'calls.log').read_text()
         )
@@ -17731,6 +17735,12 @@ class SubagentKitchenTests(KitchenScriptTests):
         self.assertIn('subagent demo-verifier', out)
         packet = self.store / 'verdicts/001-util-v1-packet.md'
         self.assertIn(f'VERIFY {packet}', out)
+        started = json.loads((self.store / 'pair.json').read_text())['verifying'][
+            'started'
+        ]
+        self.assertRegex(
+            packet.read_text(), rf'(?m)^verifier-outcome: running\nstarted: {started}$'
+        )
         verdict = self.store / 'verdicts/001-util-v1.md'
         verdict.write_text(
             '# Verdict\n\nstatus: clean\nunits: 001\n\n## Findings\n\n## Evidence\n\n```\n$ true\n```\n'

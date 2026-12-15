@@ -314,11 +314,26 @@ def accepted_units(store):
         yield review, seq, brief
 
 
+def reject_stands(newest_reject, verdict):
+    """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it, by when each verification started (the packet's
+    `started:`). The reject wins a tie. A verdict with no start is older than one that has it; when neither has one, the reject wins (fail closed)."""
+    if newest_reject is None:
+        return False
+    if verdict.started is None:
+        return True
+    return (
+        newest_reject.started is not None and newest_reject.started >= verdict.started
+    )
+
+
 def clean_cover(store, seq, indexes=None):
-    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds; with none that holds,
-    the newest clean one and its stale or unknown Cover; ('', Cover('none')) when no clean verdict names the unit."""
+    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
+    verdicts no newer reject of the unit stands over (`reject_stands`); with none that holds, the newest clean one and its stale or unknown Cover; with
+    clean verdicts that a standing reject voided all, ('', Cover('rejected', reject=<the reject's path>)); ('', Cover('none')) when no clean verdict
+    names the unit. A reject counts when it names the unit, is not void, and has status `reject`, malformed or not; an inconclusive verdict counts for
+    nothing."""
     pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
-    clean = []
+    clean, rejects = [], []
     for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
         if not os.path.exists(f) or f.endswith('-packet.md'):
             continue
@@ -330,13 +345,21 @@ def clean_cover(store, seq, indexes=None):
             parsed = Verdict.parse(f)
             if parsed.status == 'clean' and not parsed.problem:
                 clean.append(parsed)
+            elif parsed.status == 'reject' and not void_verdict(f):
+                rejects.append(parsed)
+    # The newest reject: the latest start (an unstarted one before any that has one), the later file on a tie.
+    rejects.sort(key=lambda r: -1 if r.started is None else r.started)
+    newest_reject = rejects[-1] if rejects else None
+    standing = [parsed for parsed in clean if not reject_stands(newest_reject, parsed)]
     newest = ('', Cover('none'))
-    for parsed in reversed(clean):
+    for parsed in reversed(standing):
         cover = verdict_cover(store, seq, parsed, indexes)
         if cover.holds:
             return parsed.path, cover
         if not newest[0]:
             newest = (parsed.path, cover)
+    if clean and not standing:
+        return '', Cover('rejected', reject=newest_reject.path)
     return newest
 
 
@@ -647,6 +670,8 @@ def unverified_line(store, root, seq, brief, cover, path):
     brief), what evidence of it is gone and how to prove it again, else that it has no clean verdict. `cover` is the Cover of the unit's newest clean
     verdict (`Cover('none')` when it has none) and `path` that verdict's file (both always given, so no line names an empty verdict)."""
     unknown = cover.kind == 'unknown'
+    if cover.kind == 'rejected':
+        return f'unverified: unit {seq}: its newest verdict {cover.reject} rejects it (kitchen.sh revise {store} {cover.reject}); an older clean verdict does not outweigh it\n'
     if unknown and cover.cause == 'no range':
         return (
             f'unverified: unit {seq}: clean verdict {path} has no range: line, so it proves no head '

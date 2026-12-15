@@ -5,6 +5,13 @@ The detail behind step 8 of [master.md](master.md).
    A malformed verdict (no command output under Evidence, or a status other
    than clean, reject or inconclusive) covers nothing in land-check, and
    `revise` refuses it; read it before a fix brief.
+   A reject that names a unit voids every older clean verdict of it, whatever
+   head it proved: land-check refuses the unit (`its newest verdict <file>
+   rejects it`) until a clean verdict whose verification started later names it
+   (the `started:` line of its packet; a tie goes to the reject, a verdict with
+   no `started:` is older than one with it, and with neither the reject wins).
+   A reject names every unit of its batch, so each needs that clean verdict or
+   a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for
    it is inside the head the verdict proved: the report's `head:`, and the
    last step when it was recorded after that report (the first passing finish

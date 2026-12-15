@@ -578,6 +578,23 @@ def prove_section(p, parts):
     parts.append('verification skill: ' + ''.join(s + ' ' for s in skills) + '\n')
 
 
+def stamp_started(path, epoch):
+    """Records when the verification started in its packet, a `started: <epoch>` line after `verifier-outcome:`: the kitchen's order of verdicts, which a
+    verifier cannot move. A packet written again for a restarted verification is stamped again."""
+    if not epoch or not os.path.isfile(path):
+        return
+    text = re.sub(r'(?m)^started:.*\n', '', read_text(path))
+    write_text(
+        path,
+        re.sub(
+            r'(?m)^(verifier-outcome:.*\n)',
+            lambda m: f'{m.group(1)}started: {epoch}\n',
+            text,
+            count=1,
+        ),
+    )
+
+
 def write_packet(path, packet):
     """The verifier's packet, written even when a step fails midway, so what was gathered stays."""
     p, parts = packet, []
