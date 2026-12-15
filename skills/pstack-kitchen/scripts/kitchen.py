@@ -1879,6 +1879,13 @@ def doctor(
         else f'{len(kitchen.profiles)} profiles match files',
         empty,
     )
+    add(
+        'head reflog',
+        'ok' if head_reflog(root)[0] else 'warn',
+        'HEAD keeps a reflog'
+        if head_reflog(root)[0]
+        else 'HEAD keeps no reflog here, so a step or finish run whose checkout moves and returns to where it started is not detected (only its end HEAD is compared)',
+    )
     pb = playbooks_module()
     overlays, roots = kitchen_overlays(inv)
     if overlays:

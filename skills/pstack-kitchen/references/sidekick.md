@@ -39,7 +39,13 @@ differ:
   gates ended, `step` refuses with no gates.tsv row, saying `HEAD moved to
   <short> while the gates ran` (record the step at HEAD) or `tracked files
   changed while the gates ran` with the files (commit them, then run
-  the same step again), and the next run starts the gates afresh.
+  the same step again), and the next run starts the gates afresh. A run is
+  moved when HEAD was updated while it ran, even back to where it started
+  (`HEAD left <short> and returned`): kitchen.sh reads HEAD's reflog at the
+  start and the end, and where HEAD keeps none it compares only the end HEAD
+  (`kitchen.py doctor` says so). A gate or Verify command that needs another
+  revision checks it out in its own worktree. Tracked files changed and
+  restored during a run are not seen.
   The checks run detached, and `step` returns within about two minutes; when
   it prints `gates: still running`, run the same command again, at once, to
   keep waiting. Never move `step` to your harness's background and wait for a

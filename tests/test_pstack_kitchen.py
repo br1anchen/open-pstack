@@ -1648,6 +1648,18 @@ class HostKitchenTests(KitchenTests):
         self.assertEqual(check['status'], 'ok')
         self.assertIn('trusted by codex, claude', check['detail'])
 
+    def test_doctor_warns_when_head_keeps_no_reflog(self):
+        check = self.doctor_check('head reflog')
+        self.assertEqual(
+            (check['status'], check['detail']), ('ok', 'HEAD keeps a reflog')
+        )
+        self.git('reflog', 'expire', '--expire=now', '--all')
+        check = self.doctor_check('head reflog')
+        self.assertEqual(check['status'], 'warn')
+        self.assertIn(
+            'moves and returns to where it started is not detected', check['detail']
+        )
+
     def test_a_committed_kitchen_shadows_the_host_one(self):
         self.write('.agents/kitchen.toml', KITCHEN)
         self.commit('kitchen')
@@ -6933,6 +6945,95 @@ esac
             self.run_sh('finish', str(self.store), report),
         )
         self.assertEqual(len(self.reported()), 1)
+
+    def test_checkout_moved_judges_a_run_by_head_reflog_where_there_is_one(self):
+        # kitchen.py checkout-start and checkout write the witness files a worker leaves in a job; variant.checkout_moved reads them. Each row runs
+        # `between` in the checkout after the start witness, then judges at the head the run started on.
+        variant = self.kitchen_variant()
+        self.write('src/util.py', 'X = 2\n')
+        self.commit('second')
+        self.git('branch', 'other', 'HEAD~1')
+        self.git('worktree', 'add', '-q', str(Path(self.tmp.name) / 'wt'), '-b', 'wt')
+        quiet = Path(self.tmp.name) / 'quiet'
+        subprocess.run(['git', 'init', '-q', str(quiet)], check=True, env=self.env)
+        for kv in (
+            ('core.logAllRefUpdates', 'false'),
+            ('user.email', 'a@b'),
+            ('user.name', 'a'),
+        ):
+            subprocess.run(['git', '-C', str(quiet), 'config', *kv], check=True)
+        subprocess.run(
+            ['git', '-C', str(quiet), 'commit', '-q', '--allow-empty', '-m', 'a'],
+            check=True,
+            env=self.env,
+        )
+        subprocess.run(
+            ['git', '-C', str(quiet), 'branch', 'other'], check=True, env=self.env
+        )
+
+        def run(cwd, *args):
+            return subprocess.run(
+                ['git', '-C', str(cwd), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=self.env,
+            ).stdout.strip()
+
+        def kitchen(cwd, cmd, file):
+            subprocess.run(
+                [sys.executable, str(script), '--repo', str(cwd), cmd, str(file)],
+                check=True,
+                env=self.env,
+                timeout=60,
+            )
+
+        def flip(cwd):
+            branch = run(cwd, 'branch', '--show-current')
+            run(cwd, 'checkout', '-q', 'other')
+            run(cwd, 'checkout', '-q', branch)
+
+        def judge(name, cwd, between, started=True, head=None):
+            job = Path(self.tmp.name) / f'job-{name}'
+            job.mkdir()
+            if started:
+                kitchen(cwd, 'checkout-start', job / 'checkout-start')
+            start = run(cwd, 'rev-parse', 'HEAD')
+            between(cwd)
+            kitchen(cwd, 'checkout', job / 'checkout')
+            moved = variant.checkout_moved(str(job), head or start)
+            rule = (job / 'checkout-reflog').read_text().splitlines()[-1]
+            return moved, rule
+
+        noop = lambda cwd: None
+        moved, rule = judge('unmoved', self.repo, noop)
+        self.assertEqual((moved, rule), (None, 'reflog'))
+        moved, rule = judge('flip', self.repo, flip)
+        self.assertEqual(
+            (moved.changed, moved.returned, rule), ('', '2 HEAD updates', 'reflog')
+        )
+        wt = Path(self.tmp.name) / 'wt'
+        moved, rule = judge('linked', wt, flip)
+        self.assertEqual((moved.returned, rule), ('2 HEAD updates', 'reflog'))
+        moved, rule = judge('no-reflog', quiet, flip)
+        self.assertEqual((moved, rule), (None, 'end-head (no reflog)'))
+        moved, rule = judge('no-start', self.repo, flip, started=False)
+        self.assertEqual((moved, rule), (None, 'end-head (no start)'))
+        oldest = lambda cwd: run(
+            cwd,
+            'reflog',
+            'delete',
+            f'HEAD@{{{len(run(cwd, "reflog").splitlines()) - 1}}}',
+        )
+        moved, rule = judge('expired', self.repo, oldest)
+        self.assertEqual((moved, rule), (None, 'reflog'))
+        gone = lambda cwd: run(cwd, 'reflog', 'expire', '--expire=now', '--all')
+        moved, rule = judge('gone', self.repo, gone)
+        self.assertEqual(moved.returned, 'its reflog is gone')
+        moved, rule = judge(
+            'other-start', self.repo, noop, head=run(self.repo, 'rev-parse', 'HEAD~1')
+        )
+        self.assertIsNotNone(moved)
 
     def test_finish_with_no_verify_commands_and_a_slow_one(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])

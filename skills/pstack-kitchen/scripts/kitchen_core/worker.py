@@ -40,12 +40,12 @@ def write_rc(job, rc):
 
 
 def step(repo, py, job, base, head, config=''):
-    kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start')
     path = f'{job}/profiles'
     if not os.path.isfile(path):
         print(f'no profiles file: {path}', flush=True)
         write_rc(job, 2)
         return
+    kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start')
     rc = 0
     with open(path) as f:
         profiles = [line for line in f.read().split('\n') if line]
