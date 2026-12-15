@@ -25258,6 +25258,7 @@ class KitchenConformanceTests(unittest.TestCase):
                 subprocess.run(
                     ['git', 'merge-base', '--is-ancestor', c[a], c[b]],
                     cwd=world.host.repo,
+                    timeout=60,
                 ).returncode
                 == 0
             )
@@ -25274,6 +25275,7 @@ class KitchenConformanceTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=60,
             ).stdout
             return subprocess.run(
                 ['git', 'patch-id', '--stable'],
@@ -25282,6 +25284,7 @@ class KitchenConformanceTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=60,
             ).stdout.split()[0]
 
         def tree(commit):
