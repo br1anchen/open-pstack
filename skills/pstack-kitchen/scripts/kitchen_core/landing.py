@@ -587,6 +587,9 @@ def missing_evidence(store, root, brief):
         )
         if named:
             return 'unit head', named
+    for named in recorded_heads(store, brief):
+        if not commit_of(root, named):
+            return 'unit head', named
     base = unit.base()
     if base and not commit_of(root, base):
         return 'dispatch base', base
