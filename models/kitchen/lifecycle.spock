@@ -97,8 +97,6 @@ struct State {
     proved: Set<(Unit, Commit)>,
     rejected: Set<Unit>,
     landing: Set<Commit>,
-    landed: Set<(Unit, Commit, Commit)>,
-    landed_fix: Set<(Unit, Unit, Commit, Commit, Commit)>,
     fix_reject: Set<(Unit, Unit)>,
     fix_other: Set<(Unit, Unit)>,
     rebased: Set<(Commit, Commit)>,
@@ -125,6 +123,8 @@ struct State {
     won: Set<Owner>,
     lost: Set<Owner>,
     done: Set<Owner>,
+    landed: Set<(Unit, Commit, Commit)>,
+    landed_fix: Set<(Unit, Unit, Commit, Commit, Commit)>,
 }
 
 impl State {
@@ -135,8 +135,6 @@ impl State {
             proved: {},
             rejected: {},
             landing: {},
-            landed: {},
-            landed_fix: {},
             fix_reject: {},
             fix_other: {},
             rebased: {},
@@ -163,6 +161,8 @@ impl State {
             won: {},
             lost: {},
             done: {},
+            landed: {},
+            landed_fix: {},
         }
     }
 
@@ -618,8 +618,8 @@ impl State {
     // `no_land_without_cover`): a covering fix builds on the unit and its verdict's commit was run.
     // The heads are in `fix_on_current_head`, which keeps this one small for `spock prove`.
     fn fix_head_verified(self) -> Bool {
-        all q in self.proved {
-            all u in self.accepted {
+        all u in self.accepted {
+            all q in self.proved {
                 self.fix_pair(q.0, u) ==> ((q.0, u) in self.builds_on && q.1 in self.verified)
             }
         }
