@@ -61,6 +61,7 @@ fast = [
   "nix develop --command spock prove --no-cache --model unbounded models/kitchen/lifecycle.spock",
   "nix develop --command spock prove --no-cache --model unbounded_heads models/kitchen/lifecycle.spock",
   "nix develop --command bash -c 'out=$(python3 scripts/spock-mutant.py models/kitchen/lifecycle.spock unbounded FIX_WITHOUT_REJECT --timeout 120 2>&1); code=$?; printf \"%s\\n\" \"$out\"; test $code -eq 1 && printf \"%s\\n\" \"$out\" | grep -Eq \"^FAIL .* unbounded: expected ok, got .* is not inductive\"'",
+  "nix develop --command bash -c 'spock check --no-cache --model conformance models/kitchen/lifecycle.spock && for t in tests/fixtures/kitchen-conformance/*.ndjson; do spock trace check --model conformance models/kitchen/lifecycle.spock \"$t\" || exit 1; done'",
   "python3 tests/run.py -k spock_mutant",
 ]
 verify = "gates"

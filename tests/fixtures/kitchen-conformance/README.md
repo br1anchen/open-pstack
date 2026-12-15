@@ -14,7 +14,7 @@ The pstack-formal gate checks every trace with `spock trace check --model confor
 
 ## What they cover
 
-Every action of `conformance` that the model's constraints allow (the `Other` rewrite and nothing else is left out), and all four observations. `obs_uncovered` on a unit whose clean verdict proved another commit than the head it has now: trace-005 lines 21 and 22 (unit u1 proved c1, head moved to c2, a landing verdict on c1 does not cover it since a rebase reads one way).
+Every action the model's constraints allow (the `Other` rewrite is excluded by `no_other`), and all four observations. `obs_uncovered` on a unit whose clean verdict proved another commit than the head it has now: trace-005 lines 21 and 22 (unit u1 proved c1, head moved to c2, a landing verdict on c1 does not cover it since a rebase reads one way).
 
 | Action | Traces |
 | --- | --- |
