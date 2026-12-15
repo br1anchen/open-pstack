@@ -25055,6 +25055,23 @@ class ConformanceWorld:
                 f'{self.base}..{self.commits[commit]}',
             )
 
+    def observe(self, event):
+        action, args = event['action'], event['args']
+        route = action.removeprefix('obs_covered_').removeprefix('obs_')
+        if route == 'fix':
+            return Observed('fix', args[0], args[1])
+        return Observed(route, args[0])
+
+    def land_check(self):
+        """land-check's output on the world as it stands; run again only when an operation changed the world since the last run."""
+        if self.dirty:
+            self.output = self.host.run_sh('land-check', str(self.store), code=None)
+            self.dirty = False
+        return self.output
+
+    def accepted(self, unit):
+        return (self.store / 'reviews' / f'{self.name[unit]}.md').exists()
+
 
 def conformance_apply(world, event):
     """Makes the event's operation in the world. An observation returns what it says land-check says; every other action returns None. It knows nothing of where the event came from."""
@@ -25064,3 +25081,93 @@ def conformance_apply(world, event):
             f'action {event["action"]} has no row in the mapping table'
         )
     return getattr(world, row.handler)(event)
+
+
+def conformance_lines(output, seq):
+    """land-check's lines that are about unit seq."""
+    return [
+        line
+        for line in output.splitlines()
+        if re.match(rf'(covered|unverified|unreviewed|warning): unit {seq}\b', line)
+    ]
+
+
+def conformance_problem(world, observed, output):
+    """'' when land-check's output says of the unit what the observation says, else what differs."""
+    seq = world.seq[observed.unit]
+    lines = conformance_lines(output, seq)
+    if not world.accepted(observed.unit):
+        return f'unit {observed.unit} is observed before it is accepted'
+    if observed.route == 'own':
+        return '' if not lines else f'expected silence, got {lines}'
+    if observed.route == 'landing':
+        pattern = rf'covered: unit {seq} (\(.*\) )?by the clean landing verdict '
+        return (
+            ''
+            if len(lines) == 1 and re.match(pattern, lines[0])
+            else f'expected a landing line, got {lines}'
+        )
+    if observed.route == 'fix':
+        want = (
+            f'covered: unit {seq} by its verified fix, unit {world.seq[observed.fix]}'
+        )
+        return '' if lines == [want] else f'expected {want!r}, got {lines}'
+    if len(lines) == 1 and lines[0].startswith(f'unverified: unit {seq}'):
+        return ''
+    return f'expected an unverified line, got {lines}'
+
+
+class KitchenConformanceTests(unittest.TestCase):
+    """The committed traces of the kitchen model (models/kitchen/lifecycle.spock, model conformance) replayed against `kitchen.sh land-check`."""
+
+    def world(self, events):
+        class Host(KitchenScriptTests):
+            def spawn_roles(self):
+                pass
+
+        host = Host('run_sh')
+        host.setUp()
+        self.addCleanup(host.doCleanups)
+        return ConformanceWorld(host, events)
+
+    def replay(self, name):
+        events = conformance_trace(name)
+        world = self.world(events)
+        asserted = 0
+        for line, event in enumerate(events, 1):
+            observed = conformance_apply(world, event)
+            if observed is None:
+                continue
+            output = world.land_check()
+            problem = conformance_problem(world, observed, output)
+            self.assertEqual(
+                problem,
+                '',
+                f'{name} line {line}: {event["action"]} {event["args"]}: {problem}\n{output}',
+            )
+            asserted += 1
+        self.assertGreater(asserted, 0, f'{name} has no observation')
+
+    def test_kitchen_conformance_replays_trace_001(self):
+        self.replay('trace-001')
+
+    def test_kitchen_conformance_replays_trace_002(self):
+        self.replay('trace-002')
+
+    def test_kitchen_conformance_replays_trace_003(self):
+        self.replay('trace-003')
+
+    def test_kitchen_conformance_replays_trace_004(self):
+        self.replay('trace-004')
+
+    def test_kitchen_conformance_replays_trace_005(self):
+        self.replay('trace-005')
+
+    def test_kitchen_conformance_replays_every_committed_trace(self):
+        found = sorted(p.stem for p in CONFORMANCE_TRACES.glob('trace-*.ndjson'))
+        tested = sorted(
+            re.sub(r'.*_(\d+)$', r'trace-\1', n)
+            for n in dir(self)
+            if n.startswith('test_kitchen_conformance_replays_trace_')
+        )
+        self.assertEqual(found, tested)
