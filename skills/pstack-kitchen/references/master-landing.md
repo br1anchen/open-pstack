@@ -6,11 +6,17 @@ The detail behind step 8 of [master.md](master.md).
    than clean, reject or inconclusive) covers nothing in land-check, and
    `revise` refuses it; read it before a fix brief.
    A clean verdict covers a unit only while every head the store recorded for
-   it (the report's `head:`, and the last step when it came after the report)
-   is inside the head the verdict proved. A unit stepped after its verdict
-   fails land-check with `clean verdict <file> proved <head>; unit head <head>
-   was recorded after it`: verify it again, or run `verify --landing`, which
-   folds it in. A fix covers its rejected unit by the same rule, for the unit
+   it is inside the head the verdict proved: the report's `head:`, and the
+   last step when it was recorded after the verdict's verification started
+   (its `send-verify` row in events.tsv, else the packet's or the verdict's
+   file time). A step recorded before that never counts, whatever its sha.
+   A unit stepped after it, an amend recorded with `step` included, fails
+   land-check with `clean verdict <file> proved <head>; unit head <head> was
+   recorded after it`: verify it again, or run `verify --landing`, which folds
+   it in. A verdict that names no `range:` line proves no head, and land-check
+   says so (`has no range: line`): verify the unit again. A head that does not
+   resolve here is missing evidence, and the line names it and the bundle that
+   carried it. A fix covers its rejected unit by the same rule, for the unit
    and each fix between. A commit made with no `step` and no report rewrite is
    not seen.
    A squash or rebase step touches no profile, so before the landing brief,
