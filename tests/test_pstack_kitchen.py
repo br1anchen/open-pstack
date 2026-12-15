@@ -2731,6 +2731,7 @@ class DoctorTests(KitchenTests):
                 'lessons': 'ok',
                 'coverage': 'ok',
                 'profiles': 'ok',
+                'head reflog': 'ok',
                 'commands': 'ok',
                 'fast gates': 'ok',
                 'features': 'ok',
@@ -6954,22 +6955,6 @@ esac
         self.commit('second')
         self.git('branch', 'other', 'HEAD~1')
         self.git('worktree', 'add', '-q', str(Path(self.tmp.name) / 'wt'), '-b', 'wt')
-        quiet = Path(self.tmp.name) / 'quiet'
-        subprocess.run(['git', 'init', '-q', str(quiet)], check=True, env=self.env)
-        for kv in (
-            ('core.logAllRefUpdates', 'false'),
-            ('user.email', 'a@b'),
-            ('user.name', 'a'),
-        ):
-            subprocess.run(['git', '-C', str(quiet), 'config', *kv], check=True)
-        subprocess.run(
-            ['git', '-C', str(quiet), 'commit', '-q', '--allow-empty', '-m', 'a'],
-            check=True,
-            env=self.env,
-        )
-        subprocess.run(
-            ['git', '-C', str(quiet), 'branch', 'other'], check=True, env=self.env
-        )
 
         def run(cwd, *args):
             return subprocess.run(
@@ -6978,7 +6963,19 @@ esac
                 capture_output=True,
                 text=True,
                 env=self.env,
+                timeout=60,
             ).stdout.strip()
+
+        quiet = Path(self.tmp.name) / 'quiet'
+        run(self.tmp.name, 'init', '-q', str(quiet))
+        for kv in (
+            ('core.logAllRefUpdates', 'false'),
+            ('user.email', 'a@b'),
+            ('user.name', 'a'),
+        ):
+            run(quiet, 'config', *kv)
+        run(quiet, 'commit', '-q', '--allow-empty', '-m', 'a')
+        run(quiet, 'branch', 'other')
 
         def kitchen(cwd, cmd, file):
             subprocess.run(
