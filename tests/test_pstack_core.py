@@ -5668,6 +5668,52 @@ class CoreTests(unittest.TestCase):
         ):
             self.assertEqual(landing.verified_fix('/st', '001', covers), '004')
 
+    def test_a_verification_starts_at_its_send_verify_row_else_its_packet_else_its_verdict(
+        self,
+    ):
+        sys.path.insert(0, str(root / 'skills/pstack-kitchen/scripts'))
+        try:
+            import variant as kitchen_variant
+        finally:
+            sys.path.pop(0)
+        kitchen_variant.load_kitchen_core()
+        from kitchen_core import units
+
+        store = self.path / 'st'
+        (store / 'verdicts').mkdir(parents=True)
+
+        def row(epoch, unit, detail):
+            return f'2026-01-01T00:00:00Z\t{epoch}\tmaster\tsend-verify\t{unit}\t{detail}\n'
+
+        (store / 'events.tsv').write_text(
+            row(100, '001-x', 'claude:001')
+            + row(150, '002-y', 'claude:002')
+            + row(200, '001-x', 'claude:001')
+            + row(900, '001-x', 'claude:001')
+            + row(120, '-', 'claude:landing')
+        )
+
+        def verdict(name, mtime, packet=None):
+            path = store / 'verdicts' / name
+            path.write_text('# V\n')
+            os.utime(path, (mtime, mtime))
+            if packet is not None:
+                p = store / 'verdicts' / name.replace('.md', '-packet.md')
+                p.write_text('# P\n')
+                os.utime(p, (packet, packet))
+            return str(path)
+
+        start = lambda path: units.verification_start(str(store), path)
+        # v1 is the first row of its brief, v2 the second, the landing verdict the landing row.
+        self.assertEqual(start(verdict('001-x-v1.md', 500)), 100)
+        self.assertEqual(start(verdict('001-x-v2.md', 500)), 200)
+        self.assertEqual(start(verdict('landing-v1.md', 500)), 120)
+        # A row later than the verdict file is no match: the packet's mtime, else the verdict's, says.
+        self.assertEqual(start(verdict('001-x-v3.md', 500, packet=300)), 300)
+        self.assertEqual(start(verdict('003-z-v1.md', 500)), 500)
+        # Nothing at all: a missing verdict is 0.
+        self.assertEqual(start(str(store / 'verdicts/009-q-v1.md')), 0)
+
     def test_a_fix_brief_takes_the_last_briefs_sections_or_the_units_scopes_and_the_findings_for_a_landing_verdict(
         self,
     ):
@@ -10303,6 +10349,14 @@ class CoreTests(unittest.TestCase):
             'paths = ["contracts/**"]\nmanifests = ["requirements.txt"]\n',
         )
         later = [('write', 'later.txt', 'L\n'), ('commit', 'later')]
+        # No send-verify row: the verdict file's mtime, 1000, is when its verification started, so a step is after it when its epoch is later.
+        stamped = {'verdicts/001-x-v1.md': 1000}
+        amend = [
+            ('git', 'checkout', '-q', '-b', 'side', '{c1}'),
+            ('write', 'amend.txt', 'A\n'),
+            ('commit', 'amended'),
+            ('git', 'checkout', '-q', 'main'),
+        ]
         fix_files = {
             'briefs/002-fix.md': '# B\n\nplaybook: bug-fix\ncommit: yes\n\n## Context\n\n- verdict: {st}/verdicts/001-x-v1.md\n- original brief: {st}/briefs/001-x.md\n',
             'verdicts/001-x-v1.md': '# V\n\nstatus: reject\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n',
@@ -10321,20 +10375,37 @@ class CoreTests(unittest.TestCase):
                     'reports/001-x.md': '# R\n\nstatus: done\nhead: {c3}\n',
                 }
             ),
-            'a step recorded after the report': world(
-                files={**clean, 'steps/001-x.tsv': '1\t{c3}\t1\t\tlater\n'}
+            'a step recorded after the verification started': world(
+                files={**clean, 'steps/001-x.tsv': '1\t{c3}\t2000\t\tlater\n'},
+                mtimes=stamped,
             ),
-            'an amended step sha beside the report head': world(
-                gitops=[
-                    ('git', 'checkout', '-q', '-b', 'side', '{c1}'),
-                    ('write', 'amend.txt', 'A\n'),
-                    ('commit', 'amended'),
-                    ('git', 'checkout', '-q', 'main'),
-                ],
+            'a step recorded before the verification started': world(
+                files={**clean, 'steps/001-x.tsv': '1\t{c3}\t500\t\tearlier\n'},
+                mtimes=stamped,
+            ),
+            'an amend after the verdict recorded as a step': world(
+                gitops=amend,
+                files={**clean, 'steps/001-x.tsv': '1\t{amended}\t2000\t\tamended\n'},
+                mtimes=stamped,
+            ),
+            'an amend before the verdict that the report head names': world(
+                gitops=amend,
                 files={
-                    'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1}..{c2}\n\n## Evidence\n\n```\n$ true\n```\n',
-                    'steps/001-x.tsv': '1\t{amended}\t1\t\tamended\n',
+                    'verdicts/001-x-v1.md': clean['verdicts/001-x-v1.md'].replace(
+                        '{c2}', '{amended}'
+                    ),
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {amended}\n',
+                    'steps/001-x.tsv': '1\t{c2}\t500\t\tbefore the amend\n',
                 },
+                mtimes=stamped,
+            ),
+            'an orphan step sha before the verdict': world(
+                files={**clean, 'steps/001-x.tsv': '1\tdeadbeefcafe\t500\t\tgone\n'},
+                mtimes=stamped,
+            ),
+            'a step after the verdict whose sha is gone': world(
+                files={**clean, 'steps/001-x.tsv': '1\tdeadbeefcafe\t2000\t\tgone\n'},
+                mtimes=stamped,
             ),
             'a nine character range head': world(
                 files={
@@ -10603,8 +10674,27 @@ class CoreTests(unittest.TestCase):
                 0,
                 'covered: unit 001 by the clean landing verdict',
             ),
-            'a step recorded after the report': (2, 'was recorded after it'),
-            'an amended step sha beside the report head': (0, 'land-check: pass'),
+            'a step recorded after the verification started': (
+                2,
+                'was recorded after it',
+            ),
+            'a step recorded before the verification started': (
+                0,
+                'land-check: pass',
+            ),
+            'an amend after the verdict recorded as a step': (
+                2,
+                'was recorded after it',
+            ),
+            'an amend before the verdict that the report head names': (
+                0,
+                'land-check: pass',
+            ),
+            'an orphan step sha before the verdict': (0, 'land-check: pass'),
+            'a step after the verdict whose sha is gone': (
+                2,
+                'deadbeefcafe',
+            ),
             'a nine character range head': (0, 'land-check: pass'),
             'a batch verdict where one unit moved': (
                 2,

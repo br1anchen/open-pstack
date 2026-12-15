@@ -442,19 +442,25 @@ def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
     if not unit.head:
         return ''
     root = unit.root
-    later = []
-    for named in recorded_heads(store, brief):
-        commit = commit_of(root, named)
-        if commit and commit != unit.head:
-            moved = copy.copy(unit)
-            moved.head = commit
-            later.append(moved)
+    laters = {}
+
+    def later_for(held):
+        """The unit at each head the store recorded after this landing verdict's verification started."""
+        if held.path not in laters:
+            laters[held.path] = []
+            for named in recorded_heads(store, brief, held.path):
+                commit = commit_of(root, named)
+                if commit and commit != unit.head:
+                    moved = copy.copy(unit)
+                    moved.head = commit
+                    laters[held.path].append(moved)
+        return laters[held.path]
 
     def holds_later(held):
         return all(
             inclusion(moved, held.index).covered
             or commit_tree(root, moved.head) == commit_tree(root, held.head)
-            for moved in later
+            for moved in later_for(held)
         )
 
     newest = None

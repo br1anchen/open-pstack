@@ -25,6 +25,7 @@ from pstack_core.errors import (
 from pstack_core.review import range_floor, trunk_ref
 from pstack_core.steplog import StepLog
 from pstack_core.store import (
+    events,
     expected_report,
     header_field,
     load,
@@ -387,20 +388,49 @@ def same_head(a, b):
     return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
 
 
-def recorded_heads(store, brief):
-    """The heads the store records for a unit, as named: its report's head:, and its last step's sha when that step came after the report (the
-    report's head is an ancestor of it) or either name does not resolve. A step sha the report's head holds, or that sits beside it (an amended step
-    leaves an orphan the report's head replaced), is left out: the report decides then."""
+def verification_start(store, verdict_path):
+    """The epoch a verdict's verification started, or 0 when nothing says. The verdict `<unit>-v<k>.md` is the k-th `send-verify` row for that brief in
+    events.tsv (column 5; a landing verdict's rows name no brief and end their detail in `:landing`), when that row is no later than the verdict
+    file; else the packet file's mtime, else the verdict file's mtime."""
+    name = os.path.basename(verdict_path)
+    found = re.fullmatch(r'(.+)-v([0-9]+)\.md', name)
+
+    def mtime(path):
+        try:
+            return int(os.path.getmtime(path))
+        except OSError:
+            return 0
+
+    written = mtime(verdict_path)
+    if found:
+        brief, k = found.group(1), int(found.group(2))
+        rows = []
+        for line in events(store):
+            cols = line.split('\t')
+            if len(cols) < 5 or cols[3] != 'send-verify' or not cols[1].isdigit():
+                continue
+            if brief == 'landing':
+                match = cols[4] == '-' and cols[5:6] and cols[5].endswith(':landing')
+            else:
+                match = cols[4] == brief
+            if match:
+                rows.append(int(cols[1]))
+        if 1 <= k <= len(rows) and rows[k - 1] <= written:
+            return rows[k - 1]
+    return mtime(packet_of(verdict_path)) or written
+
+
+def recorded_heads(store, brief, verdict_path):
+    """The heads the store recorded for a unit that a verdict has to hold, as named: its report's head:, always (the verifier's range head judges it),
+    and its last step's sha when that step was recorded after the verdict's verification started (`verification_start` says when), whatever its
+    shape. A step recorded before it never counts: the verifier checked out the range head after it. A step with no epoch counts."""
     report = expected_report(store, brief)
     named = header_field(report, 'head') if os.path.isfile(report) else ''
+    heads = [named] if named else []
     last = StepLog(store, brief).last()
-    step = last.sha if last else ''
-    heads = [h for h in (named,) if h]
-    if step and not (named and same_head(step, named)):
-        root = repo_root(store)
-        a, b = commit_of(root, step), commit_of(root, named) if named else ''
-        if not (a and b) or (a != b and is_ancestor(root, b, a)):
-            heads.append(step)
+    if last and last.sha and last.sha not in heads:
+        if last.epoch is None or last.epoch > verification_start(store, verdict_path):
+            heads.append(last.sha)
     return heads
 
 
@@ -411,7 +441,7 @@ def verdict_cover(store, seq, verdict, indexes=None):
         brief = unit_brief(store, seq)
     except NoBrief:
         return Cover('unknown', unresolved=seq)
-    heads = recorded_heads(store, brief)
+    heads = recorded_heads(store, brief, verdict.path)
     if not heads:
         return Cover('holds')
     proved = verdict.refs()[1]
