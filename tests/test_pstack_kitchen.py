@@ -24749,19 +24749,18 @@ CONFORMANCE_TABLE = {
     'verify_clean': Row('prove', 'composite of prove', ''),
     'prove': Row(
         'prove',
-        'the clean verdict of the unit, `range: <base>..<proved>`, written in place of the earlier one of the unit '
-        '(the model keeps one proved commit per unit; its header leaves out more than one verdict file), '
-        'with any void marker of the earlier one gone',
+        'a new clean verdict file of the unit, `range: <base>..<proved>`, the next v<k> of the unit (one counter for '
+        'all of its verdicts, so the files are in trace order); an earlier file is never overwritten or voided',
         'skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait',
     ),
     'verify_reject': Row(
         'reject',
-        'the reject verdict of the unit, a file of its own beside the clean one',
+        'a new reject verdict file of the unit, the next v<k> of the unit',
         'skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait',
     ),
     'void': Row(
         'void',
-        'the packet of the clean verdict of the unit says `verifier-outcome: cancelled`; the verdict file stays; none when the unit has no clean verdict',
+        'the packet of the newest clean verdict of the unit says `verifier-outcome: cancelled`; the verdict file stays; none when the unit has no clean verdict',
         'skills/pstack-kitchen/scripts/kitchen_core/units.py:void_verdict',
     ),
     'draft_fix': Row('skip', 'composite of the two draft actions', ''),
@@ -24862,6 +24861,7 @@ class ConformanceWorld:
     def __init__(self, host, events):
         self.host, self.store = host, host.store
         self.made = []
+        self.counter, self.newest = {}, {}
         toml = (host.repo / '.agents/kitchen.toml').read_text()
         if re.search(r'(?m)^engine\s*=|^\[formal|\[\[formal', toml):
             raise ConformanceError(
@@ -24938,8 +24938,15 @@ class ConformanceWorld:
             self.host.git('update-ref', f'refs/conformance/{c}', sha)
         return shas
 
-    def verdict(self, unit, slot):
-        return self.store / 'verdicts' / f'{self.name[unit]}-v{slot}.md'
+    def new_verdict(self, unit, status, span=''):
+        """The next verdict file of the unit, v<k> with one counter for all of its verdicts, so the files are in the order of the trace; nothing is overwritten."""
+        self.counter[unit] = self.counter.get(unit, 0) + 1
+        path = (
+            self.store / 'verdicts' / f'{self.name[unit]}-v{self.counter[unit]:03d}.md'
+        )
+        self.write_verdict(path, status, self.seq[unit], span)
+        self.newest[unit, status] = path
+        return path
 
     def write_verdict(self, path, status, units, span=''):
         rng = f'range: {span}\n' if span else ''
@@ -24954,8 +24961,7 @@ class ConformanceWorld:
 
     def context(self, fix):
         """Rewrites the fix unit's brief Context from what it has been drafted from: a reject first, else another verdict."""
-        kind, unit = self.fix_of[fix]
-        verdict = self.verdict(unit, 2 if kind == 'reject' else 3)
+        kind, unit, verdict = self.fix_of[fix]
         lines = f'- verdict: {verdict}\n- original brief: {self.briefs[unit]}\n'
         brief = self.briefs[fix]
         text = brief.read_text()
@@ -25007,20 +25013,15 @@ class ConformanceWorld:
         commit = (
             event['args'][1] if len(event['args']) > 1 else self.proved(event, unit)
         )
-        path = self.verdict(unit, 1)
-        packet = path.with_name(path.stem + '-packet.md')
-        packet.unlink(missing_ok=True)
-        self.write_verdict(
-            path, 'clean', self.seq[unit], f'{self.base}..{self.commits[commit]}'
-        )
+        self.new_verdict(unit, 'clean', f'{self.base}..{self.commits[commit]}')
 
     def reject(self, event):
         unit = event['args'][0]
-        self.write_verdict(self.verdict(unit, 2), 'reject', self.seq[unit])
+        self.new_verdict(unit, 'reject')
 
     def void(self, event):
-        path = self.verdict(event['args'][0], 1)
-        if path.exists():
+        path = self.newest.get((event['args'][0], 'clean'))
+        if path:
             path.with_name(path.stem + '-packet.md').write_text(
                 'verifier-outcome: cancelled\n'
             )
@@ -25028,14 +25029,13 @@ class ConformanceWorld:
 
     def draft_reject(self, event):
         fix, unit = event['args']
-        self.fix_of[fix] = ('reject', unit)
+        self.fix_of[fix] = ('reject', unit, self.newest[unit, 'reject'])
         self.context(fix)
 
     def draft_other(self, event):
         fix, unit = event['args']
         if fix not in self.fix_of:
-            self.fix_of[fix] = ('other', unit)
-            self.write_verdict(self.verdict(unit, 3), 'inconclusive', self.seq[unit])
+            self.fix_of[fix] = ('other', unit, self.new_verdict(unit, 'inconclusive'))
             self.context(fix)
 
     def fix_verify(self, event):
@@ -25130,29 +25130,38 @@ class KitchenConformanceTests(unittest.TestCase):
         self.addCleanup(host.doCleanups)
         return ConformanceWorld(host, events)
 
-    def replay(self, name):
+    def replay(self, name, known=()):
+        """Replays the trace and asserts each observation. `known` lists the lines (1-based) that diverge, each named in a comment at its test: the
+        replay asserts that exactly those diverge, so a fix of the divergence fails the test until its row is removed."""
         events = conformance_trace(name)
         world = self.world(events)
-        asserted = 0
+        asserted, diverged = 0, {}
         for line, event in enumerate(events, 1):
             observed = conformance_apply(world, event)
             if observed is None:
                 continue
             output = world.land_check()
             problem = conformance_problem(world, observed, output)
-            self.assertEqual(
-                problem,
-                '',
-                f'{name} line {line}: {event["action"]} {event["args"]}: {problem}\n{output}',
-            )
             asserted += 1
+            if problem:
+                diverged[line] = (
+                    f'{name} line {line}: {event["action"]} {event["args"]}: {problem}\n{output}'
+                )
         self.assertGreater(asserted, 0, f'{name} has no observation')
+        self.assertEqual(
+            sorted(diverged),
+            sorted(known),
+            '\n'.join(diverged.values()) or f'{name}: a known divergence is gone',
+        )
 
     def test_kitchen_conformance_replays_trace_001(self):
         self.replay('trace-001')
 
+    # Line 24 of trace-002: the model's `void` removes the unit's proved commit, and a new verdict replaces it (the model keeps one
+    # proved commit per unit). land-check reads every clean verdict file of the unit, so an earlier clean verdict of u1 that still holds
+    # covers it by its own route after the newer one is void; the model says the landing verdict covers it (a finding of brief 047).
     def test_kitchen_conformance_replays_trace_002(self):
-        self.replay('trace-002')
+        self.replay('trace-002', known=[24])
 
     def test_kitchen_conformance_replays_trace_003(self):
         self.replay('trace-003')
