@@ -371,12 +371,14 @@ def heads_in(store, head, units):
 @dataclass(frozen=True)
 class Cover:
     """Whether a clean verdict still covers a unit: kind 'holds', 'stale' (`proved`, the head the verdict proved, is not where `recorded`, a head the
-    store recorded for the unit afterwards, is) or 'unknown' (`unresolved` names a head that does not resolve here, or is missing)."""
+    store recorded for the unit afterwards, is) or 'unknown', whose `cause` is 'no range' (the verdict names no range head), 'range head unresolved'
+    or 'unit head unresolved' (`unresolved` is the head this checkout does not have) or 'no brief' (`unresolved` is the unit)."""
 
     kind: str
     proved: str = ''
     recorded: str = ''
     unresolved: str = ''
+    cause: str = ''
 
     @property
     def holds(self):
@@ -440,24 +442,31 @@ def verdict_cover(store, seq, verdict, indexes=None):
     try:
         brief = unit_brief(store, seq)
     except NoBrief:
-        return Cover('unknown', unresolved=seq)
+        return Cover('unknown', unresolved=seq, cause='no brief')
     heads = recorded_heads(store, brief, verdict.path)
     if not heads:
         return Cover('holds')
     proved = verdict.refs()[1]
     if not proved:
-        return Cover('unknown', unresolved='range head')
+        return Cover('unknown', cause='no range')
     if all(same_head(h, proved) for h in heads):
         return Cover('holds')
     root = repo_root(store)
     proved_commit = commit_of(root, proved)
     if not proved_commit:
-        return Cover('unknown', proved=proved, unresolved=proved)
+        return Cover(
+            'unknown', proved=proved, unresolved=proved, cause='range head unresolved'
+        )
     unit = RecordedUnit(store, brief)
     for named in heads:
         commit = commit_of(root, named)
         if not commit:
-            return Cover('unknown', proved=proved_commit, unresolved=named)
+            return Cover(
+                'unknown',
+                proved=proved_commit,
+                unresolved=named,
+                cause='unit head unresolved',
+            )
         moved = copy.copy(unit)
         moved.head = commit
         if carried(moved, proved_commit, indexes).kind not in ('direct', 'rebased'):

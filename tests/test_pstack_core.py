@@ -5668,6 +5668,25 @@ class CoreTests(unittest.TestCase):
         ):
             self.assertEqual(landing.verified_fix('/st', '001', covers), '004')
 
+    def test_a_unit_with_no_brief_has_a_verdict_that_covers_nothing_and_says_so(self):
+        sys.path.insert(0, str(root / 'skills/pstack-kitchen/scripts'))
+        try:
+            import variant as kitchen_variant
+        finally:
+            sys.path.pop(0)
+        kitchen_variant.load_kitchen_core()
+        from kitchen_core import landing, units
+
+        store = self.path / 'st'
+        (store / 'briefs').mkdir(parents=True)
+        (store / 'pair.json').write_text('{"git_root": "%s"}' % self.path)
+        cover = units.verdict_cover(
+            str(store), '007', units.Verdict('v.md', 'clean', '007', '', '')
+        )
+        self.assertEqual((cover.kind, cover.cause), ('unknown', 'no brief'))
+        line = landing.unverified_line(str(store), str(self.path), '007', '', cover)
+        self.assertIn('unit 007 has no brief', line)
+
     def test_a_verification_starts_at_its_send_verify_row_else_its_packet_else_its_verdict(
         self,
     ):
@@ -10421,6 +10440,11 @@ class CoreTests(unittest.TestCase):
                     'reports/001-x.md': '# R\n\nstatus: done\nhead: {c3}\n',
                 }
             ),
+            'a clean verdict with no range line': world(
+                files={
+                    'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\n\n## Evidence\n\n```\n$ true\n```\n'
+                }
+            ),
             'a verdict whose range head does not resolve': world(
                 files={
                     'verdicts/001-x-v1.md': '# V\n\nstatus: clean\nunits: 001\nrange: {c1}..deadbeef0\n\n## Evidence\n\n```\n$ true\n```\n'
@@ -10693,12 +10717,16 @@ class CoreTests(unittest.TestCase):
             'an orphan step sha before the verdict': (0, 'land-check: pass'),
             'a step after the verdict whose sha is gone': (
                 2,
-                'deadbeefcafe',
+                '(unit head: deadbeefcafe)',
             ),
             'a nine character range head': (0, 'land-check: pass'),
             'a batch verdict where one unit moved': (
                 2,
                 'unverified: unit 001: clean verdict',
+            ),
+            'a clean verdict with no range line': (
+                2,
+                'has no range: line, so it proves no head',
             ),
             'a verdict whose range head does not resolve': (
                 2,

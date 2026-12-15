@@ -647,8 +647,18 @@ def recovery_command(store, root, seq):
 
 
 def unverified_line(store, root, seq, brief, cover=None):
-    """The problem line for a unit nothing covers: that its clean verdict is stale (the unit moved after it), what evidence of it is gone and how to
-    prove it again, else that it has no clean verdict. `cover` is the Cover of the unit's newest clean verdict, when it has one."""
+    """The problem line for a unit nothing covers: that its clean verdict is stale (the unit moved after it) or says nothing of a head (no range, no
+    brief), what evidence of it is gone and how to prove it again, else that it has no clean verdict. `cover` is the Cover of the unit's newest clean
+    verdict, when it has one."""
+    unknown = cover is not None and cover.kind == 'unknown'
+    if unknown and cover.cause == 'no range':
+        path = clean_cover(store, seq)[0]
+        return (
+            f'unverified: unit {seq}: clean verdict {path} has no range: line, so it proves no head '
+            f'(kitchen.sh verify {store} {seq}, or verify --landing)\n'
+        )
+    if unknown and cover.cause == 'no brief':
+        return f'unverified: unit {seq} has no brief under {store}/briefs, so no verdict can cover it\n'
     gone = missing_evidence(store, root, brief)
     if cover is not None and cover.kind == 'stale' and not gone:
         path = clean_cover(store, seq)[0]
@@ -656,8 +666,13 @@ def unverified_line(store, root, seq, brief, cover=None):
             f'unverified: unit {seq}: clean verdict {path} proved {cover.proved[:9]}; unit head {cover.recorded[:9]} was recorded after it '
             f'(kitchen.sh verify {store} {seq}, or verify --landing)\n'
         )
-    if gone is None and cover is not None and cover.kind == 'unknown':
-        gone = ('verdict range head', cover.unresolved or 'none')
+    if gone is None and unknown:
+        gone = (
+            'verdict range head'
+            if cover.cause == 'range head unresolved'
+            else 'unit head',
+            cover.unresolved,
+        )
     if not gone:
         return f'unverified: unit {seq} has no clean verdict (kitchen.sh verify {store} {seq})\n'
     command, carried = recovery_command(store, root, seq)
