@@ -5739,7 +5739,12 @@ class CoreTests(unittest.TestCase):
 
         store = self.path / 'st'
         (store / 'reports').mkdir(parents=True)
-        for name, head in (('001-x', 'abcdef0123456789'), ('002-y', 'fedcba9876')):
+        for name, head in (
+            ('001-x', 'abcdef0123456789'),
+            ('002-y', 'fedcba9876'),
+            ('004-s', 'abcdef0'),
+            ('005-t', 'abcde'),
+        ):
             (store / 'reports' / f'{name}.md').write_text(
                 f'# R\n\nstatus: done\nhead: {head}\n'
             )
@@ -5758,11 +5763,16 @@ class CoreTests(unittest.TestCase):
             + row(900, 'finish-verify-fail', '002-y', 'fedcba987')
             + row(950, 'finish-verify-pass', '002-y', 'fedcba987')
             + row(960, 'finish-verify-pass', '003-z', 'abcdef012')
+            + row(50, 'step', '004-s', 'abcdef012')
+            + row(700, 'finish-verify-pass', '004-s', 'abcdef012')
+            + row(710, 'finish-verify-pass', '005-t', 'abcde')
         )
         when = lambda brief: units.report_time(str(store), brief)
         self.assertEqual(when('001-x'), 300)
         self.assertEqual(when('002-y'), 950)
         self.assertIsNone(when('003-z'))
+        self.assertEqual(when('004-s'), 700)
+        self.assertIsNone(when('005-t'))
 
     def test_a_fix_brief_takes_the_last_briefs_sections_or_the_units_scopes_and_the_findings_for_a_landing_verdict(
         self,

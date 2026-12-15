@@ -399,7 +399,7 @@ def same_head(a, b):
 def report_time(store, brief):
     """The epoch of the first passing `finish` at the unit's report head, or None. `finish` writes a `finish-verify-pass` row (column 5 the brief's `NNN-slug`,
     column 6 the head's first 9 characters; `brief` is its path or that name) when the Verify commands pass at the report's `head:`, and refuses a head older
-    than the last step, so the earliest row whose head the report's head begins with is when the report named this head. A repeat `notify` or a re-sent report
+    than the last step, so the earliest row whose head is the report's head or its abbreviation (`same_head`) is when the report named this head. A repeat `notify` or a re-sent report
     adds rows later and moves nothing. The verifier proves that head, so a step recorded after this time is one it did not see. None when the report has no
     head, or no row names it (an older run, a report never finished at that head)."""
     name = os.path.basename(brief).removesuffix('.md')
@@ -415,7 +415,7 @@ def report_time(store, brief):
             and cols[3] == 'finish-verify-pass'
             and cols[4] == name
             and cols[5]
-            and named.startswith(cols[5])
+            and same_head(named, cols[5])
             and cols[1].isdigit()
         ):
             found = int(cols[1]) if found is None else min(found, int(cols[1]))
