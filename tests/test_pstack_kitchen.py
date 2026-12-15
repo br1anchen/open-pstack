@@ -25065,12 +25065,38 @@ class ConformanceWorld:
     def land_check(self):
         """land-check's output on the world as it stands; run again only when an operation changed the world since the last run."""
         if self.dirty:
-            self.output = self.host.run_sh('land-check', str(self.store), code=None)
+            result = subprocess.run(
+                [str(self.host.script), 'land-check', str(self.store)],
+                cwd=self.host.repo,
+                env=self.host.env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+            self.output = result.stdout + result.stderr
+            problem = conformance_answer_problem(result.returncode, self.output)
+            if problem:
+                raise ConformanceError(
+                    f'land-check gave no answer: {problem}\n{self.output}'
+                )
             self.dirty = False
         return self.output
 
     def accepted(self, unit):
         return (self.store / 'reviews' / f'{self.name[unit]}.md').exists()
+
+
+def conformance_answer_problem(code, output):
+    """'' when land-check answered: exit 0 and its `land-check: pass` line, or exit 2 and at least one `unverified:` or `unreviewed:` line with
+    no pass line; else what is wrong (a usage error, a traceback, an empty output)."""
+    passed = re.search(r'(?m)^land-check: pass \(review engine: ', output)
+    refused = re.search(r'(?m)^(unverified|unreviewed): unit \d+', output)
+    if code == 0 and passed and not refused:
+        return ''
+    if code == 2 and refused and not passed and 'Traceback' not in output:
+        return ''
+    return f'exit {code}, {"a pass line" if passed else "no pass line"}, {"a refusal line" if refused else "no refusal line"}'
 
 
 def conformance_apply(world, event):
@@ -25140,7 +25166,12 @@ class KitchenConformanceTests(unittest.TestCase):
             observed = conformance_apply(world, event)
             if observed is None:
                 continue
-            output = world.land_check()
+            try:
+                output = world.land_check()
+            except ConformanceError as error:
+                self.fail(
+                    f'{name} line {line}: {event["action"]} {event["args"]}: {error}'
+                )
             problem = conformance_problem(world, observed, output)
             asserted += 1
             if problem:
@@ -25198,6 +25229,17 @@ class KitchenConformanceTests(unittest.TestCase):
         self.assertTrue(
             moved, 'no obs_uncovered on a unit whose clean verdict proved another head'
         )
+
+    def test_kitchen_conformance_a_land_check_that_gives_no_answer_fails_by_name(self):
+        world = self.world([{'action': 'init'}, {'action': 'accept', 'args': ['u1']}])
+        conformance_apply(world, {'action': 'accept', 'args': ['u1']})
+        self.assertIn('unverified: unit 001', world.land_check())
+        world.store = world.store / 'nowhere'
+        world.dirty = True
+        with self.assertRaisesRegex(ConformanceError, 'land-check gave no answer'):
+            world.land_check()
+        self.assertIn('exit 0', conformance_answer_problem(0, ''))
+        self.assertIn('no refusal line', conformance_answer_problem(2, 'usage: x\n'))
 
     def test_kitchen_conformance_an_action_with_no_row_fails_by_name(self):
         with self.assertRaisesRegex(ConformanceError, 'action frobnicate has no row'):
