@@ -24964,3 +24964,98 @@ class ConformanceWorld:
             )
         )
         self.dirty = True
+
+    def skip(self, event):
+        return None
+
+    def step(self, event):
+        unit, commit = event['args'][:2]
+        sha = self.commits[commit]
+        log = self.store / 'steps' / f'{self.name[unit]}.tsv'
+        log.parent.mkdir(exist_ok=True)
+        rows = log.read_text().splitlines() if log.exists() else []
+        rows.append(f'{len(rows) + 1}\t{sha}\t{self.tick()}\t\t{commit}')
+        log.write_text('\n'.join(rows) + '\n')
+        (self.store / 'reports' / f'{self.name[unit]}.md').write_text(
+            f'# Report\n\nstatus: done\nhead: {sha}\n'
+        )
+        self.dirty = True
+
+    def accept(self, event):
+        (self.store / 'reviews').mkdir(exist_ok=True)
+        (self.store / 'reviews' / f'{self.name[event["args"][0]]}.md').write_text(
+            'verdict: accept\n'
+        )
+        self.dirty = True
+
+    def proved(self, event, unit):
+        """The commit the event's state records as proved for the unit."""
+        found = [c for u, c in event['state']['proved'] if u == unit]
+        if len(found) != 1:
+            raise ConformanceError(
+                f'event {event["action"]} leaves {unit} proved on {found}'
+            )
+        return found[0]
+
+    def prove(self, event):
+        unit = event['args'][0]
+        commit = (
+            event['args'][1] if len(event['args']) > 1 else self.proved(event, unit)
+        )
+        path = self.verdict(unit, 1)
+        packet = path.with_name(path.stem + '-packet.md')
+        packet.unlink(missing_ok=True)
+        self.write_verdict(
+            path, 'clean', self.seq[unit], f'{self.base}..{self.commits[commit]}'
+        )
+
+    def reject(self, event):
+        unit = event['args'][0]
+        self.write_verdict(self.verdict(unit, 2), 'reject', self.seq[unit])
+
+    def void(self, event):
+        path = self.verdict(event['args'][0], 1)
+        if path.exists():
+            path.with_name(path.stem + '-packet.md').write_text(
+                'verifier-outcome: cancelled\n'
+            )
+            self.dirty = True
+
+    def draft_reject(self, event):
+        fix, unit = event['args']
+        self.fix_of[fix] = ('reject', unit)
+        self.context(fix)
+
+    def draft_other(self, event):
+        fix, unit = event['args']
+        if fix not in self.fix_of:
+            self.fix_of[fix] = ('other', unit)
+            self.write_verdict(self.verdict(unit, 3), 'inconclusive', self.seq[unit])
+            self.context(fix)
+
+    def fix_verify(self, event):
+        fix = event['args'][0]
+        self.prove({**event, 'args': [fix, self.proved(event, fix)]})
+
+    def land_verdict(self, event):
+        commit = event['args'][0]
+        if commit not in self.landing:
+            self.landing[commit] = (
+                self.store / 'verdicts' / f'landing-v{len(self.landing) + 1}.md'
+            )
+            self.write_verdict(
+                self.landing[commit],
+                'clean',
+                'landing',
+                f'{self.base}..{self.commits[commit]}',
+            )
+
+
+def conformance_apply(world, event):
+    """Makes the event's operation in the world. An observation returns what it says land-check says; every other action returns None. It knows nothing of where the event came from."""
+    row = CONFORMANCE_TABLE.get(event['action'])
+    if row is None:
+        raise ConformanceError(
+            f'action {event["action"]} has no row in the mapping table'
+        )
+    return getattr(world, row.handler)(event)
