@@ -13208,6 +13208,125 @@ esac
         self.assertNotIn('unverified: unit 001', out)
         self.assertIn('land-check: pass', out)
 
+    def ordered_verdict(self, name, status, units, tip, started, malformed=False):
+        """An own verdict over init..tip whose packet says the verification started at `started` (no packet when None); `malformed` leaves out its
+        Evidence. Returns the verdict's path."""
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        path = self.write_own_verdict(name, init, tip, status=status, units=units)
+        if malformed:
+            path.write_text(f'# Verdict\n\nstatus: {status}\nunits: {units}\n')
+        if started is not None:
+            (self.store / f'verdicts/{name}-packet.md').write_text(
+                f'# Verify {units}\n\nstarted: {started}\nverifier-outcome: clean\n'
+            )
+        return path
+
+    def test_a_newer_reject_of_a_unit_voids_its_older_clean_verdict_in_land_check(
+        self,
+    ):
+        # Each row: (what it shows, verdicts as (status, units, started, malformed) in file order, the units land-check refuses).
+        rows = (
+            (
+                'a reject after a clean',
+                [('clean', '001', 1, 0), ('reject', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'a clean after a reject',
+                [('reject', '001', 1, 0), ('clean', '001', 2, 0)],
+                [],
+            ),
+            (
+                'a tie: the reject wins',
+                [('clean', '001', 5, 0), ('reject', '001', 5, 0)],
+                ['001'],
+            ),
+            (
+                'a batch reject voids each unit it names, a clean naming both covers both',
+                [
+                    ('clean', '001 002', 1, 0),
+                    ('reject', '001 002', 2, 0),
+                    ('clean', '001 002', 3, 0),
+                ],
+                [],
+            ),
+            (
+                'a clean naming one unit of a rejected batch leaves the other refused',
+                [
+                    ('clean', '001 002', 1, 0),
+                    ('reject', '001 002', 2, 0),
+                    ('clean', '001', 3, 0),
+                ],
+                ['002'],
+            ),
+            (
+                'an unordered reject is older than an ordered clean',
+                [('reject', '001', None, 0), ('clean', '001', 1, 0)],
+                [],
+            ),
+            (
+                'an unordered clean is older than an ordered reject',
+                [('clean', '001', None, 0), ('reject', '001', 1, 0)],
+                ['001'],
+            ),
+            (
+                'neither ordered: the reject wins',
+                [('clean', '001', None, 0), ('reject', '001', None, 0)],
+                ['001'],
+            ),
+            (
+                'an inconclusive verdict voids nothing',
+                [('clean', '001', 1, 0), ('inconclusive', '001', 2, 0)],
+                [],
+            ),
+            (
+                'a malformed reject still voids',
+                [('clean', '001', 1, 0), ('reject', '001', 2, 1)],
+                ['001'],
+            ),
+            (
+                'an older clean covers when the newest clean is stale and no reject is newer (M4)',
+                [
+                    ('reject', '001', 1, 0),
+                    ('clean', '001', 2, 0),
+                    ('stale', '001', 3, 0),
+                ],
+                [],
+            ),
+        )
+        heads = self.units_with_reviews(2)
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        for label, verdicts, refused in rows:
+            with self.subTest(label):
+                shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
+                # Unit 002 always has an older clean verdict of its own, which only a reject naming it voids.
+                self.ordered_verdict('002-u2-v1', 'clean', '002', heads[1], 0)
+                for k, (status, units, started, malformed) in enumerate(verdicts, 1):
+                    stale = status == 'stale'
+                    self.ordered_verdict(
+                        f'001-u1-v{k}',
+                        'clean' if stale else status,
+                        units,
+                        init if stale else heads[1],
+                        started,
+                        bool(malformed),
+                    )
+                out = self.land_check(2 if refused else 0)
+                for seq in ('001', '002'):
+                    self.assertEqual(
+                        f'unverified: unit {seq}' in out, seq in refused, (label, out)
+                    )
+
+    def test_a_standing_reject_is_named_with_its_revise_command(self):
+        (head,) = self.units_with_reviews(1)
+        self.ordered_verdict('001-u1-v1', 'clean', '001', head, 1)
+        reject = self.ordered_verdict('001-u1-v2', 'reject', '001', head, 2)
+        out = self.land_check(2)
+        self.assertIn(
+            f'unverified: unit 001: its newest verdict {reject} rejects it (kitchen.sh revise {self.store} {reject})',
+            out,
+        )
+
     def test_a_unit_rebased_onto_a_moved_trunk_is_covered_by_its_own_clean_verdict(
         self,
     ):
