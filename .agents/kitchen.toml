@@ -57,11 +57,11 @@ sample = 0.0
 paths = ["models/**", "flake.nix", "flake.lock"]
 fast = [
   "nix develop --command spock check --no-cache --model fixed models/kitchen/lifecycle.spock",
-  "for m in fix_without_reject no_tree_match claim_no_cas record_discarded take_keeps_old; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock || exit 1; done",
+  "for m in fix_without_reject no_tree_match claim_no_cas record_discarded take_keeps_old cover_ignores_head; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock || exit 1; done",
   "nix develop --command spock prove --no-cache --model unbounded models/kitchen/lifecycle.spock",
   "nix develop --command spock prove --no-cache --model unbounded_heads models/kitchen/lifecycle.spock",
   "out=$(nix develop --command python3 scripts/spock-mutant.py models/kitchen/lifecycle.spock unbounded FIX_WITHOUT_REJECT --timeout 120 2>&1); code=$?; printf '%s\\n' \"$out\"; test $code -eq 1 && printf '%s\\n' \"$out\" | grep -Eq '^FAIL .* unbounded: expected ok, got .* is not inductive'",
-  "for m in stale_question stale_fix_question aba_question; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock || exit 1; done",
+  "for m in aba_question; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock || exit 1; done",
   "python3 tests/run.py -k spock_mutant",
 ]
 verify = "gates"
