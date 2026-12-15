@@ -4,6 +4,7 @@ import os
 import sys
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 from pstack_core import consult
 from pstack_core.errors import reason
@@ -82,16 +83,55 @@ def verify_job(ctx, store, brief, head):
     return f'{store}/steps/jobs/{unit}-verify-{head[:12]}-{key}'
 
 
+class Moved(NamedTuple):
+    """A run whose checkout moved: the HEAD it ended on, the tracked files changed (one status line each, '' when none), and, when HEAD ended where it
+    started but its reflog says it was updated meanwhile, what that was (`2 HEAD updates`), else ''."""
+
+    ended: str
+    changed: str
+    returned: str
+
+
+def reflog_pair(text):
+    """(count, newest line) from the first two lines of a witness file, or (0, '') when it holds none."""
+    count, _, rest = text.partition('\n')
+    return (int(count), rest.partition('\n')[0]) if count.isdigit() else (0, '')
+
+
 def checkout_moved(job, head, tree=True):
-    """Whether the checkout moved while the job's checks ran, from the `checkout` file worker.py writes as they end (HEAD, then the tracked files
-    changed): None when they ended at head with no tracked file changed (or tree is false), else the HEAD they ended on and the changed files. A
-    job from an older worker has no file and counts as unmoved."""
+    """Whether the checkout moved while the job's checks ran, from the files worker.py writes: `checkout-start` as they begin (HEAD, then HEAD's reflog
+    entry count and newest line) and `checkout` and `checkout-reflog` as they end (HEAD, then the tracked files changed; the reflog count and newest
+    line). None when HEAD ended at head, no tracked file changed (or tree is false) and, where HEAD keeps a reflog, it gained no entry; else a Moved.
+    Where HEAD keeps no reflog, or a job's worker wrote no `checkout-start`, only the end HEAD is compared; a run that began on another HEAD than
+    head counts as moved. Entries that expire at the old end of the reflog are not a move; a reflog that vanished is."""
     try:
         ended, _, changed = read_text(f'{job}/checkout').partition('\n')
     except OSError:
         return None
     changed = changed.rstrip('\n') if tree else ''
-    return None if ended == head and not changed else (ended, changed)
+    try:
+        start_head, _, start_log = read_text(f'{job}/checkout-start').partition('\n')
+    except OSError:
+        return None if ended == head and not changed else Moved(ended, changed, '')
+    if start_head != head:
+        return Moved(ended if ended != head else start_head, changed, '')
+    if ended != head:
+        return Moved(ended, changed, '')
+    try:
+        end_log = read_text(f'{job}/checkout-reflog')
+    except OSError:
+        end_log = ''
+    (was, was_newest), (now, now_newest) = reflog_pair(start_log), reflog_pair(end_log)
+    if was and not now:
+        return Moved(ended, changed, 'its reflog is gone')
+    if now and (now > was or now_newest != was_newest):
+        n = now - was
+        return Moved(
+            ended,
+            changed,
+            f'{n} HEAD update{"s" * (n != 1)}' if n > 0 else 'HEAD updated',
+        )
+    return Moved(ended, changed, '') if changed else None
 
 
 USAGE = """usage: kitchen.sh <command> [args]

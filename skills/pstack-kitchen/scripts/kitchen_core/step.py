@@ -298,16 +298,22 @@ class GateRun:
 
 
 def discard_moved_gates(ctx, sha, full, job):
-    """The gates ran on the checkout, so their result proves the step only when HEAD and the tracked files ended where the step started: a moved
-    run is consumed with no gates.tsv row and no event, and the step refused, so running it again starts the gates afresh."""
+    """The gates ran on the checkout, so their result proves the step only when HEAD and the tracked files ended where the step started and HEAD's
+    reflog gained no entry (HEAD may have left and returned): a moved run is consumed with no gates.tsv row and no event, and the step refused, so
+    running it again starts the gates afresh."""
     moved = ctx.variant.checkout_moved(job, full)
     if moved is None:
         return
     open(f'{job}/consumed', 'w').close()
-    ended, changed = moved
+    ended, changed, returned = moved
     if ended != full:
         raise StepRefused(
             f'step {sha}: HEAD moved to {ended[:9]} while the gates ran, so they did not prove {sha}; record the step at HEAD'
+        )
+    if returned:
+        raise StepRefused(
+            f'step {sha}: HEAD left {full[:9]} and returned ({returned}) while the gates ran, so they did not prove {sha}; a gate that must use another '
+            'revision should check it out in its own worktree; run the same step again'
         )
     raise StepRefused(
         f'step {sha}: tracked files changed while the gates ran, so they did not prove {sha}:\n{changed}\ncommit them (a WIP commit if unfinished; never git stash), then run the same step again'
@@ -507,11 +513,16 @@ def discard_moved_verify(ctx, brief, head, job):
     if moved is None:
         return
     remove_path(job)
-    ended, changed = moved
+    ended, changed, returned = moved
     if ended != head:
         raise StepRefused(
             f"the checkout moved to {ended[:9]} while the brief's Verify commands ran at {head[:9]}, so they did not prove it; check out the report's "
             'head (or fix head:) and finish again'
+        )
+    if returned:
+        raise StepRefused(
+            f"HEAD left {head[:9]} and returned ({returned}) while the brief's Verify commands ran, so they did not prove it; a command that must use "
+            'another revision should check it out in its own worktree; run finish again'
         )
     raise StepRefused(
         f"tracked files changed while the brief's Verify commands ran at {head[:9]}, so they did not prove it:\n{changed}\nCommit this as a step "

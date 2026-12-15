@@ -3865,6 +3865,12 @@ MOVE_CHECKOUT = (
     'case $n in 0) git commit -q --allow-empty -m moved ;; 1) echo "X = 9" >src/util.py ;; esac'
 )
 
+# The first run checks out another branch and back (HEAD A -> B -> A, tracked files clean at the end); later runs do nothing.
+FLIP_CHECKOUT = (
+    'n=$(cat "$FAKE/flips" 2>/dev/null || echo 0); echo $((n + 1)) >"$FAKE/flips"; '
+    'case $n in 0) git checkout -q other && git checkout -q - ;; esac'
+)
+
 
 class KitchenScriptTests(unittest.TestCase):
     """kitchen.sh against a fake herdr, and a real repo and kitchen.py."""
@@ -5944,6 +5950,35 @@ esac
             'gates: pass (app)', self.run_sh('step', str(self.store), moved, 'one')
         )
 
+    def test_step_discards_gates_whose_checkout_left_and_returned(self):
+        # A gate that checks out another branch and back ends at the step's head with clean tracked files; HEAD's reflog says it was updated, so the
+        # run proves nothing: the step is refused with no row, and the next run (which does not flip) records.
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'fast = ["test ! -e FAIL"]', f'fast = [{json.dumps(FLIP_CHECKOUT)}]'
+            )
+        )
+        self.commit('gate')
+        self.git('branch', 'other', 'HEAD~1')
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 2\n')
+        self.write('tests/test_app.py', 'x = 2\n')
+        sha = self.commit('step 1')
+        before = (self.store / 'events.tsv').read_text()
+        out = self.run_sh('step', str(self.store), sha, 'one', code=1)
+        self.assertEqual(
+            out,
+            f'kitchen.sh: step {sha}: HEAD left {sha[:9]} and returned (2 HEAD updates) while the gates ran, so they did not prove {sha}; a gate that must use '
+            'another revision should check it out in its own worktree; run the same step again\n',
+        )
+        self.assertFalse((self.store / 'gates.tsv').exists())
+        self.assertEqual((self.store / 'events.tsv').read_text(), before)
+        self.assertIn(
+            'gates: pass (app)', self.run_sh('step', str(self.store), sha, 'one')
+        )
+
     def test_recording_the_same_sha_again_runs_nothing_and_merges_resolves(self):
         # B2, B4. The second record of a commit runs no gate, touches no job directory, writes no row and logs no event; --resolves still lands.
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
@@ -6867,6 +6902,32 @@ esac
         self.assertFalse(job.exists())
         self.assertEqual(self.reported(), [])
         self.git('checkout', '--', 'src/util.py')
+        self.assertIn(
+            'verify: pass (1 commands from the brief)',
+            self.run_sh('finish', str(self.store), report),
+        )
+        self.assertEqual(len(self.reported()), 1)
+
+    def test_finish_discards_a_verify_run_whose_checkout_left_and_returned(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.verify_block(b, FLIP_CHECKOUT)
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 2\n')
+        head = self.commit('step')
+        self.git('branch', 'other', 'HEAD~1')
+        self.done(b, head)
+        report = str(self.store / 'reports' / b.name)
+        job = Path(
+            self.kitchen_variant().verify_job(BARE_CTX, str(self.store), str(b), head)
+        )
+        out = self.run_sh('finish', str(self.store), report, code=1)
+        self.assertEqual(
+            out,
+            f"kitchen.sh: HEAD left {head[:9]} and returned (2 HEAD updates) while the brief's Verify commands ran, so they did not prove it; a command that "
+            'must use another revision should check it out in its own worktree; run finish again\n',
+        )
+        self.assertFalse(job.exists())
+        self.assertEqual(self.reported(), [])
         self.assertIn(
             'verify: pass (1 commands from the brief)',
             self.run_sh('finish', str(self.store), report),

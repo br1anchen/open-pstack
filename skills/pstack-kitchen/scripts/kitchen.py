@@ -4419,17 +4419,51 @@ def snapshot(inv: Invocation, dest: Path) -> str:
     return str(snap.resolve())
 
 
+def head_reflog(root: Path) -> tuple[int, str]:
+    """HEAD's reflog as git reports it for this checkout: the number of entries and the newest one's whole line (its commit, time and message), or
+    (0, '') when there is none or git cannot read it. Read through git, never from logs/HEAD, so a linked worktree and a reftable repo answer too."""
+    lines = git(
+        root, 'reflog', '--date=iso', '--format=%H %gd %gs', check=False
+    ).splitlines()
+    return len(lines), lines[0] if lines else ''
+
+
+def record_checkout_start(inv: Invocation, dest: Path) -> None:
+    """What a gate or Verify run started on, written to dest whole before its first check: HEAD, then HEAD's reflog entry count and newest line."""
+    root = repo_root(inv.root)
+    count, newest = head_reflog(root)
+    head = git(root, 'rev-parse', 'HEAD', check=False).strip()
+    tmp = dest.with_name(f'{dest.name}.tmp')
+    tmp.write_text(f'{head}\n{count}\n{newest}\n')
+    os.replace(tmp, dest)
+
+
 def record_checkout(inv: Invocation, dest: Path) -> None:
     """What a step's gates or a brief's Verify commands ended on: HEAD, then the
-    tracked files changed since, written to dest whole. The step or finish that
-    started the run discards a result whose checkout moved under it."""
+    tracked files changed since, written to dest whole; beside it `checkout-reflog`
+    holds HEAD's reflog entry count and newest line, then the rule that judges the
+    run (`reflog`, `end-head (no start)` for a job whose worker wrote no
+    `checkout-start`, `end-head (no reflog)` when HEAD keeps none). The step or finish
+    that started the run discards a result whose checkout moved under it."""
     root = repo_root(inv.root)
     text = git(root, 'rev-parse', 'HEAD', check=False) + git(
         root, 'status', '--porcelain', '--untracked-files=no', check=False
     )
-    tmp = dest.with_name(f'{dest.name}.tmp')
-    tmp.write_text(text)
-    os.replace(tmp, dest)
+    count, newest = head_reflog(root)
+    started = dest.with_name('checkout-start')
+    if not started.is_file():
+        rule = 'end-head (no start)'
+    elif count == 0 and started.read_text().split('\n')[1:2] == ['0']:
+        rule = 'end-head (no reflog)'
+    else:
+        rule = 'reflog'
+    for name, body in (
+        (dest.name, text),
+        ('checkout-reflog', f'{count}\n{newest}\n{rule}\n'),
+    ):
+        tmp = dest.with_name(f'{name}.tmp')
+        tmp.write_text(body)
+        os.replace(tmp, dest.with_name(name))
 
 
 def manifests(inv: Invocation, paths: list[str]) -> list[str]:
@@ -5796,6 +5830,12 @@ def build_parser() -> argparse.ArgumentParser:
         'Verify run ends',
     )
     co.add_argument('file', type=Path)
+    cs = sub.add_parser(
+        'checkout-start',
+        help='write HEAD and the HEAD reflog entry count and newest line to FILE, as a '
+        'gate or Verify run starts',
+    )
+    cs.add_argument('file', type=Path)
     su = sub.add_parser(
         'setup', help='run [scratch].setup in the repo root, inside the wrap'
     )
@@ -6302,6 +6342,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if found else 0
         if args.cmd == 'checkout':
             record_checkout(inv, args.file)
+            return 0
+        if args.cmd == 'checkout-start':
+            record_checkout_start(inv, args.file)
             return 0
         if args.cmd == 'snapshot':
             snap = snapshot(inv, args.dir)

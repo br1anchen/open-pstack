@@ -40,6 +40,7 @@ def write_rc(job, rc):
 
 
 def step(repo, py, job, base, head, config=''):
+    kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start')
     path = f'{job}/profiles'
     if not os.path.isfile(path):
         print(f'no profiles file: {path}', flush=True)
@@ -69,6 +70,7 @@ def step(repo, py, job, base, head, config=''):
 
 
 def finish(repo, py, brief, job, config='', base=''):
+    kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start')
     rc = kitchen(
         py,
         repo,
