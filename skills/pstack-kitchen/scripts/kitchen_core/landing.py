@@ -358,7 +358,7 @@ def clean_cover(store, seq, indexes=None):
             return parsed.path, cover
         if not newest[0]:
             newest = (parsed.path, cover)
-    if clean and not standing:
+    if newest_reject is not None and clean and not standing:
         return '', Cover('rejected', reject=newest_reject.path)
     return newest
 
