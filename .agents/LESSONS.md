@@ -211,3 +211,17 @@ evidence:
 - 2026-10-24 port-cleanup 001: error[unresolved-attribute]: Attribute `exec_module` is not defined on `None` in union `Loader | None`
 - 2026-10-26 feedback-1114 009: error[unresolved-attribute]: Attribute `exec_module` is not defined on `None` in union `Loader | None`
 - 2026-10-26 feedback-1114 009: error[unresolved-attribute]: Attribute `origin` is not defined on `None` in union `ModuleSpec | None`
+
+## L013: Extend the kitchen conformance replay only for a landing-code mutant the suite misses and it catches; B2 caught none of six, so a mutant gap becomes a named land-check test.
+
+status: proposed
+kind: catch
+class: verify
+layer: verify
+area: skills/pstack-kitchen
+since: 2026-12-15
+
+evidence:
+
+- 2026-12-13 fv-contract 009: formal run that leaves tracked changes keeps an older <head>.json at the same head and overwrites its log; acceptance said no result file
+- 2026-12-13 fv-contract 009: symlink test cannot tell scanned from skipped (no trusted_markers, link target exists); no gitlink test
