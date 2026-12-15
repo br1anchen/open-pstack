@@ -49,6 +49,10 @@
 // the world verified, so a `land` that passes (every accepted unit covered) lands only verified
 // work.
 //
+// The landing route reads a squash both ways (`landing_carries`): landing.py `landing_range_covering`
+// compares trees, and tree equality is symmetric. `rebased` stays ordered, since `rebased_in` asks that
+// every commit of the unit's range be in the stack, and the own route reads no squash.
+//
 // A clean verdict records the commit it proved (`proved`), which holds the head the unit had when the
 // verifier ran: the unit's head itself, or a later commit of a batch or a rewrite that carries it
 // (`carries`, which stands for the code's ancestry, patch-id and tree test). A step may move the unit's
@@ -560,6 +564,16 @@ impl State {
         v == h || (v, h) in self.rebased || (v, h) in self.squashed
     }
 
+    // What a landing verdict's range holds of a unit's head h: the range head v is h, a rebase of it, or
+    // a squash either way round. landing.py `landing_range_covering` tests tree equality there, which is
+    // symmetric, so a squash that gave h the tree of v covers as well as one that gave v the tree of h. A
+    // rebase stays ordered (`rebased_in`: every commit of the unit's range is in the stack, so a unit
+    // whose range holds commits the stack lacks is not covered), as it is in `carries` and
+    // `cover_carries`, and the own route reads no squash at all.
+    fn landing_carries(self, v: Commit, h: Commit) -> Bool {
+        self.carries(v, h) || (h, v) in self.squashed
+    }
+
     // What a verdict's cover accepts (units.py `verdict_cover` through `carried`: kind `direct` or
     // `rebased`): the same commit or a rebase of it. A squash covers a unit only through a landing
     // verdict (`landing_range_covering`), so it is not here.
@@ -592,8 +606,9 @@ impl State {
                         && (lc == h
                             || (lc, h) in self.rebased
                             || (lc, h) in self.squashed
+                            || (h, lc) in self.squashed
                             || (TREE_ANY && (lc, h) in self.other)))
-                        ==> (lc in self.verified && self.carries(lc, h))
+                        ==> (lc in self.verified && self.landing_carries(lc, h))
                 }
             }
         })
