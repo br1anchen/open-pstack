@@ -655,7 +655,11 @@ its children may do beyond these shared rules.
    accepted review note is verified; `kitchen.sh verify --landing`
    proves the stack tip with a fresh verifier, and its clean verdict covers
    the last units that were not verified on their own (review them against it,
-   then run land-check). land-check covers a unit rebased into the stack by
+   then run land-check). A unit verdict covers a unit only while the heads the
+   store recorded for it (report head, last step) are inside the head it
+   proved; a unit stepped after its verdict needs `verify` again or `verify
+   --landing`, and a commit made with no step and no report rewrite is not
+   seen. land-check covers a unit rebased into the stack by
    patch-id, or rewritten (a squash) when a clean landing verdict's head has
    the unit head's tree; it says how many commits behind HEAD an older landing
    verdict is, says `landed (rebased)` or `landed (squashed)` when trunk

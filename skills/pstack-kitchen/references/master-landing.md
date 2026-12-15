@@ -5,6 +5,14 @@ The detail behind step 8 of [master.md](master.md).
    A malformed verdict (no command output under Evidence, or a status other
    than clean, reject or inconclusive) covers nothing in land-check, and
    `revise` refuses it; read it before a fix brief.
+   A clean verdict covers a unit only while every head the store recorded for
+   it (the report's `head:`, and the last step when it came after the report)
+   is inside the head the verdict proved. A unit stepped after its verdict
+   fails land-check with `clean verdict <file> proved <head>; unit head <head>
+   was recorded after it`: verify it again, or run `verify --landing`, which
+   folds it in. A fix covers its rejected unit by the same rule, for the unit
+   and each fix between. A commit made with no `step` and no report rewrite is
+   not seen.
    A squash or rebase step touches no profile, so before the landing brief,
    `kitchen.sh verify <store> --landing` gives the stack tip a fresh verifier
    of the escalated class: every behavioral gate the stack touches, and each touched
