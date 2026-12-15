@@ -24861,6 +24861,12 @@ class ConformanceWorld:
 
     def __init__(self, host, events):
         self.host, self.store = host, host.store
+        self.made = []
+        toml = (host.repo / '.agents/kitchen.toml').read_text()
+        if re.search(r'(?m)^engine\s*=|^\[formal|\[\[formal', toml):
+            raise ConformanceError(
+                'the fixture kitchen names a review engine or a formal manifest; land-check would ask for what the traces do not model'
+            )
         self.units, commit_names, rewrites = conformance_names(events)
         self.base = host.git('rev-parse', 'HEAD')
         self.branch = host.git('symbolic-ref', '--short', 'HEAD')
@@ -24895,7 +24901,6 @@ class ConformanceWorld:
 
     def build_commits(self, names, rewrites):
         """Each commit a child of the base adding a file of its own; a rewrite of one is built beside it, never on it."""
-        self.made = []
         used = {}
         for original, rewrite, kind in rewrites:
             if original == rewrite:
@@ -24907,8 +24912,8 @@ class ConformanceWorld:
             for c in (original, rewrite):
                 if c in used:
                     raise ConformanceError(
-                        f'unsatisfiable rewrites: {c} is in {used[c]} and in {(original, rewrite, kind)}; '
-                        'the fixture relates two commits at most once'
+                        f'rewrites not supported by this world: {c} is in {used[c]} and in {(original, rewrite, kind)}; '
+                        'a commit takes part in one rewrite pair only'
                     )
                 used[c] = (original, rewrite, kind)
         shas = {}
