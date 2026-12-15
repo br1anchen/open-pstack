@@ -21,6 +21,7 @@ import tomllib
 import types
 import unittest
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
@@ -24666,3 +24667,300 @@ class AmpGitKitchenTests(AmpKitchenTests):
 for _name in dir(AmpKitchenTests):
     if _name.startswith('test_') and _name not in vars(AmpGitKitchenTests):
         setattr(AmpGitKitchenTests, _name, None)
+
+
+CONFORMANCE_TRACES = root / 'tests/fixtures/kitchen-conformance'
+CONFORMANCE_FAMILY_1 = (
+    'accept',
+    'draft_other_fix',
+    'draft_reject_fix',
+    'first_step',
+    'fix_verify',
+    'land_fix_at',
+    'land_own_at',
+    'land_verdict',
+    'next_step',
+    'prove',
+    'rewrite',
+    'verify_reject',
+    'void',
+)
+CONFORMANCE_OBSERVATIONS = (
+    'obs_covered_own',
+    'obs_covered_landing',
+    'obs_covered_fix',
+    'obs_uncovered',
+)
+
+
+class ConformanceError(Exception):
+    """A trace the replay cannot realise: an action with no row, or a set of rewrites git cannot hold."""
+
+
+@dataclass(frozen=True)
+class Observed:
+    """What an obs_* event says land-check says of an accepted unit: its route (own, landing, fix, uncovered) and, for a fix, the fix."""
+
+    route: str
+    unit: str
+    fix: str = ''
+
+
+@dataclass(frozen=True)
+class Row:
+    """One model action: the world operation it makes and the code function the model's `// models` line names ('' for none)."""
+
+    handler: str
+    operation: str
+    code: str
+
+
+CONFORMANCE_TABLE = {
+    'init': Row(
+        'skip',
+        'none: the store, the repo and every commit are built before the first event',
+        '',
+    ),
+    'rewrite': Row(
+        'skip',
+        'none: the rewrite events of the trace come first and are built into the commit graph up front '
+        '(a rebase pair puts the rewrite on a helper commit with the patch of the original; a squash pair puts it on a helper '
+        'chain whose tree is the original and whose patch differs); a repeated rewrite adds nothing',
+        'skills/pstack-kitchen/scripts/kitchen_core/units.py:rebased_in',
+    ),
+    'rewrite_first': Row('skip', 'same as rewrite', ''),
+    'step': Row('step', 'composite of first_step and next_step', ''),
+    'first_step': Row(
+        'step',
+        'a StepLog row and the head: of the report written equal (the model has one head; '
+        'the step-after-report difference of unit 033 is not exercised)',
+        'skills/pstack-kitchen/scripts/kitchen_core/step.py:step',
+    ),
+    'next_step': Row(
+        'step',
+        'the same, with the next row of the log and the head: of the report moved to the new commit',
+        'skills/pstack-kitchen/scripts/kitchen_core/units.py:unit_head',
+    ),
+    'accept': Row(
+        'accept',
+        'the review note of the unit, `verdict: accept` (its brief says `commit: yes`)',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:accepted_units',
+    ),
+    'verify_clean': Row('prove', 'composite of prove', ''),
+    'prove': Row(
+        'prove',
+        'the clean verdict of the unit, `range: <base>..<proved>`, written in place of the earlier one of the unit '
+        '(the model keeps one proved commit per unit; its header leaves out more than one verdict file), '
+        'with any void marker of the earlier one gone',
+        'skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait',
+    ),
+    'verify_reject': Row(
+        'reject',
+        'the reject verdict of the unit, a file of its own beside the clean one',
+        'skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait',
+    ),
+    'void': Row(
+        'void',
+        'the packet of the clean verdict of the unit says `verifier-outcome: cancelled`; the verdict file stays; none when the unit has no clean verdict',
+        'skills/pstack-kitchen/scripts/kitchen_core/units.py:void_verdict',
+    ),
+    'draft_fix': Row('skip', 'composite of the two draft actions', ''),
+    'draft_reject_fix': Row(
+        'draft_reject',
+        'the brief of the fix Context names the reject verdict of the unit and the brief of the unit; it keeps naming them (a later draft from another verdict adds nothing)',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:fix_covers',
+    ),
+    'draft_other_fix': Row(
+        'draft_other',
+        'the brief of the fix Context names an inconclusive verdict of the unit, unless it already names a reject',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:fix_covers',
+    ),
+    'fix_verify': Row(
+        'fix_verify',
+        'the clean verdict over the commit the state of the event records as proved; the reject verdict file stays a reject',
+        'skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_unread',
+    ),
+    'land_verdict': Row(
+        'land_verdict',
+        'a clean landing verdict, `range: <base>..<commit>`, the next landing-v<n>; one commit gets one',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:landing_range_covering',
+    ),
+    'land_own': Row('skip', 'composite of land_own_at', ''),
+    'land_own_at': Row(
+        'skip',
+        'none: the ghost `landed` record is read by no code',
+        'skills/pstack-kitchen/scripts/kitchen_core/units.py:verdict_cover',
+    ),
+    'land_fix': Row('skip', 'composite of land_fix_at', ''),
+    'land_fix_at': Row(
+        'skip',
+        'none: the ghost `landed_fix` record is read by no code',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:verified_fix',
+    ),
+    'obs_covered_own': Row(
+        'observe',
+        'land-check, asserted: the own route says nothing of the unit',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check',
+    ),
+    'obs_covered_landing': Row(
+        'observe',
+        'land-check, asserted: `covered: unit N ... by the clean landing verdict` (any variant)',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:landing_range_covering',
+    ),
+    'obs_covered_fix': Row(
+        'observe',
+        'land-check, asserted: `covered: unit N by its verified fix, unit F`',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:verified_fix',
+    ),
+    'obs_uncovered': Row(
+        'observe',
+        'land-check, asserted: `unverified: unit N ...` and no covered line',
+        'skills/pstack-kitchen/scripts/kitchen_core/landing.py:unverified_line',
+    ),
+}
+
+
+def conformance_trace(name):
+    """The events of a committed trace, each with its action's `State::` prefix dropped."""
+    events = []
+    for line in (CONFORMANCE_TRACES / f'{name}.ndjson').read_text().splitlines():
+        event = json.loads(line)
+        event['action'] = event['action'].removeprefix('State::')
+        events.append(event)
+    return events
+
+
+def conformance_names(events):
+    """(units, commits, rewrites): every unit and commit name an event mentions, and the distinct (original, rewrite, kind) triples in order."""
+    units, commits, rewrites, started = set(), set(), [], False
+    for event in events:
+        action = event['action']
+        if action not in CONFORMANCE_TABLE:
+            raise ConformanceError(f'action {action} has no row in the mapping table')
+        for arg in event.get('args') or []:
+            if re.fullmatch(r'u\d+', arg):
+                units.add(arg)
+            elif re.fullmatch(r'c\d+', arg):
+                commits.add(arg)
+        if action == 'rewrite':
+            if started:
+                raise ConformanceError(
+                    f'rewrite {event["args"]} comes after another event; rewrites must come first'
+                )
+            triple = tuple(event['args'])
+            if triple not in rewrites:
+                rewrites.append(triple)
+        elif action != 'init':
+            started = True
+    return sorted(units), sorted(commits), rewrites
+
+
+class ConformanceWorld:
+    """A temp repo and kitchen store that the events of a trace are written into, and land-check is run against. The model's commits are
+    siblings: each a child of one base, no one an ancestor of another, with helper commits that realise a rewrite."""
+
+    def __init__(self, host, events):
+        self.host, self.store = host, host.store
+        self.units, commit_names, rewrites = conformance_names(events)
+        self.base = host.git('rev-parse', 'HEAD')
+        self.branch = host.git('symbolic-ref', '--short', 'HEAD')
+        host.git('update-ref', 'refs/remotes/origin/main', self.base)
+        self.commits = self.build_commits(commit_names, rewrites)
+        host.git('checkout', '-q', self.branch)
+        self.seq = {u: f'{int(u[1:]):03d}' for u in self.units}
+        self.name = {u: f'{self.seq[u]}-{u}' for u in self.units}
+        self.briefs = {}
+        state = json.loads((self.store / 'pair.json').read_text())
+        state['heads'] = {self.name[u]: self.base for u in self.units}
+        (self.store / 'pair.json').write_text(json.dumps(state))
+        for u in self.units:
+            self.briefs[u] = host.brief(self.seq[u], u, ['src/**'])
+        (self.store / 'verdicts').mkdir(exist_ok=True)
+        self.fix_of = {}
+        self.landing = {}
+        self.steps = 0
+        self.dirty = True
+        self.output = ''
+
+    def commit_on(self, parent, files, remove=()):
+        host = self.host
+        host.git('checkout', '-q', '--detach', parent)
+        for path in remove:
+            host.git('rm', '-q', path)
+        for path, text in files.items():
+            host.write(path, text)
+        sha = host.commit(f'model commit {len(self.made)}')
+        self.made.append(sha)
+        return sha
+
+    def build_commits(self, names, rewrites):
+        """Each commit a child of the base adding a file of its own; a rewrite of one is built beside it, never on it."""
+        self.made = []
+        used = {}
+        for original, rewrite, kind in rewrites:
+            if original == rewrite:
+                raise ConformanceError(f'rewrite of {original} by itself')
+            if kind not in ('Rebase', 'Squash'):
+                raise ConformanceError(
+                    f'rewrite kind {kind} is not built by the fixture'
+                )
+            for c in (original, rewrite):
+                if c in used:
+                    raise ConformanceError(
+                        f'unsatisfiable rewrites: {c} is in {used[c]} and in {(original, rewrite, kind)}; '
+                        'the fixture relates two commits at most once'
+                    )
+                used[c] = (original, rewrite, kind)
+        shas = {}
+        rewritten = {rewrite for _, rewrite, _ in rewrites}
+        for c in names:
+            if c not in rewritten:
+                shas[c] = self.commit_on(self.base, {f'f-{c}.txt': f'{c}\n'})
+        for original, rewrite, kind in rewrites:
+            if kind == 'Rebase':
+                helper = self.commit_on(self.base, {f'helper-{rewrite}.txt': 'h\n'})
+                shas[rewrite] = self.commit_on(
+                    helper, {f'f-{original}.txt': f'{original}\n'}
+                )
+            else:
+                helper = self.commit_on(self.base, {f'squash-{rewrite}.txt': 's\n'})
+                shas[rewrite] = self.commit_on(
+                    helper,
+                    {f'f-{original}.txt': f'{original}\n'},
+                    remove=[f'squash-{rewrite}.txt'],
+                )
+        for c, sha in shas.items():
+            self.host.git('update-ref', f'refs/conformance/{c}', sha)
+        return shas
+
+    def verdict(self, unit, slot):
+        return self.store / 'verdicts' / f'{self.name[unit]}-v{slot}.md'
+
+    def write_verdict(self, path, status, units, span=''):
+        rng = f'range: {span}\n' if span else ''
+        path.write_text(
+            f'# Verdict\n\nstatus: {status}\nunits: {units}\n{rng}\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        self.dirty = True
+
+    def tick(self):
+        self.steps += 1
+        return 1_700_000_000 + self.steps
+
+    def context(self, fix):
+        """Rewrites the fix unit's brief Context from what it has been drafted from: a reject first, else another verdict."""
+        kind, unit = self.fix_of[fix]
+        verdict = self.verdict(unit, 2 if kind == 'reject' else 3)
+        lines = f'- verdict: {verdict}\n- original brief: {self.briefs[unit]}\n'
+        brief = self.briefs[fix]
+        text = brief.read_text()
+        brief.write_text(
+            re.sub(
+                r'(## Context\n\n).*?(\n## )',
+                lambda m: m[1] + lines + m[2],
+                text,
+                count=1,
+                flags=re.DOTALL,
+            )
+        )
+        self.dirty = True
