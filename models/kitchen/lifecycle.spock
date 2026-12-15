@@ -2,16 +2,20 @@
 //
 //   no_land_without_cover      each way land-check covers an accepted unit carries verified work.
 //   discarded_never_evidence   no gate row or Verify result comes from a run whose checkout moved.
-//   stale_never_approves       a unit's clean verdict covers the unit only while the head the unit has now
-//                              is inside the head the verdict proved.
+//   stale_never_approves       what lands through a unit's own clean verdict is carried by a commit a
+//                              verifier ran, on the head the unit had when it landed (ghost `landed`).
 //   one_closer                 at most one live process holds the close claim of a verification.
 //   one_master                 at most one master runs once a hand-over ends; a generation goes down only
 //                              when an open hand-over is rolled back before its master took over.
 //
 // stale_never_approves is also a conjunct of no_land_without_cover (its first clause), so any
 // model that checks no_land_without_cover holds it. fix_on_current_head is the fix route's twin:
-// a clean fix covers the unit only while the unit's head and the fix's own head are inside the head the
-// fix's verdict proved.
+// what lands through a clean fix is carried by a commit a verifier ran, on the fix's head and the
+// unit's (ghost `landed_fix`). Both read what `land_own` and `land_fix` recorded, never the cover rule
+// (`own_cover`, `fix_cover`), which is those actions' guard; a model whose guard drops a head
+// (COVER_HEAD, FIX_COVER_HEAD false) lands a record they refuse. What they cannot show is that the
+// guard's `cover_carries` is the right test: that is the abstraction of the code's ancestry and
+// patch-id (`carried`), the one place the model and the code are the same words.
 //
 // What each model's `invariants` hold:
 //   fixed            no_land_without_cover, stale_never_approves, fix_on_current_head, one_closer,
@@ -25,7 +29,7 @@
 //   the controls     each flips one premise of `fixed` and checks the one invariant it breaks
 //                    (each reports `ok`, its violation found): fix_without_reject and
 //                    no_tree_match no_land_without_cover, cover_ignores_head stale_never_approves,
-//                    claim_no_cas one_closer, record_discarded discarded_never_evidence,
+//                    fix_cover_ignores_head fix_on_current_head, claim_no_cas one_closer, record_discarded discarded_never_evidence,
 //                    take_keeps_old one_master.
 //   the question     aba_question (discarded_never_evidence) drops an assumption (RETURN_DURING_RUN)
 //                    and asks: `ok` is the answer (the trace is found), a trace of what the code allows.
@@ -48,11 +52,17 @@
 //
 // A clean verdict records the commit it proved (`proved`), which holds the head the unit had when the
 // verifier ran: the unit's head itself, or a later commit of a batch or a rewrite that carries it
-// (`carries`, which stands for the code's ancestry and patch-id test). A step may move the unit's head
-// at any time; the verdict covers the unit while `carries(proved, head)` holds (COVER_HEAD, units.py
-// `verdict_cover`). A fix covers the unit while its verdict's proved commit carries the fix's head and
-// the unit's (landing.py `verified_fix`). COVER_HEAD false is the code before unit 033, which compared
-// no head.
+// (`carries`, which stands for the code's ancestry, patch-id and tree test). A step may move the unit's
+// head at any time; the verdict covers the unit while `cover_carries(proved, head)` holds (COVER_HEAD,
+// units.py `verdict_cover`): the same commit or a rebase of it, as `carried` reports `direct` or
+// `rebased`. A squash is looser in `carries` and covers a unit only through a landing verdict
+// (`landing_range_covering`), which the landing clause of target 1 models. A fix covers the unit while its
+// verdict's proved commit `cover_carries` the fix's head and the unit's (FIX_COVER_HEAD, landing.py
+// `verified_fix`). Each false is the code before unit 033, which compared no head. A step counts against a
+// verdict only when it was recorded after the verification started (unit 035); the model proves a
+// verdict atomically, so a step before it is already in the head the verdict carries, and the model
+// stays looser than the code in one place: it never refuses a cover the code refuses for a step recorded
+// before the verification started.
 //
 // Assumed, not a code guard: RETURN_DURING_RUN false means no step during a run of the gates or
 // of the Verify commands returns the unit's head to the one the run started on (`gates_at`,
@@ -76,6 +86,7 @@ const TREE_ANY: Bool;
 const FIX_ANY: Bool;
 const CLAIM_CAS: Bool;
 const COVER_HEAD: Bool;
+const FIX_COVER_HEAD: Bool;
 const RETURN_DURING_RUN: Bool;
 const DISCARD_MOVED: Bool;
 const TAKE_CLOSES: Bool;
@@ -86,6 +97,8 @@ struct State {
     proved: Set<(Unit, Commit)>,
     rejected: Set<Unit>,
     landing: Set<Commit>,
+    landed: Set<(Unit, Commit, Commit)>,
+    landed_fix: Set<(Unit, Unit, Commit, Commit, Commit)>,
     fix_reject: Set<(Unit, Unit)>,
     fix_other: Set<(Unit, Unit)>,
     rebased: Set<(Commit, Commit)>,
@@ -122,6 +135,8 @@ impl State {
             proved: {},
             rejected: {},
             landing: {},
+            landed: {},
+            landed_fix: {},
             fix_reject: {},
             fix_other: {},
             rebased: {},
@@ -259,6 +274,38 @@ impl State {
         require self.has_head(f);
         let closed = Self { ..self, rejected: self.rejected - {u} };
         any p: Commit { closed.prove(f, p) }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check
+    // models skills/pstack-kitchen/scripts/kitchen_core/units.py:verdict_cover
+    // land-check covers an accepted unit by its own clean verdict when the verdict's cover holds on the
+    // unit's head now. The ghost `landed` records the head, and the commit the verdict proved, at that
+    // moment; nothing reads it back into a guard.
+    action land_own(self, u: Unit) -> State {
+        require u in self.accepted;
+        any h: Commit { any p: Commit { self.land_own_at(u, h, p) } }
+    }
+
+    action land_own_at(self, u: Unit, h: Commit, p: Commit) -> State {
+        require (u, h) in self.head && (u, p) in self.proved;
+        require self.own_cover(p, h);
+        Self { ..self, landed: self.landed | {(u, h, p)} }
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:verified_fix
+    // land-check covers an accepted unit by a clean fix when the fix's cover holds on the fix's head and
+    // the unit's head now. `landed_fix` records the fix, the unit, the commit the fix's verdict proved
+    // and both heads at that moment.
+    action land_fix(self, f: Unit, u: Unit) -> State {
+        require u in self.accepted && self.fix_pair(f, u);
+        any p: Commit { any fh: Commit { any uh: Commit { self.land_fix_at(f, u, p, fh, uh) } } }
+    }
+
+    action land_fix_at(self, f: Unit, u: Unit, p: Commit, fh: Commit, uh: Commit) -> State {
+        require (f, p) in self.proved && (f, fh) in self.head && (u, uh) in self.head;
+        require self.fix_cover(p, fh, uh);
+        Self { ..self, landed_fix: self.landed_fix | {(f, u, p, fh, uh)} }
     }
 
     // git rewrites a commit: a rebase keeps its patch, a squash gives the tree of a commit that
@@ -487,6 +534,8 @@ impl State {
             any f: Unit { any u: Unit { any { self.draft_fix(f, u), self.fix_verify(f, u) } } },
             any a: Commit { any b: Commit { any k: RewriteKind { self.rewrite(a, b, k) } } },
             any c: Commit { self.land_verdict(c) },
+            any u: Unit { self.land_own(u) },
+            any f: Unit { any u: Unit { self.land_fix(f, u) } },
             any u: Unit { any { self.gates_start(u), self.gates_end(u), self.verify_start(u), self.verify_end(u) } },
             any { self.rotate_master(), self.abort_rotate(), self.take_master() },
             any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
@@ -505,6 +554,13 @@ impl State {
     // Commit v holds commit h's change: it is h, a rebase of it or a squash of it.
     fn carries(self, v: Commit, h: Commit) -> Bool {
         v == h || (v, h) in self.rebased || (v, h) in self.squashed
+    }
+
+    // What a verdict's cover accepts (units.py `verdict_cover` through `carried`: kind `direct` or
+    // `rebased`): the same commit or a rebase of it. A squash covers a unit only through a landing
+    // verdict (`landing_range_covering`), so it is not here.
+    fn cover_carries(self, v: Commit, h: Commit) -> Bool {
+        v == h || (v, h) in self.rebased
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check
@@ -544,12 +600,12 @@ impl State {
     // The verdict's cover on a head: it holds while the proved commit carries it (COVER_HEAD false:
     // always, the code before unit 033).
     fn own_cover(self, p: Commit, h: Commit) -> Bool {
-        !COVER_HEAD || self.carries(p, h)
+        !COVER_HEAD || self.cover_carries(p, h)
     }
 
     // A fix's cover: the fix's verdict proved a commit that holds the fix's head and the unit's.
     fn fix_cover(self, p: Commit, fh: Commit, uh: Commit) -> Bool {
-        !COVER_HEAD || (self.carries(p, fh) && self.carries(p, uh))
+        !FIX_COVER_HEAD || (self.cover_carries(p, fh) && self.cover_carries(p, uh))
     }
 
     // A fix f the code reads as covering unit u: f is drafted from a reject of u (or from any verdict,
@@ -569,20 +625,13 @@ impl State {
         }
     }
 
-    // Target 1b: a clean fix covers the unit only while the commit its verdict proved holds both
-    // the fix's head and the unit's as they are now. `fix_covers` and `verified_fix` once compared
-    // no head, so a later step on the unit broke this.
+    // Target 1b: whatever lands through a clean fix is carried by a commit a verifier ran, on the
+    // fix's head and the unit's head as `land_fix` found them. It reads the ghost `landed_fix`, not the
+    // cover rule: `fix_cover` is a guard of `land_fix`, so only a model whose guard drops a head
+    // (FIX_COVER_HEAD false, `verified_fix` before unit 033) lands what this refuses.
     fn fix_on_current_head(self) -> Bool {
-        all q in self.proved {
-            all u in self.accepted {
-                all fh: Commit {
-                    all uh: Commit {
-                        ((self.fix_pair(q.0, u) && (q.0, fh) in self.head && (u, uh) in self.head
-                            && self.fix_cover(q.1, fh, uh)))
-                            ==> (q.1 in self.verified && self.carries(q.1, fh) && self.carries(q.1, uh))
-                    }
-                }
-            }
+        all r in self.landed_fix {
+            r.2 in self.verified && self.cover_carries(r.2, r.3) && self.cover_carries(r.2, r.4)
         }
     }
 
@@ -597,19 +646,27 @@ impl State {
         self.fix_other == {}
     }
 
+    // Bounded checks only: one landing record is enough for a violation of either target, since
+    // each record is judged alone, and a landing shares no state with the runs of the gates and of the
+    // Verify commands or with a landing verdict, so none is live beside a record.
+    fn one_landing(self) -> Bool {
+        (all a in self.landed { all b in self.landed { a == b } })
+            && (all a in self.landed_fix { all b in self.landed_fix { a == b } })
+            && (self.landed == {} || self.landed_fix == {})
+            && ((self.landed == {} && self.landed_fix == {})
+                || (self.gates_running == {} && self.verify_running == {}
+                    && self.moved_recorded == {} && self.landing == {}))
+    }
+
     fn no_noise(self) -> Bool {
         self.other == {} && self.fix_other == {}
     }
 
-    // Target 3: a unit's own clean verdict covers the head the unit has now only if the commit it
-    // proved was run and holds that head, not an older one.
+    // Target 3: whatever lands through the unit's own clean verdict is carried by a commit a verifier
+    // ran, on the head `land_own` found. It reads the ghost `landed`, not the cover rule: only a model
+    // whose guard drops the head (COVER_HEAD false, `verdict_cover` before unit 033) lands what this refuses.
     fn stale_never_approves(self) -> Bool {
-        all q in self.proved {
-            all h: Commit {
-                (q.0 in self.accepted && (q.0, h) in self.head && self.own_cover(q.1, h))
-                    ==> (q.1 in self.verified && self.carries(q.1, h))
-            }
-        }
+        all r in self.landed { r.2 in self.verified && self.cover_carries(r.2, r.1) }
     }
 
     // Target 2: no gate row and no Verify result is recorded from a run whose checkout moved.
@@ -715,6 +772,7 @@ model fixed {
     const FIX_ANY = false;
     const CLAIM_CAS = true;
     const COVER_HEAD = true;
+    const FIX_COVER_HEAD = true;
     const RETURN_DURING_RUN = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
@@ -722,7 +780,7 @@ model fixed {
     next = State::next;
     invariants = [State::no_land_without_cover, State::stale_never_approves, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master];
     step_properties = [State::generation_down_only_by_abort];
-    constraints = [State::no_noise, State::few_generations, State::one_subsystem];
+    constraints = [State::no_noise, State::few_generations, State::one_subsystem, State::one_landing];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
 }
@@ -783,6 +841,15 @@ model cover_ignores_head {
     expect = invariant(State::stale_never_approves);
 }
 
+// unit 033's fix on the fix route: landing.py `verified_fix` compared no head, so a clean fix covered
+// the unit whatever heads the fix and the unit had now. The own route keeps its cover.
+model fix_cover_ignores_head {
+    ..fixed;
+    const FIX_COVER_HEAD = false;
+    invariants = [State::fix_on_current_head];
+    expect = invariant(State::fix_on_current_head);
+}
+
 // Can a step during a run return the head to the run's start head? step.py `checkout_moved`
 // compares only the HEAD a run ended on with the one it started on, so a run started at A that
 // sees A -> B -> A ends unmoved and records a result for a checkout that moved. This model allows
@@ -801,6 +868,7 @@ model unbounded {
     const FIX_ANY = false; // flip: FIX_WITHOUT_REJECT
     const CLAIM_CAS = true;
     const COVER_HEAD = true;
+    const FIX_COVER_HEAD = true;
     const RETURN_DURING_RUN = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
@@ -831,6 +899,7 @@ model unbounded_heads {
     const FIX_ANY = false;
     const CLAIM_CAS = true;
     const COVER_HEAD = true;
+    const FIX_COVER_HEAD = true;
     const RETURN_DURING_RUN = false;
     const DISCARD_MOVED = true;
     const TAKE_CLOSES = true;
