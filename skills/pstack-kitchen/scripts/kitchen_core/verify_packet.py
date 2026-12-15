@@ -579,20 +579,28 @@ def prove_section(p, parts):
 
 
 def stamp_started(path, epoch):
-    """Records when the verification started in its packet, a `started: <epoch>` line after `verifier-outcome:`: the kitchen's order of verdicts, which a
-    verifier cannot move. A packet written again for a restarted verification is stamped again."""
-    if not epoch or not os.path.isfile(path):
-        return
-    text = re.sub(r'(?m)^started:.*\n', '', read_text(path))
-    write_text(
-        path,
-        re.sub(
+    """Records when the verification started in its packet, a `started: <epoch>` line after `verifier-outcome:` in the header (the lines before the
+    first `## ` heading; one already there is replaced): the kitchen's order of verdicts, which a verifier's own verdict text cannot set. A packet
+    written again for a restarted verification is stamped again. Says so once on stderr when it cannot (no start recorded, no packet, or no
+    `verifier-outcome:` line), and the verdict is then unordered."""
+    try:
+        header, sep, rest = read_text(path).partition('\n## ')
+        header = re.sub(r'(?m)^started:.*\n', '', header)
+        stamped, found = re.subn(
             r'(?m)^(verifier-outcome:.*\n)',
             lambda m: f'{m.group(1)}started: {epoch}\n',
-            text,
+            header,
             count=1,
-        ),
-    )
+        )
+        if not epoch or not found:
+            raise ValueError(
+                'no start recorded' if not epoch else 'no verifier-outcome line'
+            )
+        write_text(path, stamped + sep + rest)
+    except (OSError, ValueError) as e:
+        sys.stderr.write(
+            f'warn: could not record when the verification started in {path} ({e}); land-check treats its verdict as unordered\n'
+        )
 
 
 def write_packet(path, packet):

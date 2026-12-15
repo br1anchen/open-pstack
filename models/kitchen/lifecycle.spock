@@ -42,9 +42,13 @@
 //
 // The reject rule (landing.py `reject_stands`, `clean_cover`) voids the clean verdicts older than a reject
 // that names the unit, for land-check's own route: `verify_reject` drops the unit's `proved` pairs and `prove`
-// (a clean verdict after it) clears the reject. The model orders verdicts as they happen, where the code
-// orders them by when each verification started (the packet's `started:`), and has one reject per unit. Its
-// limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
+// (a clean verdict after it) clears the reject. Two sets keep two meanings apart: `rejected` is the standing
+// reject that `land_own` reads, and `filed` is that a reject verdict file exists, which `fix_covers` reads (a
+// fix drafted from it, `draft_reject_fix`) and only a fix's verification closes, as before unit 052. A reject
+// that is void (`void_verdict`) stops counting in the code; the model has no void reject. The model orders
+// verdicts as they happen, where the code orders them by when each verification started (the packet's
+// `started:`), and has one reject per unit. The bounded check cuts a reject beside a gates or Verify run
+// (`reject_apart_from_runs`), which share no state. Its limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
 // landing verdict or a verified fix still covers a rejected unit; a later unit may extend the rule there.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
@@ -119,6 +123,7 @@ struct State {
     accepted: Set<Unit>,
     proved: Set<(Unit, Commit)>,
     rejected: Set<Unit>,
+    filed: Set<Unit>,
     landing: Set<Commit>,
     fix_reject: Set<(Unit, Unit)>,
     fix_other: Set<(Unit, Unit)>,
@@ -158,6 +163,7 @@ impl State {
             accepted: {},
             proved: {},
             rejected: {},
+            filed: {},
             landing: {},
             fix_reject: {},
             fix_other: {},
@@ -255,7 +261,9 @@ impl State {
     // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
     // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:reject_stands
     // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:clean_cover
-    // A verdict that rejects the unit. It is newer than every clean verdict that exists, so `reject_stands`
+    // A verdict that rejects the unit. The reject file exists from now on (`filed`, which `fix_covers` reads
+    // and only a fix's verification closes) and it stands (`rejected`, which `prove` clears). It is newer
+    // than every clean verdict that exists, so `reject_stands`
     // voids them all for land-check's own route: the unit's `proved` pairs go (REJECT_KEEPS true: the code
     // before unit 052, where a reject left an older clean verdict covering). A clean verdict that comes
     // after it (`prove`) covers again.
@@ -264,6 +272,7 @@ impl State {
         Self {
             ..self,
             rejected: self.rejected | {u},
+            filed: self.filed | {u},
             proved: if REJECT_KEEPS { self.proved } else { { q for q in self.proved if q.0 != u } },
         }
     }
@@ -286,7 +295,7 @@ impl State {
     }
 
     action draft_reject_fix(self, f: Unit, u: Unit) -> State {
-        require u in self.rejected;
+        require u in self.filed;
         Self {
             ..self,
             fix_reject: self.fix_reject | {(f, u)},
@@ -295,7 +304,7 @@ impl State {
     }
 
     action draft_other_fix(self, f: Unit, u: Unit) -> State {
-        require !(u in self.rejected);
+        require !(u in self.filed);
         Self { ..self, fix_other: self.fix_other | {(f, u)} }
     }
 
@@ -305,7 +314,7 @@ impl State {
     action fix_verify(self, f: Unit, u: Unit) -> State {
         require (f, u) in self.fix_reject || (f, u) in self.fix_other;
         require self.has_head(f);
-        let closed = Self { ..self, rejected: self.rejected - {u} };
+        let closed = Self { ..self, filed: self.filed - {u} };
         any p: Commit { closed.prove(f, p) }
     }
 
@@ -847,6 +856,14 @@ impl State {
                 && next.generation + 1 == self.generation)
     }
 
+    // Bounded checks only: a reject shares no state with the runs of the gates and of the Verify commands
+    // (no action reads one for the other), as a landing record does in `one_landing`, so none is live beside
+    // a reject, filed or standing, and the bounded check does not take their product.
+    fn reject_apart_from_runs(self) -> Bool {
+        (self.filed == {} && self.rejected == {})
+            || (self.gates_running == {} && self.verify_running == {} && self.moved_recorded == {})
+    }
+
     // Bounded checks only: the generation counts up for ever, and each abort takes one back.
     fn few_generations(self) -> Bool {
         self.generation <= 3
@@ -935,7 +952,7 @@ model fixed {
     next = State::next;
     invariants = [State::no_land_without_cover, State::stale_never_approves, State::fix_on_current_head, State::one_closer, State::discarded_never_evidence, State::one_master, State::reject_never_lands];
     step_properties = [State::generation_down_only_by_abort];
-    constraints = [State::no_noise, State::few_generations, State::one_subsystem, State::one_landing];
+    constraints = [State::no_noise, State::few_generations, State::one_subsystem, State::one_landing, State::reject_apart_from_runs];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
 }

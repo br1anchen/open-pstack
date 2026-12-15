@@ -3886,6 +3886,43 @@ FLIP_CHECKOUT = (
 )
 
 
+class StampStartedTests(unittest.TestCase):
+    """verify_packet.stamp_started: the kitchen's own start line in a packet's header."""
+
+    def stamp(self, text, epoch='1700000000'):
+        from kitchen_core import verify_packet
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'p-packet.md')
+            Path(path).write_text(text)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                verify_packet.stamp_started(path, epoch)
+            return Path(path).read_text(), err.getvalue()
+
+    def test_it_stamps_the_header_after_the_outcome_and_replaces_an_earlier_stamp(
+        self,
+    ):
+        body = '# V\n\nverifier-outcome: prepared\nstarted: 1\n\n## Prove\n\nstarted: not a header\n'
+        text, err = self.stamp(body)
+        self.assertEqual(
+            text,
+            '# V\n\nverifier-outcome: prepared\nstarted: 1700000000\n\n## Prove\n\nstarted: not a header\n',
+        )
+        self.assertEqual(err, '')
+
+    def test_it_says_so_once_when_it_cannot_stamp(self):
+        for body, epoch, why in (
+            ('# V\n\nno outcome\n', '5', 'no verifier-outcome line'),
+            ('# V\n\nverifier-outcome: prepared\n', '', 'no start recorded'),
+        ):
+            with self.subTest(why):
+                text, err = self.stamp(body, epoch)
+                self.assertEqual(text, body)
+                self.assertEqual(err.count('warn: could not record'), 1, err)
+                self.assertIn(why, err)
+
+
 class KitchenScriptTests(unittest.TestCase):
     """kitchen.sh against a fake herdr, and a real repo and kitchen.py."""
 
@@ -7145,9 +7182,10 @@ esac
         base = self.git('rev-parse', 'HEAD~1')
         out = self.run_sh('verify', str(self.store), '001')
         self.assertIn('status: clean (gates only', out)
+        verdict = self.store / 'verdicts/001-docs-v1.md'
+        self.assertNotIn('started:', verdict.read_text())
         self.assertRegex(
-            (self.store / 'verdicts/001-docs-v1.md').read_text(),
-            r'(?m)^verifier: gates\nstarted: [0-9]+$',
+            (self.store / 'verdicts/001-docs-v1-started').read_text(), r'^[0-9]+\n$'
         )
         self.assertNotIn(
             'agent start demo-verifier', (self.fake / 'calls.log').read_text()
@@ -13289,6 +13327,11 @@ esac
                 ['001'],
             ),
             (
+                'a started: line in a verifier-written verdict orders nothing',
+                [('reject', '001', 1, 0), ('clean', '001', 'own', 0)],
+                ['001'],
+            ),
+            (
                 'an older clean covers when the newest clean is stale and no reject is newer (M4)',
                 [
                     ('reject', '001', 1, 0),
@@ -13307,14 +13350,21 @@ esac
                 self.ordered_verdict('002-u2-v1', 'clean', '002', heads[1], 0)
                 for k, (status, units, started, malformed) in enumerate(verdicts, 1):
                     stale = status == 'stale'
-                    self.ordered_verdict(
+                    path = self.ordered_verdict(
                         f'001-u1-v{k}',
                         'clean' if stale else status,
                         units,
                         init if stale else heads[1],
-                        started,
+                        None if started == 'own' else started,
                         bool(malformed),
                     )
+                    if started == 'own':
+                        # The verifier wrote its own start into its verdict; the packet has none.
+                        path.write_text(
+                            path.read_text().replace(
+                                '\n## Evidence', 'started: 9\n\n## Evidence', 1
+                            )
+                        )
                 out = self.land_check(2 if refused else 0)
                 for seq in ('001', '002'):
                     self.assertEqual(
@@ -25125,14 +25175,16 @@ class ConformanceWorld:
         path = (
             self.store / 'verdicts' / f'{self.name[unit]}-v{self.counter[unit]:03d}.md'
         )
-        # The verification's start, one tick per verdict, so the order the code reads is the order of the trace.
-        self.write_verdict(path, status, self.seq[unit], span, started=self.tick())
+        # The packet the kitchen writes says when the verification started, one tick per verdict, so the order the code reads is the trace's.
+        self.write_verdict(path, status, self.seq[unit], span)
+        path.with_name(path.stem + '-packet.md').write_text(
+            f'# Verify {self.seq[unit]}\n\nverifier-outcome: {status}\nstarted: {self.tick()}\n'
+        )
         self.newest[unit, status] = path
         return path
 
-    def write_verdict(self, path, status, units, span='', started=None):
+    def write_verdict(self, path, status, units, span=''):
         rng = f'range: {span}\n' if span else ''
-        rng += f'started: {started}\n' if started else ''
         path.write_text(
             f'# Verdict\n\nstatus: {status}\nunits: {units}\n{rng}\n## Evidence\n\n```\n$ true\n```\n'
         )
@@ -25343,12 +25395,12 @@ class KitchenConformanceTests(unittest.TestCase):
         self.addCleanup(host.doCleanups)
         return ConformanceWorld(host, events)
 
-    def replay(self, name, known=None):
+    def replay(self, name, known=None, events=None):
         """Replays the trace and asserts each observation. `known` maps a line (1-based) that diverges to a substring of its problem text, each
         named in a comment at its test: the replay asserts that exactly those lines diverge, each with that problem, so a fix of the divergence
         or a different failure on its line fails the test until its row is changed."""
         known = known or {}
-        events = conformance_trace(name)
+        events = events or conformance_trace(name)
         world = self.world(events)
         asserted, diverged = 0, {}
         for line, event in enumerate(events, 1):
@@ -25455,6 +25507,36 @@ class KitchenConformanceTests(unittest.TestCase):
             'draft_reject of fix u2 for u1, which has no earlier reject',
         ):
             world.draft_reject({'action': 'draft_reject_fix', 'args': ['u2', 'u1']})
+
+    # The divergence trace-002 held before unit 052, built by hand since no generated trace reaches it now: two clean verdicts of u1, the
+    # newer void. The model keeps one proved commit per unit, so `void` leaves none and it says u1 is unverified; land-check reads every clean
+    # verdict file, and the older one still covers u1 by its own route.
+    VOID_DIVERGENCE = [
+        {'action': 'init'},
+        {'action': 'first_step', 'args': ['u1', 'c1']},
+        {'action': 'accept', 'args': ['u1']},
+        {'action': 'prove', 'args': ['u1', 'c1']},
+        {'action': 'prove', 'args': ['u1', 'c1']},
+        {'action': 'void', 'args': ['u1']},
+        {'action': 'obs_uncovered', 'args': ['u1']},
+    ]
+
+    def test_kitchen_conformance_replays_a_known_divergence_by_its_line_and_problem(
+        self,
+    ):
+        self.replay(
+            'by hand',
+            known={7: 'expected an unverified line'},
+            events=self.VOID_DIVERGENCE,
+        )
+
+    def test_kitchen_conformance_a_known_divergence_with_another_problem_fails(self):
+        with self.assertRaises(AssertionError):
+            self.replay(
+                'by hand',
+                known={7: 'expected a landing line'},
+                events=self.VOID_DIVERGENCE,
+            )
 
     def test_kitchen_conformance_a_known_divergence_that_is_gone_fails(self):
         with self.assertRaisesRegex(AssertionError, 'a known divergence is gone'):

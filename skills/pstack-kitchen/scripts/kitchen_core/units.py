@@ -492,6 +492,15 @@ def void_verdict(path):
     return header_field(packet_of(path), 'verifier-outcome') in CLOSED_WITHOUT_VERDICT
 
 
+def sidecar_start(path):
+    """The start the kitchen wrote beside a verdict it wrote itself (`<verdict>-started`, a gates-mode verdict: it has no packet), '' when none. A
+    verdict's own text is never read for it: the verifier writes that."""
+    try:
+        return read_text(path.removesuffix('.md') + '-started')
+    except OSError:
+        return ''
+
+
 def started_at(text):
     """The epoch a `started:` header holds, or None when it is missing or not a whole number."""
     word = text.split(None, 1)[0] if text.strip() else ''
@@ -500,8 +509,8 @@ def started_at(text):
 
 class Verdict:
     """A verdict file: its status, the units it names, the range it was made over (the packet's, which the kitchen wrote, else the one the verifier
-    copied into the verdict), when its verification started (`started`, the packet's, else the verdict's own line, None when neither has one) and
-    whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
+    copied into the verdict), when its verification started (`started`, from the packet the kitchen wrote, else the sidecar it wrote beside a gates-mode verdict; None when neither
+    exists, and never from the verdict's own text) and whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
     looks at it."""
 
     def __init__(self, path, status, units, range_base, range_head, started=None):
@@ -520,9 +529,7 @@ class Verdict:
             header_field(path, 'units'),
             span.split('..', 1)[0],
             span.rsplit('..', 1)[-1],
-            started_at(
-                header_field(packet, 'started') or header_field(path, 'started')
-            ),
+            started_at(header_field(packet, 'started') or sidecar_start(path)),
         )
 
     @property
