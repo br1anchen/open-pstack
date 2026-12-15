@@ -26,6 +26,12 @@
 //   unbounded_heads  fix_on_current_head, discarded_never_evidence (`spock prove`), and
 //                    generation_down_only_by_abort. The head bookkeeping of the runs
 //                    (`runs_track_head`) is only here, which `unbounded` leaves out so its proof stays small.
+//   conformance      no_land_without_cover, stale_never_approves, fix_on_current_head over the evidence and
+//                    landing actions only, plus four observations (obs_covered_own, obs_covered_landing,
+//                    obs_covered_fix, obs_uncovered) that change no state and follow land-check's route order
+//                    (own, landing, fix). Rewrites come first, two commits are related at most once, `Other`
+//                    rewrites are left out (the fixture builds none), and one own and one fix record at most.
+//                    Its generated traces are the replay's script (tests/fixtures/kitchen-conformance).
 //   the controls     each flips one premise of `fixed` and checks the one invariant it breaks
 //                    (each reports `ok`, its violation found): fix_without_reject and
 //                    no_tree_match no_land_without_cover, cover_ignores_head stale_never_approves,
@@ -535,6 +541,60 @@ impl State {
         Self { ..self, alive: self.alive - {p} }
     }
 
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:land_check
+    // models skills/pstack-kitchen/scripts/kitchen_core/units.py:verdict_cover
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:clean_cover
+    // Observations, for the conformance traces: each changes no state and is enabled exactly when land-check
+    // would cover (or refuse) an accepted unit, by the first route that holds: its own clean verdict, then a
+    // landing verdict's range, then a clean fix (landing.py `land_check` tries them in that order and says the
+    // first). A replay asserts what the code says of the unit at that state against the observation.
+    action obs_covered_own(self, u: Unit) -> State {
+        require u in self.accepted && self.own_covered(u);
+        self
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:landing_range_covering
+    action obs_covered_landing(self, u: Unit) -> State {
+        require u in self.accepted && !self.own_covered(u) && self.landing_covered(u);
+        self
+    }
+
+    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:verified_fix
+    action obs_covered_fix(self, u: Unit, f: Unit) -> State {
+        require u in self.accepted && !self.own_covered(u) && !self.landing_covered(u);
+        require self.fix_covered_by(f, u);
+        self
+    }
+
+    action obs_uncovered(self, u: Unit) -> State {
+        require u in self.accepted && !self.own_covered(u) && !self.landing_covered(u);
+        require !(exists f: Unit { self.fix_covered_by(f, u) });
+        self
+    }
+
+    // The conformance model's next: the evidence and landing actions only (no gate or Verify runs, no
+    // master, no claims), the observations, and a rewrite only before any head, proved commit or landing
+    // exists. A rewrite only adds a fact about a pair of commits, so putting them first loses no
+    // combination; the replay builds the whole commit graph from those first events.
+    action next_conf(self) -> State {
+        any {
+            any u: Unit { any c: Commit { self.step(u, c) } },
+            any u: Unit { any { self.accept(u), self.verify_clean(u), self.verify_reject(u), self.void(u) } },
+            any f: Unit { any u: Unit { any { self.draft_fix(f, u), self.fix_verify(f, u) } } },
+            any a: Commit { any b: Commit { any k: RewriteKind { self.rewrite_first(a, b, k) } } },
+            any c: Commit { self.land_verdict(c) },
+            any u: Unit { self.land_own(u) },
+            any f: Unit { any u: Unit { self.land_fix(f, u) } },
+            any u: Unit { any { self.obs_covered_own(u), self.obs_covered_landing(u), self.obs_uncovered(u) } },
+            any f: Unit { any u: Unit { self.obs_covered_fix(u, f) } },
+        }
+    }
+
+    action rewrite_first(self, a: Commit, b: Commit, k: RewriteKind) -> State {
+        require self.head == {} && self.proved == {} && self.landing == {};
+        self.rewrite(a, b, k)
+    }
+
     action next(self) -> State {
         any {
             any u: Unit { any c: Commit { self.step(u, c) } },
@@ -548,6 +608,46 @@ impl State {
             any { self.rotate_master(), self.abort_rotate(), self.take_master() },
             any p: Owner { any { self.claim_read(p), self.claim_cas(p), self.claim_release(p), self.process_ends(p) } },
         }
+    }
+
+    // land-check's own route holds for unit u now: a clean verdict whose cover holds on the unit's head.
+    fn own_covered(self, u: Unit) -> Bool {
+        exists h: Commit { exists p: Commit { (u, h) in self.head && (u, p) in self.proved && self.own_cover(p, h) } }
+    }
+
+    // A clean landing verdict's range holds the unit's head.
+    fn landing_covered(self, u: Unit) -> Bool {
+        exists h: Commit {
+            (u, h) in self.head
+                && (exists lc: Commit { lc in self.landing
+                    && (lc == h || (lc, h) in self.rebased || (lc, h) in self.squashed
+                        || (h, lc) in self.squashed || (TREE_ANY && (lc, h) in self.other)) })
+        }
+    }
+
+    // A clean fix f covers unit u now: f builds on a reject of u and its verdict's cover holds on both heads.
+    fn fix_covered_by(self, f: Unit, u: Unit) -> Bool {
+        self.fix_pair(f, u) && (exists p: Commit { exists fh: Commit { exists uh: Commit {
+            (f, p) in self.proved && (f, fh) in self.head && (u, uh) in self.head && self.fix_cover(p, fh, uh)
+        } } })
+    }
+
+    // Conformance only: one own record and one fix record at most, since each is judged alone. The
+    // landing verdict is not cut (the observations read it).
+    fn one_record(self) -> Bool {
+        (all a in self.landed { all b in self.landed { a == b } })
+            && (all a in self.landed_fix { all b in self.landed_fix { a == b } })
+    }
+
+    // Conformance traces only: at most one relation between two commits, since the fixture builds a
+    // pair as a rebase (same patch, other parent) or a squash (same tree, other patch), never both,
+    // and a relation one way only, since it cannot build b as a rebase of a and a as one of b.
+    fn rewrites_buildable(self) -> Bool {
+        all a: Commit { all b: Commit {
+            !((a, b) in self.rebased && (a, b) in self.squashed)
+                && !(((a, b) in self.rebased || (a, b) in self.squashed)
+                    && ((b, a) in self.rebased || (b, a) in self.squashed))
+        } }
     }
 
     fn has_head(self, u: Unit) -> Bool {
@@ -799,6 +899,18 @@ model fixed {
     constraints = [State::no_noise, State::few_generations, State::one_subsystem, State::one_landing];
     symmetry = [Unit, Commit, Owner];
     deadlock = false;
+}
+
+// The traces the replay of brief 047 drives against `kitchen.sh land-check`: the evidence and landing
+// actions of `fixed` (no gate or Verify runs, no master, no claims) plus the observations, and no
+// `one_landing` cut, so a landing verdict, an own record and a fix can stand together. Rewrites come
+// first and are buildable in git one way (`rewrites_buildable`): two commits are related at most once.
+model conformance {
+    ..fixed;
+    next = State::next_conf;
+    invariants = [State::no_land_without_cover, State::stale_never_approves, State::fix_on_current_head];
+    step_properties = [];
+    constraints = [State::no_other, State::rewrites_buildable, State::one_record];
 }
 
 // landing.py `fix_covers` before it required the cited verdict to be a reject naming the unit
