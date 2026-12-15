@@ -95,6 +95,55 @@ class OwnFailureTests(unittest.TestCase):
             ('two arguments', ['SPEC', 'one'], None, True, 64),
             ('four arguments', ['SPEC', 'one', 'ONE', 'x'], None, True, 64),
             (
+                'a timeout with no value',
+                ['SPEC', 'one', 'ONE', '--timeout'],
+                None,
+                True,
+                64,
+            ),
+            (
+                'a timeout of words',
+                ['SPEC', 'one', 'ONE', '--timeout', 'x'],
+                None,
+                True,
+                64,
+            ),
+            (
+                'a timeout of zero',
+                ['SPEC', 'one', 'ONE', '--timeout', '0'],
+                None,
+                True,
+                64,
+            ),
+            (
+                'a negative timeout',
+                ['SPEC', 'one', 'ONE', '--timeout', '-5'],
+                None,
+                True,
+                64,
+            ),
+            (
+                'a timeout of 1.5',
+                ['SPEC', 'one', 'ONE', '--timeout', '1.5'],
+                None,
+                True,
+                64,
+            ),
+            (
+                'a timeout before the model',
+                ['SPEC', '--timeout', '9', 'one', 'ONE'],
+                None,
+                True,
+                64,
+            ),
+            (
+                'a timeout and a stray word',
+                ['SPEC', 'one', 'ONE', '--timeout', '9', 'x'],
+                None,
+                True,
+                64,
+            ),
+            (
                 'a spec that is not there',
                 ['/no/such/spec', 'one', 'ONE'],
                 None,
@@ -151,6 +200,22 @@ class OwnFailureTests(unittest.TestCase):
         self.assertIn('const BUG = true; // flip: ONE', spec)
         self.assertIn('const OTHER = false; // flip: TWO', spec)
         self.assertIn('const BUG = false; // flip: ONE', spec.split('model two')[1])
+
+
+class TimeoutTests(unittest.TestCase):
+    def test_timeout_reaches_spock_prove(self):
+        code, _output, log = run_mutant(
+            ['SPEC', 'one', 'ONE', '--timeout', '120'], spock_exit=1
+        )
+        self.assertEqual(code, 1)
+        self.assertRegex(
+            log.partition('\n')[0],
+            r'^prove --no-cache --timeout 120 --model one .*spec\.spock$',
+        )
+
+    def test_no_timeout_leaves_spocks_default(self):
+        _code, _output, log = run_mutant(['SPEC', 'one', 'ONE'], spock_exit=1)
+        self.assertNotIn('--timeout', log.partition('\n')[0])
 
 
 class ModelCitationTests(unittest.TestCase):

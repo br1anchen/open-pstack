@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Prove a Spock model with one flip applied, as a negative control for `spock prove`.
 
-    spock-mutant.py <spec.spock> <model> <FLIP>
+    spock-mutant.py <spec.spock> <model> <FLIP> [--timeout SECS]
 
 The spec marks the flip on one line of the model's block with `// flip: <FLIP>`; that line
 holds one `= false;`, which becomes `= true;` in a temporary copy. The copy is proved with
-`spock prove --no-cache --model <model>`, and spock's output and exit code come back as they
+`spock prove --no-cache --model <model>` (with `--timeout SECS`, the per-obligation solver timeout,
+when given; spock's default is 10 s, which a loaded machine can exceed and grade 15), and spock's output and exit code come back as they
 are, as `spock prove` grades them against the model's expectation (0 as expected, 1 an unexpected
 answer, 15 incomplete, 150 error; suite/mod.rs `exit_code` in spock 0.18.0). Exit 64 is this tool's own
-failure, which no spock exit reads as: the wrong arguments, a flip marker found other than
+failure, which no spock exit reads as: the wrong arguments (a `--timeout` without a whole number of seconds, 1 or more, included), a flip marker found other than
 once in the model's block, a marked line without exactly one `= false;`, spock not on PATH,
 or a spawn that gave no exit status.
 """
@@ -21,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 OWN_FAILURE = 64
-USAGE = 'usage: spock-mutant.py <spec.spock> <model> <FLIP>'
+USAGE = 'usage: spock-mutant.py <spec.spock> <model> <FLIP> [--timeout SECS]'
 
 
 class MutantError(Exception):
@@ -75,6 +76,14 @@ def flip(text: str, model: str, name: str) -> str:
 
 
 def main(argv: list[str]) -> int:
+    timeout = []
+    if (
+        len(argv) == 5
+        and argv[3] == '--timeout'
+        and re.fullmatch(r'[1-9][0-9]*', argv[4])
+    ):
+        timeout = ['--timeout', argv[4]]
+        argv = argv[:3]
     if len(argv) != 3:
         print(USAGE, file=sys.stderr)
         return OWN_FAILURE
@@ -91,7 +100,7 @@ def main(argv: list[str]) -> int:
         copy.write_text(mutated)
         try:
             run = subprocess.run(
-                ['spock', 'prove', '--no-cache', '--model', model, str(copy)],
+                ['spock', 'prove', '--no-cache', *timeout, '--model', model, str(copy)],
                 check=False,
             )
         except OSError as error:
