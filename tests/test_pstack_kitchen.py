@@ -25180,3 +25180,128 @@ class KitchenConformanceTests(unittest.TestCase):
             if n.startswith('test_kitchen_conformance_replays_trace_')
         )
         self.assertEqual(found, tested)
+
+    def test_kitchen_conformance_traces_hold_every_action_and_observation(self):
+        seen, moved = set(), False
+        for path in sorted(CONFORMANCE_TRACES.glob('trace-*.ndjson')):
+            for event in conformance_trace(path.stem):
+                seen.add(event['action'])
+                state = event['state']
+                if event['action'] == 'obs_uncovered':
+                    (unit,) = event['args']
+                    proved = {c for u, c in state['proved'] if u == unit}
+                    heads = {c for u, c in state['head'] if u == unit}
+                    moved = moved or bool(proved and heads and proved != heads)
+        self.assertEqual(
+            sorted(set(CONFORMANCE_FAMILY_1 + CONFORMANCE_OBSERVATIONS) - seen), []
+        )
+        self.assertTrue(
+            moved, 'no obs_uncovered on a unit whose clean verdict proved another head'
+        )
+
+    def test_kitchen_conformance_an_action_with_no_row_fails_by_name(self):
+        with self.assertRaisesRegex(ConformanceError, 'action frobnicate has no row'):
+            conformance_names([{'action': 'frobnicate', 'args': []}])
+
+    def test_kitchen_conformance_rewrites_the_world_cannot_hold_fail_by_name(self):
+        events = [
+            {'action': 'init'},
+            {'action': 'rewrite', 'args': ['c1', 'c2', 'Rebase']},
+            {'action': 'rewrite', 'args': ['c2', 'c3', 'Squash']},
+        ]
+        world = self.world(events[:1])
+        _, names, rewrites = conformance_names(events)
+        with self.assertRaisesRegex(
+            ConformanceError, 'rewrites not supported by this world: c2'
+        ):
+            world.build_commits(names, rewrites)
+
+    def test_kitchen_conformance_a_rewrite_after_another_event_fails_by_name(self):
+        events = [
+            {'action': 'init'},
+            {'action': 'accept', 'args': ['u1']},
+            {'action': 'rewrite', 'args': ['c1', 'c2', 'Rebase']},
+        ]
+        with self.assertRaisesRegex(ConformanceError, 'rewrites must come first'):
+            conformance_names(events)
+
+    def test_kitchen_conformance_every_row_names_a_handler_and_a_function_that_exists(
+        self,
+    ):
+        for action, row in CONFORMANCE_TABLE.items():
+            self.assertTrue(
+                callable(getattr(ConformanceWorld, row.handler, None)),
+                f'{action}: no handler {row.handler}',
+            )
+            if row.code:
+                path, _, function = row.code.partition(':')
+                self.assertRegex(
+                    (root / path).read_text(),
+                    rf'(?m)^\s*def {function}\(',
+                    f'{action}: {row.code}',
+                )
+
+    def test_kitchen_conformance_the_world_holds_the_graph_the_model_assumes(self):
+        events = [
+            {'action': 'init'},
+            {'action': 'rewrite', 'args': ['c1', 'c2', 'Rebase']},
+            {'action': 'rewrite', 'args': ['c3', 'c4', 'Squash']},
+            {'action': 'accept', 'args': ['u1']},
+        ]
+        world = self.world(events)
+        git = world.host.git
+        c = world.commits
+        self.assertEqual(sorted(c), ['c1', 'c2', 'c3', 'c4'])
+
+        def related(a, b):
+            return (
+                subprocess.run(
+                    ['git', 'merge-base', '--is-ancestor', c[a], c[b]],
+                    cwd=world.host.repo,
+                ).returncode
+                == 0
+            )
+
+        for a in c:
+            for b in c:
+                if a != b:
+                    self.assertFalse(related(a, b), f'{a} is an ancestor of {b}')
+
+        def patch_id(commit):
+            shown = subprocess.run(
+                ['git', 'show', c[commit]],
+                cwd=world.host.repo,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            return subprocess.run(
+                ['git', 'patch-id', '--stable'],
+                cwd=world.host.repo,
+                input=shown,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()[0]
+
+        def tree(commit):
+            return git('rev-parse', f'{c[commit]}^{{tree}}')
+
+        self.assertEqual(patch_id('c2'), patch_id('c1'))
+        self.assertNotEqual(tree('c2'), tree('c1'))
+        self.assertNotEqual(git('rev-parse', f'{c["c2"]}^'), world.base)
+        self.assertEqual(tree('c4'), tree('c3'))
+        self.assertNotEqual(patch_id('c4'), patch_id('c3'))
+        self.assertNotEqual(patch_id('c3'), patch_id('c1'))
+
+    def test_kitchen_conformance_the_world_kitchen_asks_for_no_engine_and_every_brief_commits(
+        self,
+    ):
+        world = self.world([{'action': 'init'}, {'action': 'accept', 'args': ['u1']}])
+        conformance_apply(world, {'action': 'accept', 'args': ['u1']})
+        out = world.land_check()
+        self.assertNotIn('unreviewed', out)
+        self.assertNotIn('kitchen: validate fails', out)
+        self.assertIn('unverified: unit 001', out)
+        for brief in world.briefs.values():
+            self.assertRegex(brief.read_text(), r'(?m)^commit: yes$')
