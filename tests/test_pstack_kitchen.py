@@ -13189,6 +13189,25 @@ esac
         self.assertIn(f'covered: unit 002 by the clean landing verdict {v2}\n', out)
         self.assertIn('unverified: unit 001', out)
 
+    def write_own_verdict(self, name, base, tip, status='clean', units='001'):
+        path = self.store / f'verdicts/{name}.md'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            f'# Verdict\n\nstatus: {status}\nunits: {units}\nrange: {base[:9]}..{tip[:9]}\n\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        return path
+
+    def test_an_older_clean_verdict_covers_a_unit_when_the_newer_clean_one_is_stale(
+        self,
+    ):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        self.write_own_verdict('001-u1-v1', init, head)
+        self.write_own_verdict('001-u1-v2', init, init)
+        out = self.land_check(0)
+        self.assertNotIn('unverified: unit 001', out)
+        self.assertIn('land-check: pass', out)
+
     def test_land_check_keeps_the_revert_check_inside_an_older_landing_verdict(self):
         init, heads = self.two_unit_stack()
         trunk = self.stack_on_a_new_trunk(init, heads)
