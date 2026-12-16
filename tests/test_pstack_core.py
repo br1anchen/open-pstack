@@ -10143,6 +10143,8 @@ class CoreTests(unittest.TestCase):
             'a heading inside a fence': f'# V\n\nstatus: clean\nunits: 001\nrange: a..b\n\n## Evidence\n\n### A\n\n{fence}\n## Counts\nout\n{fence}\n\n## Notes\n',
             'tilde fences under a subsection': '# V\n\nstatus: clean\nunits: 001\nrange: a..b\n\n## Evidence\n\n### B\n~~~\nout\n```\n## Notes\n~~~\n',
             'evidence heading with words': f'# V\n\nstatus: clean\nunits: 001\n\n## Evidence of it\n{fence}\n{fence}\n',
+            'fences of blank lines only': f'# V\n\nstatus: clean\nunits: 001\nrange: a..b\n\n## Evidence\n\n{fence}\n\n  \n{fence}\n{fence}\n\n{fence}\n',
+            'one fence of output beside an empty one': f'# V\n\nstatus: clean\nunits: 001\nrange: a..b\n\n## Evidence\n\n{fence}\n{fence}\n{fence}\nout\n{fence}\n',
         }
         paths = {}
         for n, (name, text) in enumerate(cases.items()):
@@ -10174,7 +10176,9 @@ class CoreTests(unittest.TestCase):
                 'a b|clean|001|no command output under Evidence',
                 'a b|clean|001|',
                 'a b|clean|001|',
-                ' |clean|001|',
+                ' |clean|001|no command output under Evidence',
+                'a b|clean|001|no command output under Evidence',
+                'a b|clean|001|',
                 ' |||status is not clean, reject, or inconclusive',
             ],
         )

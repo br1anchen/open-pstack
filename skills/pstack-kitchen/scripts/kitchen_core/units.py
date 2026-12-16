@@ -530,7 +530,7 @@ class Verdict:
             return 'void: its verification closed before this verdict was written'
         if self.status not in ('clean', 'reject', 'inconclusive'):
             return 'status is not clean, reject, or inconclusive'
-        fences, evidence, fenced = 0, False, ''
+        pairs, evidence, fenced, printed = 0, False, '', False
         try:
             lines = read_text(self.path).split('\n')
         except OSError:
@@ -539,16 +539,19 @@ class Verdict:
             # A heading inside a fence is command output, not the end of Evidence; ### subsections stay in it.
             marker = line.lstrip()[:3]
             if marker in ('```', '~~~') and fenced in ('', marker):
+                if fenced and evidence and printed:
+                    pairs += 1
                 fenced = '' if fenced else marker
-                fences += evidence
+                printed = False
                 continue
             if fenced:
+                printed = printed or bool(line.strip())
                 continue
             if line.startswith('## Evidence'):
                 evidence = True
             elif line.startswith('## '):
                 evidence = False
-        return '' if fences >= 2 else 'no command output under Evidence'
+        return '' if pairs else 'no command output under Evidence'
 
 
 def trunk_merge_base(root, head):
