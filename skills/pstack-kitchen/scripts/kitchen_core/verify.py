@@ -19,7 +19,6 @@ import sys
 import time
 from types import SimpleNamespace
 
-from pstack_core import mux
 from pstack_core.commands.report import require_pair
 from pstack_core.commands.scratch import make_scratch
 from pstack_core.errors import (
