@@ -20,6 +20,7 @@ from pstack_core.commands.scratch import remove_scratch
 from pstack_core.errors import (
     DamagedStore,
     NoVerification,
+    PairError,
     PrimeFailed,
     ToolFailed,
     VerificationTaken,
@@ -41,6 +42,7 @@ from pstack_core.store import (
     member,
     peek,
     read,
+    read_flag,
     read_int,
     read_text,
     update,
@@ -285,6 +287,32 @@ def run_close(ctx, store, name, kind, pane, verdict, err=None):
 def start_failed(packet):
     """Whether the packet's host-written outcome says the verifier's start failed: nothing was ever sent to that verifier, and only `verify --cancel` ends it."""
     return header_field(packet, 'verifier-outcome') == 'start-failed'
+
+
+class PacketNotSendable(PairError):
+    """The open verification's packet must not be sent (`unsendable`); the message names `verify --cancel`."""
+
+    code = 5
+
+
+def unsendable(store, packet):
+    """Whether the open verification's packet must not be sent: its start failed, or it is marked undelivered and carries no `started:` line (a verify
+    that stopped between `record_start` and the stamp). A verifier handed such a packet would write a verdict the order of verdicts cannot place."""
+    from .units import packet_started, started_at
+
+    if start_failed(packet):
+        return True
+    return (
+        read_flag(store, 'verifying.delivered') is False
+        and started_at(packet_started(packet)) is None
+    )
+
+
+def unsendable_reason(store, packet):
+    """The refusal's words for an `unsendable` packet."""
+    if start_failed(packet):
+        return 'the verification start failed and no packet was sent'
+    return 'the verification has no recorded start and no packet was sent'
 
 
 def set_outcome(packet, value):

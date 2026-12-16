@@ -38,7 +38,7 @@ The detail behind step 6 of [master.md](master.md).
      A `verify` that finds its unread verdict being closed by another call waits
      for it (`KITCHEN_VERIFY_CLOSE_WAIT_S`, 120 s) and goes on, printing
      `closed: <verdict> (closed by another call)`; `kitchen.sh verify <store>
-     --cancel` (which `verify --wait` and a refused `verify <NNN>` name when the open verification's start failed, its packet outcome `start-failed`, and no packet was ever sent) stops an open verification that has no verdict yet, closing its
+     --cancel` (which `verify --wait` and a refused `verify <NNN>` name when the open verification's start failed, its packet outcome `start-failed`, or its undelivered packet has no `started:` line (a verify that stopped before it stamped the start); no packet is sent in either case) stops an open verification that has no verdict yet, closing its
      pane and scratch (it waits `KITCHEN_VERIFIER_EXIT_S`, 15 s, for the
      verifier to leave, and says nothing of `cancelled:` when another call
      closed the verification meanwhile) (`cancelled: <units>`; exit 5 with `no

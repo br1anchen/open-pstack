@@ -370,9 +370,10 @@ def verify(ctx, args):
                 f'no verification is open; start one with kitchen.sh verify {store} <NNN>',
                 5,
             )
-        if vs.start_failed(read(store, 'verifying.packet')):
+        packet = read(store, 'verifying.packet')
+        if vs.unsendable(store, packet):
             raise Die(
-                f'the verification start failed and no packet was sent; kitchen.sh verify {store} --cancel',
+                f'{vs.unsendable_reason(store, packet)}; kitchen.sh verify {store} --cancel',
                 5,
             )
         return Waiter(ctx, store, o.every_m, retry=retry).run().rc
@@ -382,9 +383,15 @@ def verify(ctx, args):
         raise Die('--landing verifies the whole stack; name no units')
     close_unread(ctx, store, o.covered)
     if read(store, 'verifying.verdict'):
-        if vs.start_failed(read(store, 'verifying.packet')):
+        packet = read(store, 'verifying.packet')
+        if vs.unsendable(store, packet):
+            what = (
+                'its start failed'
+                if vs.start_failed(packet)
+                else 'its start is not recorded'
+            )
             raise Die(
-                f'a verification is open ({read(store, "verifying.units")}) and its start failed; kitchen.sh verify {store} --cancel',
+                f'a verification is open ({read(store, "verifying.units")}) and {what}; kitchen.sh verify {store} --cancel',
                 5,
             )
         raise Die(
@@ -441,7 +448,12 @@ def stamp_or_close(v, pane, started_at):
             )
         if closed:
             vs.drop_verifying(v.store, v.verdict)
-        vs.set_outcome(v.packet, 'start-failed')
+        try:
+            vs.set_outcome(v.packet, 'start-failed')
+        except Exception as failure:
+            warn(
+                f'recording the start failure failed ({type(failure).__name__}: {failure}); the packet is unstamped, so it is never sent\n'
+            )
         state = 'verifier closed' if closed else 'verifier not closed (see stderr)'
         raise VerifierStartFailed(
             f'the verification start is not recorded ({e}); {state}, no packet sent'

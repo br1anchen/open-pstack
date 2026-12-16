@@ -12511,10 +12511,22 @@ class CoreTests(unittest.TestCase):
                 '5', agents={'v1': 'working claude'}, once={'get': flip}
             ),
             'a packet never delivered to an idle verifier': world(
+                '0',
+                verifying={'delivered': False},
+                files={
+                    'verdicts/001-x-v1-packet.md': '# Packet\n\nverifier-outcome: running\nstarted: 7\n'
+                },
+            ),
+            'an unstamped packet never delivered to an idle verifier': world(
                 '0', verifying={'delivered': False}
             ),
             'a packet never delivered to a working verifier': world(
-                '0', agents={'v1': 'working claude'}, verifying={'delivered': False}
+                '0',
+                agents={'v1': 'working claude'},
+                verifying={'delivered': False},
+                files={
+                    'verdicts/001-x-v1-packet.md': '# Packet\n\nverifier-outcome: running\nstarted: 7\n'
+                },
             ),
             'nothing open': world(pair={'verifying': None}),
             'a verifying that is a string': world(pair={'verifying': 'x'}),
@@ -12593,6 +12605,10 @@ class CoreTests(unittest.TestCase):
             'a packet never delivered to an idle verifier': (
                 4,
                 'redelivered: the verify that started this verifier stopped before sending its packet; sent it again',
+            ),
+            'an unstamped packet never delivered to an idle verifier': (
+                5,
+                'the verification has no recorded start and no packet was sent; kitchen.sh verify <T>/st --cancel',
             ),
             'a packet never delivered to a working verifier': (
                 4,

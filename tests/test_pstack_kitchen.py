@@ -3980,6 +3980,139 @@ class StartFailedVerificationTests(unittest.TestCase):
         self.assertNotIn('--wait', str(refused.exception))
 
 
+class UnstampedPacketTests(unittest.TestCase):
+    """An undelivered packet with no `started:` line (a verify that stopped between record_start and the stamp) is never sent: `--wait` and the open-verification refusal name `--cancel`."""
+
+    def open_verification(self, header):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        store = os.path.join(d.name, 'store')
+        os.makedirs(f'{store}/verdicts')
+        packet = f'{store}/verdicts/001-x-v1-packet.md'
+        Path(packet).write_text(header)
+        Path(f'{store}/pair.json').write_text(
+            json.dumps(
+                {
+                    'verifying': {
+                        'verdict': f'{store}/verdicts/001-x-v1.md',
+                        'packet': packet,
+                        'units': '001',
+                        'brief': 'b',
+                        'delivered': False,
+                    },
+                    'verifier': {'name': 'n', 'kind': 'claude', 'pane_id': 'p1'},
+                }
+            )
+        )
+        return store, packet
+
+    ROWS = (
+        ('outcome prepared, no started line', '# V\n\nverifier-outcome: prepared\n'),
+        ('no outcome line at all', '# V\n\nrange: a..b\n'),
+        (
+            'started only in the body',
+            '# V\n\nverifier-outcome: prepared\n\n## Brief\n\nstarted: 9\n',
+        ),
+    )
+
+    def test_wait_sends_nothing_and_names_cancel(self):
+        from kitchen_core import verify, verify_wait
+        from kitchen_core import verify_state as vs
+        from pstack_core.errors import Die
+
+        for label, header in self.ROWS:
+            with self.subTest(label):
+                store, _ = self.open_verification(header)
+                with (
+                    mock.patch.object(verify, 'require_mux'),
+                    mock.patch.object(verify, 'pair_file'),
+                    mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
+                    mock.patch.object(vs, 'redeliver_packet') as sent,
+                    self.assertRaises(Die) as refused,
+                ):
+                    verify.verify(
+                        types.SimpleNamespace(prog='kitchen.sh'), [store, '--wait']
+                    )
+                sent.assert_not_called()
+                self.assertEqual(refused.exception.code, 5)
+                self.assertIn(
+                    f'kitchen.sh verify {store} --cancel', str(refused.exception)
+                )
+
+    def test_the_waiter_itself_sends_nothing_and_names_cancel(self):
+        from kitchen_core import verify_state as vs
+        from kitchen_core import verify_wait
+        from kitchen_core.verify_state import PacketNotSendable
+
+        for label, header in self.ROWS:
+            with self.subTest(label):
+                store, packet = self.open_verification(header)
+                waiter = verify_wait.Waiter(
+                    types.SimpleNamespace(prog='kitchen.sh'), store, 1
+                )
+                v = types.SimpleNamespace(
+                    verdict=f'{store}/verdicts/001-x-v1.md',
+                    packet=packet,
+                    name='n',
+                    brief='b',
+                    kind='claude',
+                )
+                with (
+                    mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
+                    mock.patch.object(vs, 'redeliver_packet') as sent,
+                    self.assertRaises(PacketNotSendable) as refused,
+                ):
+                    waiter.send_unsent_packet(v)
+                sent.assert_not_called()
+                self.assertIn(
+                    f'kitchen.sh verify {store} --cancel', str(refused.exception)
+                )
+
+    def test_a_stamped_packet_is_sent(self):
+        from kitchen_core import verify_state as vs
+        from kitchen_core import verify_wait
+
+        store, packet = self.open_verification(
+            '# V\n\nverifier-outcome: prepared\nstarted: 7\n'
+        )
+        waiter = verify_wait.Waiter(types.SimpleNamespace(prog='kitchen.sh'), store, 1)
+        v = types.SimpleNamespace(
+            verdict=f'{store}/verdicts/001-x-v1.md',
+            packet=packet,
+            name='n',
+            brief='b',
+            kind='claude',
+        )
+        with (
+            mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
+            mock.patch.object(vs, 'verification_still_open'),
+            mock.patch.object(vs, 'redeliver_packet') as sent,
+            mock.patch.object(waiter, 'update'),
+        ):
+            waiter.send_unsent_packet(v)
+        sent.assert_called_once()
+
+    def test_verify_of_a_unit_names_cancel(self):
+        from kitchen_core import verify
+        from pstack_core.errors import Die
+
+        for label, header in self.ROWS:
+            with self.subTest(label):
+                store, _ = self.open_verification(header)
+                with (
+                    mock.patch.object(verify, 'require_mux'),
+                    mock.patch.object(verify, 'pair_file'),
+                    self.assertRaises(Die) as refused,
+                ):
+                    verify.verify(
+                        types.SimpleNamespace(prog='kitchen.sh'), [store, '001']
+                    )
+                self.assertIn(
+                    f'kitchen.sh verify {store} --cancel', str(refused.exception)
+                )
+                self.assertNotIn('--wait', str(refused.exception))
+
+
 class StampOrCloseTests(unittest.TestCase):
     """verify.stamp_or_close: a packet that cannot take the start refuses the start, whatever the close of its verifier does."""
 
@@ -4043,6 +4176,34 @@ class StampOrCloseTests(unittest.TestCase):
     def test_a_close_that_works_says_the_verifier_closed(self):
         message, _, _ = self.refuse(lambda *a: None)
         self.assertIn('; verifier closed, no packet sent', message)
+
+    def test_a_set_outcome_that_raises_does_not_replace_the_refusal(self):
+        from kitchen_core import verify
+        from kitchen_core import verify_state as vs
+        from pstack_core.errors import VerifierStartFailed
+
+        v = types.SimpleNamespace(
+            ctx=None,
+            store='/s',
+            name='n',
+            kind='claude',
+            verdict='/s/verdicts/001-x-v1.md',
+            packet='/s/verdicts/001-x-v1-packet.md',
+        )
+        err = io.StringIO()
+        with (
+            mock.patch.object(verify, 'stamp_started', side_effect=ValueError('no')),
+            mock.patch.object(vs, 'run_close'),
+            mock.patch.object(vs, 'drop_verifying'),
+            mock.patch.object(vs, 'set_outcome', side_effect=OSError('disk full')),
+            contextlib.redirect_stderr(err),
+            self.assertRaises(VerifierStartFailed) as refused,
+        ):
+            verify.stamp_or_close(v, 'p1', 1)
+        self.assertIn('verifier closed, no packet sent', str(refused.exception))
+        self.assertIn(
+            'recording the start failure failed (OSError: disk full)', err.getvalue()
+        )
 
     def test_cancel_clears_a_verification_whose_packet_outcome_is_start_failed(self):
         from kitchen_core import verify_state as vs
