@@ -7264,38 +7264,105 @@ esac
             between(cwd)
             kitchen(cwd, 'checkout', job / 'checkout')
             moved = variant.checkout_moved(str(job), head or start)
-            rule = (job / 'checkout-reflog').read_text().splitlines()[-1]
-            return moved, rule
+            return moved
 
         noop = lambda cwd: None
-        moved, rule = judge('unmoved', self.repo, noop)
-        self.assertEqual((moved, rule), (None, 'reflog'))
-        moved, rule = judge('flip', self.repo, flip)
-        self.assertEqual(
-            (moved.changed, moved.returned, rule), ('', '2 HEAD updates', 'reflog')
-        )
+        moved = judge('unmoved', self.repo, noop)
+        self.assertEqual(moved, None)
+        moved = judge('flip', self.repo, flip)
+        self.assertEqual((moved.changed, moved.returned), ('', '2 HEAD updates'))
         wt = Path(self.tmp.name) / 'wt'
-        moved, rule = judge('linked', wt, flip)
-        self.assertEqual((moved.returned, rule), ('2 HEAD updates', 'reflog'))
-        moved, rule = judge('no-reflog', quiet, flip)
-        self.assertEqual((moved, rule), (None, 'end-head (no reflog)'))
-        moved, rule = judge('no-start', self.repo, flip, started=False)
-        self.assertEqual((moved, rule), (None, 'end-head (no start)'))
+        moved = judge('linked', wt, flip)
+        self.assertEqual(moved.returned, '2 HEAD updates')
+        moved = judge('no-reflog', quiet, flip)
+        self.assertEqual(moved, None)
+        moved = judge('no-start', self.repo, flip, started=False)
+        self.assertEqual(moved, None)
         oldest = lambda cwd: run(
             cwd,
             'reflog',
             'delete',
             f'HEAD@{{{len(run(cwd, "reflog").splitlines()) - 1}}}',
         )
-        moved, rule = judge('expired', self.repo, oldest)
-        self.assertEqual((moved, rule), (None, 'reflog'))
+        moved = judge('expired', self.repo, oldest)
+        self.assertEqual(moved, None)
         gone = lambda cwd: run(cwd, 'reflog', 'expire', '--expire=now', '--all')
-        moved, rule = judge('gone', self.repo, gone)
+        moved = judge('gone', self.repo, gone)
         self.assertEqual(moved.returned, 'its reflog is gone')
-        moved, rule = judge(
+        moved = judge(
             'other-start', self.repo, noop, head=run(self.repo, 'rev-parse', 'HEAD~1')
         )
         self.assertIsNotNone(moved)
+
+    def test_checkout_moved_counts_only_a_head_that_left_as_a_move(self):
+        # Entries HEAD's reflog gained since the run started are judged by the commit each recorded: all of them head -> not moved; any other -> moved.
+        variant = self.kitchen_variant()
+        self.write('src/util.py', 'X = 2\n')
+        self.commit('second')
+        self.git('branch', 'other', 'HEAD~1')
+        branch = self.git('branch', '--show-current')
+
+        def run(*args):
+            return subprocess.run(
+                ['git', '-C', str(self.repo), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=self.env,
+                timeout=60,
+            ).stdout.strip()
+
+        def kitchen(cmd, file):
+            subprocess.run(
+                [sys.executable, str(script), '--repo', str(self.repo), cmd, str(file)],
+                check=True,
+                env=self.env,
+                timeout=60,
+            )
+
+        def dirty_stash_pop():
+            (self.repo / 'src/util.py').write_text('X = 3\n')
+            run('stash')
+            run('stash', 'pop')
+            run('checkout', '--', 'src/util.py')
+
+        def new_commit():
+            (self.repo / 'src/util.py').write_text('X = 4\n')
+            run('commit', '-q', '-am', 'third')
+
+        def flip():
+            run('checkout', '-q', 'other')
+            run('checkout', '-q', branch)
+
+        rows = (
+            ('nothing', lambda: None, False),
+            ('reset-hard-head', lambda: run('reset', '-q', '--hard', 'HEAD'), False),
+            ('stash-pop', dirty_stash_pop, False),
+            ('a-b-a', flip, True),
+            ('commit', new_commit, True),
+        )
+        for name, between, moves in rows:
+            with self.subTest(name):
+                job = Path(self.tmp.name) / f'job-{name}'
+                job.mkdir()
+                kitchen('checkout-start', job / 'checkout-start')
+                head = run('rev-parse', 'HEAD')
+                between()
+                kitchen('checkout', job / 'checkout')
+                self.assertEqual(
+                    variant.checkout_moved(str(job), head) is not None, moves
+                )
+                run('reset', '-q', '--hard', head)
+        # entries the run added that git cannot name fall back to the count rule: any new entry is a move
+        job = Path(self.tmp.name) / 'job-unnamed'
+        job.mkdir()
+        kitchen('checkout-start', job / 'checkout-start')
+        run('reset', '-q', '--hard', 'HEAD')
+        kitchen('checkout', job / 'checkout')
+        log = (job / 'checkout-reflog').read_text()
+        self.assertIn('commits: ', log)
+        (job / 'checkout-reflog').write_text(log.split('commits:')[0])
+        self.assertIsNotNone(variant.checkout_moved(str(job), run('rev-parse', 'HEAD')))
 
     def test_finish_with_no_verify_commands_and_a_slow_one(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])

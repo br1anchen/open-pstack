@@ -4448,25 +4448,31 @@ def record_checkout_start(inv: Invocation, dest: Path) -> None:
 def record_checkout(inv: Invocation, dest: Path) -> None:
     """What a step's gates or a brief's Verify commands ended on: HEAD, then the
     tracked files changed since, written to dest whole; beside it `checkout-reflog`
-    holds HEAD's reflog entry count and newest line, then the rule that judges the
-    run (`reflog`, `end-head (no start)` for a job whose worker wrote no
-    `checkout-start`, `end-head (no reflog)` when HEAD keeps none). The step or finish
-    that started the run discards a result whose checkout moved under it."""
+    holds HEAD's reflog entry count and newest line, then, when entries were added
+    since `checkout-start` and git names them all, a `commits:` line with the commit
+    each one recorded (newest first), which is how `checkout_moved` tells a HEAD that
+    left from one that was only rewritten in place. The step or finish that started
+    the run discards a result whose checkout moved under it."""
     root = repo_root(inv.root)
     text = git(root, 'rev-parse', 'HEAD', check=False) + git(
         root, 'status', '--porcelain', '--untracked-files=no', check=False
     )
     count, newest = head_reflog(root)
     started = dest.with_name('checkout-start')
-    if not started.is_file():
-        rule = 'end-head (no start)'
-    elif count == 0 and started.read_text().split('\n')[1:2] == ['0']:
-        rule = 'end-head (no reflog)'
-    else:
-        rule = 'reflog'
+    try:
+        was = int(started.read_text().split('\n')[1])
+    except (OSError, ValueError, IndexError):
+        was = count
+    commits = ''
+    if count > was:
+        added = git(
+            root, 'reflog', f'-{count - was}', '--format=%H', check=False
+        ).split()
+        if len(added) == count - was:
+            commits = f'commits: {" ".join(added)}\n'
     for name, body in (
         (dest.name, text),
-        ('checkout-reflog', f'{count}\n{newest}\n{rule}\n'),
+        ('checkout-reflog', f'{count}\n{newest}\n{commits}'),
     ):
         tmp = dest.with_name(f'{name}.tmp')
         tmp.write_text(body)

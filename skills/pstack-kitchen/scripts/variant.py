@@ -98,10 +98,20 @@ def reflog_pair(text):
     return (int(count), rest.partition('\n')[0]) if count.isdigit() else (0, '')
 
 
+def reflog_commits(text):
+    """The commits of the entries a run added to HEAD's reflog, from the `commits:` line `checkout-reflog` may hold, or None when it names none (git
+    could not list them, or older entries expired while new ones came)."""
+    for line in text.split('\n')[2:]:
+        if line.startswith('commits: '):
+            return line[len('commits: ') :].split()
+    return None
+
+
 def checkout_moved(job, head, tree=True):
     """Whether the checkout moved while the job's checks ran, from the files worker.py writes: `checkout-start` as they begin (HEAD, then HEAD's reflog
     entry count and newest line) and `checkout` and `checkout-reflog` as they end (HEAD, then the tracked files changed; the reflog count and newest
-    line). None when HEAD ended at head, no tracked file changed (or tree is false) and, where HEAD keeps a reflog, it gained no entry; else a Moved.
+    line). None when HEAD ended at head, no tracked file changed (or tree is false) and, where HEAD keeps a reflog, every entry it gained recorded head itself (a `git reset --hard HEAD` is not a move; HEAD leaving and
+    returning is); else a Moved. When the entries cannot be named, any new entry is a move.
     Where HEAD keeps no reflog, or a job's worker wrote no `checkout-start`, only the end HEAD is compared; a run that began on another HEAD than
     head counts as moved. Entries that expire at the old end of the reflog are not a move; a reflog that vanished is."""
     try:
@@ -125,6 +135,9 @@ def checkout_moved(job, head, tree=True):
     if was and not now:
         return Moved(ended, changed, 'its reflog is gone')
     if now and (now > was or now_newest != was_newest):
+        commits = reflog_commits(end_log)
+        if commits is not None and all(c == head for c in commits):
+            return Moved(ended, changed, '') if changed else None
         n = now - was
         return Moved(
             ended,
