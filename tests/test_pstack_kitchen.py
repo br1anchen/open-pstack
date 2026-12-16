@@ -7403,6 +7403,58 @@ esac
         (job / 'checkout-reflog').write_text(log.split('commits:')[0])
         self.assertIsNotNone(variant.checkout_moved(str(job), run('rev-parse', 'HEAD')))
 
+    def test_checkout_moved_sees_a_move_though_old_reflog_entries_expired(self):
+        # The entries a run added are found by walking back to the start's newest entry, not by the count difference: an A->B->A move during which
+        # the oldest entry expired is still a move; a reset to HEAD with the same expiry is not (the walk still names its entry).
+        variant = self.kitchen_variant()
+        self.write('src/util.py', 'X = 2\n')
+        self.commit('second')
+        self.git('branch', 'other', 'HEAD~1')
+        branch = self.git('branch', '--show-current')
+
+        def run(*args):
+            return subprocess.run(
+                ['git', '-C', str(self.repo), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=self.env,
+                timeout=60,
+            ).stdout.strip()
+
+        def kitchen(cmd, file):
+            subprocess.run(
+                [sys.executable, str(script), '--repo', str(self.repo), cmd, str(file)],
+                check=True,
+                env=self.env,
+                timeout=60,
+            )
+
+        def expire_oldest():
+            n = len(run('reflog').splitlines()) - 1
+            run('reflog', 'delete', f'HEAD@{{{n}}}')
+
+        def flip():
+            run('checkout', '-q', 'other')
+            run('checkout', '-q', branch)
+
+        for name, between, moves in (
+            ('a-b-a', flip, True),
+            ('reset-hard-head', lambda: run('reset', '-q', '--hard', 'HEAD'), False),
+        ):
+            with self.subTest(name):
+                job = Path(self.tmp.name) / f'job-{name}'
+                job.mkdir()
+                kitchen('checkout-start', job / 'checkout-start')
+                head = run('rev-parse', 'HEAD')
+                between()
+                expire_oldest()
+                kitchen('checkout', job / 'checkout')
+                self.assertEqual(
+                    variant.checkout_moved(str(job), head) is not None, moves
+                )
+                run('reset', '-q', '--hard', head)
+
     def test_finish_with_no_verify_commands_and_a_slow_one(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.verify_block(b, 'none')

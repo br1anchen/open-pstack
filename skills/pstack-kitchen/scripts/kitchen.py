@@ -4449,7 +4449,8 @@ def record_checkout(inv: Invocation, dest: Path) -> None:
     """What a step's gates or a brief's Verify commands ended on: HEAD, then the
     tracked files changed since, written to dest whole; beside it `checkout-reflog`
     holds HEAD's reflog entry count and newest line, then, when entries were added
-    since `checkout-start` and git names them all, a `commits:` line with the commit
+    since `checkout-start`, found by walking back from the newest entry to the
+    start's newest line (so entries that expired at the old end do not hide a move), a `commits:` line with the commit
     each one recorded (newest first), which is how `checkout_moved` tells a HEAD that
     left from one that was only rewritten in place. The step or finish that started
     the run discards a result whose checkout moved under it."""
@@ -4460,15 +4461,20 @@ def record_checkout(inv: Invocation, dest: Path) -> None:
     count, newest = head_reflog(root)
     started = dest.with_name('checkout-start')
     try:
-        was = int(started.read_text().split('\n')[1])
-    except (OSError, ValueError, IndexError):
-        was = count
+        _, was_s, was_newest = started.read_text().split('\n')[:3]
+        was = int(was_s)
+    except (OSError, ValueError):
+        was, was_newest = count, newest
     commits = ''
-    if count > was:
-        added = git(
-            root, 'reflog', f'-{count - was}', '--format=%H', check=False
-        ).split()
-        if len(added) == count - was:
+    if newest != was_newest:
+        lines = git(
+            root, 'reflog', '--date=iso', '--format=%H %gd %gs', check=False
+        ).splitlines()
+        if was_newest in lines:
+            added = [x.split()[0] for x in lines[: lines.index(was_newest)]]
+        else:
+            added = lines if was == 0 and lines else []
+        if added:
             commits = f'commits: {" ".join(added)}\n'
     for name, body in (
         (dest.name, text),
