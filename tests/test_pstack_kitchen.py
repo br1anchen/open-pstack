@@ -37,7 +37,7 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
-from kitchen_core import verdict_ledger  # noqa: E402
+from kitchen_core import classify, verdict_ledger  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -26292,3 +26292,77 @@ class KitchenConformanceTests(unittest.TestCase):
         self.assertIn('unverified: unit 001', out)
         for brief in world.briefs.values():
             self.assertRegex(brief.read_text(), r'(?m)^commit: yes$')
+
+
+class ClassifyNeverLowersTests(unittest.TestCase):
+    def test_classify_never_lowers_a_units_escalation(self):
+        reader = [
+            (
+                'routine with every input set',
+                ['a'],
+                [],
+                'master',
+                True,
+                'routine',
+                'none',
+            ),
+            ('own reason', ['a'], [], None, False, 'escalated', 'master'),
+            ('inherited reasons only', ['p'], ['p'], None, False, 'escalated', 'gates'),
+            (
+                'inherited only, already master',
+                ['p'],
+                ['p'],
+                'master',
+                False,
+                'escalated',
+                'master',
+            ),
+            (
+                'inherited only, master said so',
+                ['p'],
+                ['p'],
+                None,
+                True,
+                'escalated',
+                'master',
+            ),
+            (
+                'gates raised by an own reason',
+                ['p', 'a'],
+                ['p'],
+                'gates',
+                False,
+                'escalated',
+                'master',
+            ),
+        ]
+        for name, escalate, inherited, current, said, risk, want in reader:
+            with self.subTest(name):
+                got = classify.steps_reader(escalate, inherited, current, said, risk)
+                self.assertEqual(got, want)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / 'esc-plan.md').write_text('risk: escalated\n')
+            (d / 'routine-plan.md').write_text('risk: routine\n')
+            brief = [
+                (
+                    'risk header',
+                    'escalated',
+                    'none',
+                    ['the brief says risk: escalated'],
+                ),
+                (
+                    'escalated plan',
+                    'routine',
+                    str(d / 'esc-plan.md'),
+                    ['escalated plan: esc-plan.md'],
+                ),
+                ('routine plan', 'routine', str(d / 'routine-plan.md'), []),
+                ('no plan', 'routine', 'none', []),
+                ('missing plan', 'routine', str(d / 'gone.md'), []),
+            ]
+            for name, risk, plan, want in brief:
+                with self.subTest(name):
+                    path = d / 'brief.md'
+                    path.write_text(f'plan: {plan}\nrisk: {risk}\n')
+                    self.assertEqual(classify.brief_escalations(str(path)), want)
