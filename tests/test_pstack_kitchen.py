@@ -17364,6 +17364,18 @@ class FormalClassifyCliTests(FormalClassifyFixture):
             )
             self.assertEqual(data['risk'], 'escalated')
 
+    def test_formal_classify_at_judges_scope_by_the_manifests_of_that_commit(self):
+        at = self.git('rev-parse', 'HEAD')
+        self.git('rm', '-q', self.MANIFEST)
+        self.commit('drop the manifest')
+        want = 'formal: lease-fencing scope covers src/lease.rs'
+        with self.subTest('at the commit that has the manifest'):
+            data = self.data('--at', at, 'classify', '--paths', 'src/lease.rs')
+            self.assertEqual(self.formal_reasons(data), [want])
+        with self.subTest('working tree without it'):
+            data = self.data('classify', '--paths', 'src/lease.rs')
+            self.assertEqual(self.formal_reasons(data), [])
+
     def test_formal_classify_scope_naming_a_manifest_escalates(self):
         want = f'formal: manifest {self.MANIFEST} in scope'
         with self.subTest('scope'):

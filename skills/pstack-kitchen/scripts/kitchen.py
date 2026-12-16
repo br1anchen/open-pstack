@@ -4494,21 +4494,38 @@ def manifests(inv: Invocation, paths: list[str]) -> list[str]:
     return [x for x in paths if x and matches(x, kitchen.escalate['manifests'])]
 
 
-def formal_scope(root: Path, files: list[str], changed: list[str]) -> dict[str, list]:
+def formal_scope(
+    root: Path, files: list[str], changed: list[str], rev: str | None = None
+) -> dict[str, list]:
     """What a Scope or the working tree does to the formal properties on disk, where there is no revision pair to fingerprint: for each property a
     changed path matches under `covers` or `spec`, its first such path (`touched`, `changed: ['scope']`), and `problems` for each manifest that
-    does not validate, whose properties are not read. `manifests` holds each changed path that is itself a formal manifest."""
+    does not validate, whose properties are not read. `manifests` holds each changed path that is itself a formal manifest. With `rev`, the
+    manifests are those of that commit, read from their blobs (`formal_at`), and a manifest is broken when it does not parse or a problem names it."""
     formal = formal_module()
     edited = [c for c in changed if formal.MANIFEST_PATH.match(c)]
-    manifests = [m.relative_to(root).as_posix() for m in formal.manifests(root)]
+    if rev:
+        props, found = formal_at(root, rev)
+        listed = git(root, 'ls-tree', '-r', '--name-only', '-z', _commit_of(root, rev))
+        manifests = [
+            m for m in listed.split('\0') if m and formal.MANIFEST_PATH.match(m)
+        ]
+        plan = list(props.values())
+        broken = [m for m in manifests if any(m in p for p in found)]
+    else:
+        manifests = [m.relative_to(root).as_posix() for m in formal.manifests(root)]
+        plan = formal.plan(root) if manifests else []
+        found = (
+            formal.problems(
+                root, files, lambda glob, path: bool(glob_regex(glob).match(path))
+            )
+            if manifests
+            else []
+        )
+        broken = [m for m in manifests if any(p.startswith(f'{m}:') for p in found)]
     if not manifests:
         return {'touched': [], 'problems': [], 'manifests': edited}
-    found = formal.problems(
-        root, files, lambda glob, path: bool(glob_regex(glob).match(path))
-    )
-    broken = [m for m in manifests if any(p.startswith(f'{m}:') for p in found)]
     touched = []
-    for prop in formal.plan(root):
+    for prop in plan:
         if prop['manifest'] in broken:
             continue
         regexes = [glob_regex(g) for g in [*prop['covers'], *prop['spec']]]
@@ -4569,7 +4586,10 @@ def classify_change(
     reasons = list(escalate)
     if paths or working_tree:
         scope = formal_scope(
-            root, tracked(root, inv.at), [path for path, _, _ in change.files]
+            root,
+            tracked(root, inv.at),
+            [path for path, _, _ in change.files],
+            inv.at,
         )
         formal['touched'] = scope['touched']
         reasons += [
