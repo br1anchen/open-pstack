@@ -39,13 +39,24 @@ def write_rc(job, rc):
     os.replace(f'{job}/rc.tmp', f'{job}/rc')
 
 
+def start_witness(py, repo, config, job):
+    """Writes the job's `checkout-start`; when it cannot, says so in the log and ends the run with rc 2, so the step never judges the checkout against
+    a witness it does not have."""
+    if kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start') == 0:
+        return True
+    print(f'could not write the checkout witness {job}/checkout-start', flush=True)
+    write_rc(job, 2)
+    return False
+
+
 def step(repo, py, job, base, head, config=''):
     path = f'{job}/profiles'
     if not os.path.isfile(path):
         print(f'no profiles file: {path}', flush=True)
         write_rc(job, 2)
         return
-    kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start')
+    if not start_witness(py, repo, config, job):
+        return
     rc = 0
     with open(path) as f:
         profiles = [line for line in f.read().split('\n') if line]
@@ -70,7 +81,8 @@ def step(repo, py, job, base, head, config=''):
 
 
 def finish(repo, py, brief, job, config='', base=''):
-    kitchen(py, repo, config, 'checkout-start', f'{job}/checkout-start')
+    if not start_witness(py, repo, config, job):
+        return
     rc = kitchen(
         py,
         repo,

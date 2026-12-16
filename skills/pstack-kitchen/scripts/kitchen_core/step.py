@@ -72,6 +72,16 @@ def ignore_interrupts():
     signal.signal(signal.SIGQUIT, signal.SIG_IGN)
 
 
+WITNESS = (
+    'checkout-start',
+    'checkout-start.tmp',
+    'checkout',
+    'checkout.tmp',
+    'checkout-reflog',
+    'checkout-reflog.tmp',
+)
+
+
 def detached(command, argv, log, store):
     """worker.py COMMAND ARGV... with its output in log and PSTACK_KITCHEN_RUN set to the run's slug, in a session of its own, never waited for. It
     starts holding the `lock` file beside the log, locked here and handed down, and passes it to the kitchen.py children it runs, so a later run can
@@ -82,6 +92,9 @@ def detached(command, argv, log, store):
     sys.stderr.flush()
     # Each run locks a new file: a worker of the job's previous run that has not quite exited keeps its lock on the old one.
     remove_path(f'{job}/lock')
+    # the previous run's witness files never reach this run's checkout_moved
+    for stale in WITNESS:
+        remove_path(f'{job}/{stale}')
     lock = os.open(f'{job}/lock', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -242,8 +255,6 @@ def start_gates(ctx, store, root, brief, job, base, full):
     for leftover in (
         'rc',
         'rc.tmp',
-        'checkout',
-        'checkout.tmp',
         'consumed',
         'classify.json',
         'profiles',
@@ -597,7 +608,6 @@ def finish(ctx, args):
             os.replace(f'{job}/out', log)
         rerun_dead_worker(log, 'verify', restarted)
         restarted = True
-        remove_path(f'{job}/checkout')
         detached('finish', command, f'{job}/out', store)
     if state == 'running':
         verify_running(store, args[1], head, job)

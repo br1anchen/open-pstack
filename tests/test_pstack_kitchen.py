@@ -6076,11 +6076,16 @@ esac
         return (job / 'rc').read_text()
 
     def test_the_worker_writes_the_exit_status_of_its_child_as_a_shell_would(self):
-        self.assertEqual(self.run_worker('finish', 'sys.exit(3)\n'), '3\n')
+        # the witness commands succeed; the brief-verify child is the one that ends as the stub says
+        def ends(body):
+            return f"if 'brief-verify' in argv:\n    {body}\n"
+
+        self.assertEqual(self.run_worker('finish', ends('sys.exit(3)')), '3\n')
         self.assertEqual(
-            self.run_worker('finish', 'os.kill(os.getpid(), signal.SIGTERM)\n'), '143\n'
+            self.run_worker('finish', ends('os.kill(os.getpid(), signal.SIGTERM)')),
+            '143\n',
         )
-        self.assertEqual(self.run_worker('finish', 'sys.exit(0)\n'), '0\n')
+        self.assertEqual(self.run_worker('finish', ends('sys.exit(0)')), '0\n')
 
     def test_a_step_is_rc_2_for_a_failing_gate_or_a_failing_policy_check_and_0_otherwise(
         self,
