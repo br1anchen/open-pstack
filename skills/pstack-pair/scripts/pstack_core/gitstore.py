@@ -125,6 +125,7 @@ RULES = (
         ['master'],
     ),
     _rule('verifier packets', r'verdicts/[^/]+-packet\.md', MASTER, ['master']),
+    _rule('verdict start sidecars', r'verdicts/[^/]+-started', MASTER, ['master']),
     _rule(
         "verdicts (a verifier writes its own, gates-mode verdicts are the master's)",
         r'verdicts/[^/]+',

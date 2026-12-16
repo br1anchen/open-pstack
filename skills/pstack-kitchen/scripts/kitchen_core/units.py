@@ -501,6 +501,19 @@ def sidecar_start(path):
         return ''
 
 
+def packet_started(packet):
+    """The `started:` value in the packet's header (the lines before its first `## ` heading, where the kitchen stamps it), '' when there is none: a
+    `started:` line in the body, which carries the brief's and the plans' text, orders nothing."""
+    try:
+        header = read_text(packet).partition('\n## ')[0]
+    except OSError:
+        return ''
+    for line in header.split('\n'):
+        if line.startswith('started:'):
+            return line[len('started:') :].lstrip(' \t\n\r\f\v')
+    return ''
+
+
 def started_at(text):
     """The epoch a `started:` header holds, or None when it is missing or not a whole number."""
     word = text.split(None, 1)[0] if text.strip() else ''
@@ -523,9 +536,7 @@ class Verdict:
         packet = packet_of(path)
         # A verdict with a packet takes its order from the packet header or has none: the verifier is told the sidecar's path and could write it.
         started = (
-            header_field(packet, 'started')
-            if os.path.exists(packet)
-            else sidecar_start(path)
+            packet_started(packet) if os.path.exists(packet) else sidecar_start(path)
         )
         span = header_field(packet, 'range') or header_field(path, 'range')
         span = re.split(r'[ \t\n\v\f\r]', span, maxsplit=1)[0]

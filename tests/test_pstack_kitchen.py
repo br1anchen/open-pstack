@@ -13360,6 +13360,11 @@ esac
                 ['001'],
             ),
             (
+                'a started: line in the packet body (after its header) orders nothing',
+                [('reject', '001', 1, 0), ('clean', '001', 'packet-body', 0)],
+                ['001'],
+            ),
+            (
                 'a gates-mode verdict (no packet) is ordered by its sidecar',
                 [('reject', '001', 1, 0), ('clean', '001', 'sidecar', 0)],
                 [],
@@ -13423,7 +13428,8 @@ esac
                         units,
                         init if stale else heads[1],
                         None
-                        if started in ('own', 'sidecar', 'packet-sidecar')
+                        if started
+                        in ('own', 'sidecar', 'packet-sidecar', 'packet-body')
                         else started,
                         bool(malformed),
                     )
@@ -13433,6 +13439,10 @@ esac
                             packet.read_text().replace(
                                 'verifier-outcome: clean', 'verifier-outcome: cancelled'
                             )
+                        )
+                    if started == 'packet-body':
+                        (self.store / f'verdicts/001-u1-v{k}-packet.md').write_text(
+                            f'# Verify {units}\n\nverifier-outcome: clean\n\n## Brief\n\nstarted: 9\n'
                         )
                     if started == 'packet-sidecar':
                         # A packet without `started:` and a sidecar the verifier could have written.
