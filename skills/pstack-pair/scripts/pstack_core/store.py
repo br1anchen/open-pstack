@@ -156,12 +156,12 @@ def wake(ctx, store, unit, detail):
 
 
 def header_field(path, key):
-    """The value of the first "key: value" line, or empty."""
+    """The value of the first "key: value" line without its leading blanks and a trailing carriage return, or empty."""
     prefix = f'{key}:'
     try:
         for line in read_text(path).split('\n'):
             if line.startswith(prefix):
-                return line[len(prefix) :].lstrip(' \t\n\r\f\v')
+                return line[len(prefix) :].lstrip(' \t\n\r\f\v').removesuffix('\r')
     except OSError:
         pass
     return ''

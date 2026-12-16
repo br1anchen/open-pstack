@@ -442,6 +442,14 @@ class CoreTests(unittest.TestCase):
             {key: store.header_field(str(f), key) for key in expected}, expected
         )
 
+    def test_header_field_drops_a_trailing_carriage_return_and_nothing_else(self):
+        f = self.path / 'crlf.md'
+        f.write_bytes(b'status: reject\r\nkind: a  b \r\nempty:\r\nlast: end\r')
+        expected = {'status': 'reject', 'kind': 'a  b ', 'empty': '', 'last': 'end'}
+        self.assertEqual(
+            {key: store.header_field(str(f), key) for key in expected}, expected
+        )
+
     def fixture_store(self, name='s', brief='001-one.md'):
         st = self.path / name
         for d in ('briefs', 'plans', 'reports', 'progress', 'steers'):

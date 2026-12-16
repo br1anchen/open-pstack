@@ -508,8 +508,8 @@ class Verdict:
         span = re.split(r'[ \t\n\v\f\r]', span, maxsplit=1)[0]
         return cls(
             path,
-            header_field(path, 'status').rstrip('\r'),
-            header_field(path, 'units').rstrip('\r'),
+            header_field(path, 'status'),
+            header_field(path, 'units'),
             span.split('..', 1)[0],
             span.rsplit('..', 1)[-1],
         )

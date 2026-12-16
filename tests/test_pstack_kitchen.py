@@ -13714,6 +13714,19 @@ esac
         fix = next((self.store / 'briefs').glob('002-*.md'))
         self.assertIn(f'- verdict: {verdict}\n', fix.read_text(), out)
 
+    def test_a_crlf_reject_verdict_is_refused_by_land_check_and_revised_into_a_fix_brief(
+        self,
+    ):
+        self.fix_world()
+        verdict = self.verdict_file('001-util-v1', 'reject', '001')
+        verdict.write_bytes(verdict.read_bytes().replace(b'\n', b'\r\n'))
+        self.assertIn(
+            'unverified: unit 001', self.run_sh('land-check', str(self.store), code=2)
+        )
+        fix = self.revise_fix(verdict)
+        self.assertEqual(fix.name[:3], '002')
+        self.assertIn(f'- verdict: {verdict}\n', fix.read_text())
+
     def test_a_verified_fix_covers_the_unit_its_verdict_rejected(self):
         self.fix_world()
         rejected, fix = self.reject_and_fix('001')
