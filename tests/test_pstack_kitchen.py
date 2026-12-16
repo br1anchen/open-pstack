@@ -13715,8 +13715,18 @@ esac
                 ['001'],
             ),
             (
-                'a reject at the clean verdict head stands over a later clean: never re-verified at its own head',
+                'a verifier clean at the reject head that started later covers (batch reject, one unit re-verified)',
                 [('reject-same', '001', 100, 0), ('clean', '001', 200, 0)],
+                [],
+            ),
+            (
+                'a verifier clean at the reject head that started earlier is refused',
+                [('reject-same', '001', 200, 0), ('clean', '001', 100, 0)],
+                ['001'],
+            ),
+            (
+                'a gates-mode clean at the reject head stands refused whatever the dates',
+                [('reject-same', '001', 1, 0), ('clean', '001', 'sidecar', 0)],
                 ['001'],
             ),
             (

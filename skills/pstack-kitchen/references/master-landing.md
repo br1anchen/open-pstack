@@ -17,7 +17,7 @@ The detail behind step 8 of [master.md](master.md).
    `<NNN>-<slug>` decides, and under different prefixes the reject wins.
    land-check prints a `note:` line for each reject it passed over for having
    no start).
-   A reject made at the clean verdict's own head stands whatever the dates, since a rejected unit is never re-verified at its own head.
+   A reject made at the head of a gates-mode clean verdict (one with no packet) stands whatever the dates, since the gates are not a new look at the commit that was rejected. A verifier's clean verdict at that head is ordered by start like any other, so re-verifying a batch's unit alone clears it.
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for

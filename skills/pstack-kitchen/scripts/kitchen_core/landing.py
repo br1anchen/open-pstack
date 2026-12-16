@@ -36,6 +36,7 @@ from .units import (
     has_pair,
     inclusion,
     is_ancestor,
+    packet_of,
     patch_id,
     recorded_heads,
     repo_root,
@@ -334,12 +335,14 @@ def same_head(a, b):
 
 def reject_stands(newest_reject, verdict):
     """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it. By when each verification started (the packet's
-    `started:`), the reject wins a tie. A reject with no start (written before starts were stamped) is older than a clean verdict that has one; a clean
+    `started:`), the reject wins a tie. A reject at the same head as a gates-mode clean verdict (no packet) stands whatever the dates: the gates proof is not a fresh look at the commit the verifier rejected. A reject with no start (written before starts were stamped) is older than a clean verdict that has one; a clean
     verdict with no start loses to a reject that has one. With neither started, version order decides when both files share one `<NNN>-<slug>-v<k>`
     prefix (the higher k is newer); under different prefixes the reject stands, which fails closed."""
     if newest_reject is None:
         return False
-    if same_head(newest_reject, verdict):
+    if same_head(newest_reject, verdict) and not os.path.exists(
+        packet_of(verdict.path)
+    ):
         return True
     if newest_reject.started is not None:
         return verdict.started is None or newest_reject.started >= verdict.started
