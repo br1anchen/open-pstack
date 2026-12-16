@@ -4354,6 +4354,90 @@ class VerdictLedgerTests(unittest.TestCase):
                 self.assertEqual(self.ledger.voided_by(rows, '001', verdict), expected)
 
 
+class VerdictLedgerRecordingTests(unittest.TestCase):
+    """Waiter.record_outcome appends before it drops `.verifying`: a crash between the two is recorded once on the next wait, and a failing append keeps the verification open."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.store = os.path.join(self.dir.name, 'store')
+        os.makedirs(f'{self.store}/verdicts')
+        self.verdict = f'{self.store}/verdicts/001-x-v1.md'
+        self.packet = f'{self.store}/verdicts/001-x-v1-packet.md'
+        Path(self.packet).write_text(
+            '# V\n\nverifier-outcome: running\nrange: aaaaaaa..bbbbbbb1\n'
+        )
+        Path(self.verdict).write_text(
+            'status: clean\nunits: 001 002\n\n## Findings\n\nnone\n\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        Path(f'{self.store}/pair.json').write_text(
+            json.dumps(
+                {
+                    'verifying': {
+                        'verdict': self.verdict,
+                        'packet': self.packet,
+                        'units': '001 002',
+                        'brief': 'b',
+                    },
+                    'verifier': {'name': 'n', 'kind': 'claude', 'pane_id': 'p1'},
+                }
+            )
+        )
+        from kitchen_core import verify_wait
+
+        self.verify_wait = verify_wait
+        self.waiter = verify_wait.Waiter(
+            types.SimpleNamespace(prog='kitchen.sh'), self.store, 1
+        )
+        self.v = types.SimpleNamespace(
+            verdict=self.verdict, packet=self.packet, units='001 002', session=''
+        )
+
+    def rows(self):
+        from kitchen_core import verdict_ledger
+
+        return [(r.unit, r.status, r.head) for r in verdict_ledger.load(self.store)]
+
+    def verifying(self):
+        return 'verifying' in json.loads(Path(f'{self.store}/pair.json').read_text())
+
+    def test_verdict_ledger_gets_one_row_when_drop_verifying_fails_after_the_append_and_the_wait_runs_again(
+        self,
+    ):
+        from kitchen_core import verify_state as vs
+
+        with (
+            mock.patch.object(self.verify_wait, 'archive_retired'),
+            mock.patch.object(vs, 'drop_verifying', side_effect=OSError('disk')),
+            self.assertRaises(OSError),
+        ):
+            self.waiter.record_outcome(self.v, '')
+        expected = [('001', 'clean', 'bbbbbbb1'), ('002', 'clean', 'bbbbbbb1')]
+        self.assertEqual(self.rows(), expected)
+        self.assertTrue(self.verifying())
+        with mock.patch.object(self.verify_wait, 'archive_retired'):
+            self.waiter.record_outcome(self.v, '')
+        self.assertEqual(self.rows(), expected)
+        self.assertFalse(self.verifying())
+
+    def test_verdict_ledger_fails_the_wait_and_keeps_the_verification_when_the_append_fails(
+        self,
+    ):
+        from kitchen_core import verdict_ledger
+
+        with (
+            mock.patch.object(self.verify_wait, 'archive_retired'),
+            mock.patch.object(
+                verdict_ledger, 'append', side_effect=OSError('disk full')
+            ),
+            self.assertRaises(verdict_ledger.LedgerError) as failed,
+        ):
+            self.waiter.record_outcome(self.v, '')
+        self.assertIn('the verification stays open', str(failed.exception))
+        self.assertEqual(self.rows(), [])
+        self.assertTrue(self.verifying())
+
+
 class KitchenScriptTests(unittest.TestCase):
     """kitchen.sh against a fake herdr, and a real repo and kitchen.py."""
 
@@ -10220,15 +10304,6 @@ esac
         self.run_sh('verify', str(self.store), '001', '002', '--every', '0', code=2)
         self.assertEqual(self.ledger_rows(), [('001', 'reject'), ('002', 'reject')])
 
-    def test_verdict_ledger_does_not_record_a_verdict_that_has_rows(self):
-        open_ = self.open_slow_verification()
-        self.written_verdict(open_, 'clean')
-        (self.store / 'verdicts.tsv').write_text(
-            f'at\tunit\tverdict\tstatus\thead\n1\t001\t{open_["verdict"]}\tclean\tabc1234\n'
-        )
-        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
-        self.assertEqual(self.ledger_rows(), [('001', 'clean')])
-
     def test_verdict_ledger_records_a_malformed_verdict_invalid(self):
         open_ = self.open_slow_verification()
         Path(open_['verdict']).write_text('status: Rejected\nunits: 001\n')
@@ -10257,6 +10332,25 @@ esac
             head,
         )
 
+    def test_verdict_ledger_gives_a_covers_fix_a_row_for_each_unit_it_names(self):
+        self.three_units()
+        self.run_sh('verify', str(self.store), '003', '--covers', '001,002')
+        units = sorted(unit for unit, _ in self.ledger_rows())
+        self.assertEqual(units, ['001', '002', '003'])
+        self.assertEqual({status for _, status in self.ledger_rows()}, {'clean'})
+        verdicts = {
+            line.split('\t')[2]
+            for line in (self.store / 'verdicts.tsv').read_text().splitlines()[1:]
+        }
+        self.assertEqual(len(verdicts), 1)
+
+    def test_verdict_ledger_gives_a_landing_verdict_one_row_for_unit_landing(self):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        self.three_units()
+        self.run_sh('verify', str(self.store), '--landing')
+        self.assertEqual(self.ledger_rows(), [('landing', 'clean')])
+
     def test_verdict_ledger_refuses_a_gates_mode_verify_after_a_reject_at_the_same_head(
         self,
     ):
@@ -10277,6 +10371,10 @@ esac
                 self.assertIn(f'unit 001 was {status} at {head[:9]}', out)
                 self.assertIn('kitchen.sh revise', out)
                 self.assertEqual(len(self.ledger_rows()), 1)
+                # Refused before anything was pinned or written.
+                keep = f'refs/pstack/keep/{self.state()["slug"]}/'
+                self.assertEqual(self.git('for-each-ref', keep), '')
+                self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
 
     def hold_close_claim(self):
         """A live process (this test) holds the close claim of the open verification, so a call that reaches the close loses it."""

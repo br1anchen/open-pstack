@@ -291,10 +291,10 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     data = c.data
     last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
     if c.mode == 'gates':
+        refuse_after_reject(store, allunits, c.head)
         pin_evidence(
             SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits)
         )
-        refuse_after_reject(store, allunits, c.head)
         gates_verdict(ctx, store, verdict, last, slug, allunits, c.base, c.head)
         verdict_ledger.append(store, verdict, allunits, 'clean', c.head)
         event(store, 'master', 'verify', brief, 'gates:clean')
