@@ -3895,32 +3895,33 @@ class StampStartedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, 'p-packet.md')
             Path(path).write_text(text)
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
+            try:
                 verify_packet.stamp_started(path, epoch)
-            return Path(path).read_text(), err.getvalue()
+                error = ''
+            except ValueError as e:
+                error = str(e)
+            return Path(path).read_text(), error
 
     def test_it_stamps_the_header_after_the_outcome_and_replaces_an_earlier_stamp(
         self,
     ):
         body = '# V\n\nverifier-outcome: prepared\nstarted: 1\n\n## Prove\n\nstarted: not a header\n'
-        text, err = self.stamp(body)
+        text, error = self.stamp(body)
         self.assertEqual(
             text,
             '# V\n\nverifier-outcome: prepared\nstarted: 1700000000\n\n## Prove\n\nstarted: not a header\n',
         )
-        self.assertEqual(err, '')
+        self.assertEqual(error, '')
 
-    def test_it_says_so_once_when_it_cannot_stamp(self):
+    def test_it_raises_and_leaves_the_packet_when_it_cannot_stamp(self):
         for body, epoch, why in (
             ('# V\n\nno outcome\n', '5', 'no verifier-outcome line'),
             ('# V\n\nverifier-outcome: prepared\n', '', 'no start recorded'),
         ):
             with self.subTest(why):
-                text, err = self.stamp(body, epoch)
+                text, error = self.stamp(body, epoch)
                 self.assertEqual(text, body)
-                self.assertEqual(err.count('warn: could not record'), 1, err)
-                self.assertIn(why, err)
+                self.assertIn(why, error)
 
 
 class KitchenScriptTests(unittest.TestCase):
@@ -9513,6 +9514,28 @@ esac
         self.written_verdict(open_, 'clean', units='002')
         out = self.run_sh('verify', str(self.store), '002', '--every', '0', code=4)
         self.assertIn('master: 2 units verified since your last handoff', out)
+
+    def test_verify_whose_packet_cannot_be_stamped_refuses_and_sends_no_packet(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 12\n')
+        self.write('tests/test_app.py', 'x = 12\n')
+        self.done(b, self.commit('util'))
+        hook = self.fake / 'once/start'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(
+            f"#!/bin/bash\nperl -i -ne 'print unless /^verifier-outcome:/' {self.store}/verdicts/*-packet.md\n"
+        )
+        hook.chmod(0o755)
+        out = self.run_sh('verify', str(self.store), '001', code=5)
+        self.assertIn(
+            'the verification start is not recorded (no verifier-outcome line)', out
+        )
+        self.assertIn('verifier closed, no packet sent', out)
+        self.assertNotIn('verifying', self.state())
+        calls = (self.fake / 'calls.log').read_text()
+        self.assertNotIn('agent prompt demo-verifier', calls)
+        self.assertIn('pane close p2', calls)
 
     def run_sh_unit_clean(self, n):
         b = self.brief(n, 'first', ['src/**', 'tests/**'])

@@ -19,6 +19,7 @@ import sys
 import time
 from types import SimpleNamespace
 
+from pstack_core import mux
 from pstack_core.commands.report import require_pair
 from pstack_core.commands.scratch import make_scratch
 from pstack_core.errors import (
@@ -27,6 +28,7 @@ from pstack_core.errors import (
     Die,
     PairError,
     ToolFailed,
+    VerifierStartFailed,
     translate,
 )
 from pstack_core.panes import require_mux
@@ -340,8 +342,17 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         ),
     )
     pane, started = launch_verifier(v)
-    record_start(v, pane, started)
-    stamp_started(packet, read(store, 'verifying.started'))
+    started_at = record_start(v, pane, started)
+    try:
+        stamp_started(packet, started_at)
+    except ValueError as e:
+        mux.get().pane_close(pane)
+        vs.remove_scratch(ctx, store, scratch_id)
+        vs.drop_verifying(store, v.verdict)
+        vs.set_outcome(packet, 'start-failed')
+        raise VerifierStartFailed(
+            f'the verification start is not recorded ({e}); verifier closed, no packet sent'
+        ) from e
     deliver_packet(v)
     return (
         Waiter(ctx, store, o.every_m, retry=lambda again: verify(ctx, again)).run().rc

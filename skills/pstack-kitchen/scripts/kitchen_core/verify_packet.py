@@ -581,26 +581,27 @@ def prove_section(p, parts):
 def stamp_started(path, epoch):
     """Records when the verification started in its packet, a `started: <epoch>` line after `verifier-outcome:` in the header (the lines before the
     first `## ` heading; one already there is replaced): the kitchen's order of verdicts, which a verifier's own verdict text cannot set. A packet
-    written again for a restarted verification is stamped again. Says so once on stderr when it cannot (no start recorded, no packet, or no
-    `verifier-outcome:` line), and the verdict is then unordered."""
+    written again for a restarted verification is stamped again. Raises ValueError when it cannot (no start recorded, no packet, or no
+    `verifier-outcome:` line): a verification that cannot be ordered never starts."""
     try:
         header, sep, rest = read_text(path).partition('\n## ')
-        header = re.sub(r'(?m)^started:.*\n', '', header)
-        stamped, found = re.subn(
-            r'(?m)^(verifier-outcome:.*\n)',
-            lambda m: f'{m.group(1)}started: {epoch}\n',
-            header,
-            count=1,
-        )
-        if not epoch or not found:
-            raise ValueError(
-                'no start recorded' if not epoch else 'no verifier-outcome line'
-            )
+    except OSError as e:
+        raise ValueError(f'cannot read {path}: {e}') from e
+    header = re.sub(r'(?m)^started:.*\n', '', header)
+    stamped, found = re.subn(
+        r'(?m)^(verifier-outcome:.*\n)',
+        lambda m: f'{m.group(1)}started: {epoch}\n',
+        header,
+        count=1,
+    )
+    if not epoch:
+        raise ValueError('no start recorded')
+    if not found:
+        raise ValueError('no verifier-outcome line')
+    try:
         write_text(path, stamped + sep + rest)
-    except (OSError, ValueError) as e:
-        sys.stderr.write(
-            f'warn: could not record when the verification started in {path} ({e}); land-check treats its verdict as unordered\n'
-        )
+    except OSError as e:
+        raise ValueError(f'cannot write {path}: {e}') from e
 
 
 def write_packet(path, packet):
