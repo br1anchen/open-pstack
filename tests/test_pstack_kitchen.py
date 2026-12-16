@@ -13615,6 +13615,56 @@ esac
                 self.assertEqual('unverified: unit 001' in out, refused, out)
                 self.assertEqual('has no start and was passed over' in out, noted, out)
 
+    def test_a_clean_verdict_is_checked_against_every_unstarted_reject_of_its_unit(
+        self,
+    ):
+        heads = self.units_with_reviews(2)
+        # Each row: (what it shows, (file name, status, units) in order, whether land-check refuses the unit, the unit).
+        rows = (
+            (
+                'v10 stands over clean v9 though v2 does not',
+                [
+                    ('001-u1-v2', 'reject', '001'),
+                    ('001-u1-v10', 'reject', '001'),
+                    ('001-u1-v9', 'clean', '001'),
+                ],
+                True,
+                '001',
+            ),
+            (
+                'a clean v11 is newer than rejects v2 and v10',
+                [
+                    ('001-u1-v2', 'reject', '001'),
+                    ('001-u1-v10', 'reject', '001'),
+                    ('001-u1-v11', 'clean', '001'),
+                ],
+                False,
+                '001',
+            ),
+            (
+                'a batch reject under another prefix stands',
+                [
+                    ('001-u1-v1', 'reject', '002'),
+                    ('002-u2-v1', 'reject', '002'),
+                    ('002-u2-v2', 'clean', '002'),
+                ],
+                True,
+                '002',
+            ),
+        )
+        for label, verdicts, refused, unit in rows:
+            with self.subTest(label):
+                shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
+                for name, status, units in verdicts:
+                    self.ordered_verdict(
+                        name, status, units, heads[int(unit) - 1], None
+                    )
+                out = self.run_sh('land-check', str(self.store), code=None)
+                self.assertEqual(f'unverified: unit {unit}' in out, refused, out)
+                if not refused:
+                    self.assertIn('001-u1-v10.md has no start', out)
+                    self.assertIn('001-u1-v2.md has no start', out)
+
     def test_a_standing_reject_newer_than_a_landing_verdict_blocks_its_range_cover(
         self,
     ):
