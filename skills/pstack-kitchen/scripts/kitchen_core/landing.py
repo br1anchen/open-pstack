@@ -314,13 +314,39 @@ def accepted_units(store):
         yield review, seq, brief
 
 
+def verdict_series(path):
+    """(prefix, k) of a verdict file named `<NNN>-<slug>-v<k>.md`, or None when its name has no numeric `-v<k>` end."""
+    stem = os.path.basename(path).removesuffix('.md')
+    prefix, sep, number = stem.rpartition('-v')
+    return (prefix, int(number)) if sep and prefix and number.isdigit() else None
+
+
 def reject_stands(newest_reject, verdict):
-    """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it, by when each verification started (the packet's
-    `started:`). The reject wins a tie. A reject with no start (written before starts were stamped) voids nothing; a clean verdict with no start loses
-    to any reject that has one."""
-    if newest_reject is None or newest_reject.started is None:
+    """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it. By when each verification started (the packet's
+    `started:`), the reject wins a tie. A reject with no start (written before starts were stamped) is older than a clean verdict that has one; a clean
+    verdict with no start loses to a reject that has one. With neither started, version order decides when both files share one `<NNN>-<slug>-v<k>`
+    prefix (the higher k is newer); under different prefixes the reject stands, which fails closed."""
+    if newest_reject is None:
         return False
-    return verdict.started is None or newest_reject.started >= verdict.started
+    if newest_reject.started is not None:
+        return verdict.started is None or newest_reject.started >= verdict.started
+    if verdict.started is not None:
+        return False
+    rejected, cleaned = verdict_series(newest_reject.path), verdict_series(verdict.path)
+    if rejected and cleaned and rejected[0] == cleaned[0]:
+        return rejected[1] > cleaned[1]
+    return True
+
+
+def passed_over_reject_note(store, seq, clean_path):
+    """land-check's note line when a reject naming the unit is passed over for having no start (older than the clean verdict that covers it), else ''."""
+    clean, newest_reject = unit_verdicts(store, seq)
+    if newest_reject is None or newest_reject.started is not None:
+        return ''
+    covering = [parsed for parsed in clean if parsed.path == clean_path]
+    if not covering or reject_stands(newest_reject, covering[0]):
+        return ''
+    return f'land-check: note: unit {seq}: reject {newest_reject.path} has no start and was passed over for {clean_path}; read it\n'
 
 
 def unit_verdicts(store, seq):
@@ -779,6 +805,10 @@ def land_check(store, say=out):
             )
         verdict_path, cover = clean_cover(store, seq, indexes)
         covering = verdict_path if cover.holds else ''
+        if covering:
+            note = passed_over_reject_note(store, seq, covering)
+            if note:
+                say(note)
         if not covering and ranges:
             # A landing verdict a standing reject of the unit is newer than covers nothing.
             reject = unit_verdicts(store, seq)[1]

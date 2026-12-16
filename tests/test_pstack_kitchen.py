@@ -13340,9 +13340,9 @@ esac
                 ['001'],
             ),
             (
-                'neither ordered: an unstarted reject voids nothing',
+                'neither started, same prefix: the later version decides (reject v2 over clean v1)',
                 [('clean', '001', None, 0), ('reject', '001', None, 0)],
-                [],
+                ['001'],
             ),
             (
                 'an unstarted reject, then a clean re-verify, also unstarted',
@@ -13478,6 +13478,58 @@ esac
                     self.assertEqual(
                         f'unverified: unit {seq}' in out, seq in refused, (label, out)
                     )
+
+    def test_unstarted_verdicts_are_ordered_by_version_within_one_prefix_and_fail_closed_across_prefixes(
+        self,
+    ):
+        (head,) = self.units_with_reviews(1)
+        # Each row: (what it shows, (file name, status, started) in order, whether land-check refuses unit 001, whether it prints the passed-over note).
+        rows = (
+            (
+                'reject v1, clean v2',
+                [('001-u1-v1', 'reject', None), ('001-u1-v2', 'clean', None)],
+                False,
+                True,
+            ),
+            (
+                'clean v1, reject v2',
+                [('001-u1-v1', 'clean', None), ('001-u1-v2', 'reject', None)],
+                True,
+                False,
+            ),
+            (
+                'versions compare as numbers',
+                [('001-u1-v2', 'reject', None), ('001-u1-v10', 'clean', None)],
+                False,
+                True,
+            ),
+            (
+                'different prefixes: the reject wins',
+                [('001-u1-v2', 'clean', None), ('001-other-v1', 'reject', None)],
+                True,
+                False,
+            ),
+            (
+                'reject started, clean unstarted',
+                [('001-u1-v1', 'clean', None), ('001-u1-v2', 'reject', 3)],
+                True,
+                False,
+            ),
+            (
+                'reject unstarted, clean started',
+                [('001-u1-v1', 'reject', None), ('001-u1-v2', 'clean', 3)],
+                False,
+                True,
+            ),
+        )
+        for label, verdicts, refused, noted in rows:
+            with self.subTest(label):
+                shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
+                for name, status, started in verdicts:
+                    self.ordered_verdict(name, status, '001', head, started)
+                out = self.land_check(2 if refused else 0)
+                self.assertEqual('unverified: unit 001' in out, refused, out)
+                self.assertEqual('has no start and was passed over' in out, noted, out)
 
     def test_a_standing_reject_newer_than_a_landing_verdict_blocks_its_range_cover(
         self,

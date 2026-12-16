@@ -10,7 +10,11 @@ The detail behind step 8 of [master.md](master.md).
    rejects it`) until a clean verdict whose verification started later names it
    (the `started:` line of its packet; a tie goes to the reject, a clean verdict
    with no `started:` is older than a reject with one, and a reject with no
-   `started:` (written before starts were stamped) voids nothing).
+   `started:` (written before starts were stamped) is older than a clean
+   verdict that has one; with neither started, the higher `-v<k>` of one
+   `<NNN>-<slug>` decides, and under different prefixes the reject wins.
+   land-check prints a `note:` line for a reject it passed over for having no
+   start).
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for
