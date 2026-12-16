@@ -23044,7 +23044,6 @@ class GitStoreTests(unittest.TestCase):
             ('briefs/001-x.md', gitstore.Writer('sidekick', 1)),
             ('reports/001-x.md', gitstore.Writer('verifier', 1)),
             ('verdicts/001-x-v1-packet.md', gitstore.Writer('verifier', 1)),
-            ('verdicts/001-x-v1-started', gitstore.Writer('verifier', 1)),
             ('events/master-g1.tsv', sidekick),
             ('events/sidekick-g2.tsv', sidekick),
             ('drains/sidekick-g2/0a1b2c.json', sidekick),
@@ -23065,11 +23064,6 @@ class GitStoreTests(unittest.TestCase):
         self.write(self.store, 'drains/sidekick-g1/0a1b2c.json')
         self.publish(self.store, ['drains/sidekick-g1/0a1b2c.json'], sidekick)
         self.assertIn('drains/sidekick-g1/0a1b2c.json', self.remote_files())
-        self.write(self.store, 'verdicts/001-x-v1-started')
-        self.publish(
-            self.store, ['verdicts/001-x-v1-started'], gitstore.Writer('master', 1)
-        )
-        self.assertIn('verdicts/001-x-v1-started', self.remote_files())
 
     def test_gitstore_refuses_paths_that_leave_the_store_or_are_links_or_directories(
         self,

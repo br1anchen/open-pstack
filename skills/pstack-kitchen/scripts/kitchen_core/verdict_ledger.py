@@ -32,11 +32,25 @@ def path(store):
     return f'{store}/{FILE}'
 
 
+def rel(store, verdict):
+    """The verdict as the ledger names it: its path under the store (`verdicts/<file>`), so a store spelled another way (a symlink, a trailing slash, a
+    relative path) still matches. A name that is not absolute is already relative."""
+    if not os.path.isabs(verdict):
+        return verdict
+    return os.path.relpath(os.path.realpath(verdict), os.path.realpath(store))
+
+
+def full(store, verdict):
+    """The path of a ledger verdict under the store as the caller spells it."""
+    return os.path.join(store, verdict)
+
+
 def append(store, verdict, units, status, head):
     """One row per unit for the verdict, in one O_APPEND write; the header goes first when the file is new."""
     at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     rows = ''.join(
-        '\t'.join((at, unit, verdict, status, head)) + '\n' for unit in units
+        '\t'.join((at, unit, rel(store, verdict), status, head)) + '\n'
+        for unit in units
     )
     fd = os.open(path(store), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -67,20 +81,22 @@ def load(store):
     return rows
 
 
-def has_rows(rows, verdict):
-    return any(r.verdict == verdict for r in rows)
+def has_rows(rows, store, verdict):
+    name = rel(store, verdict)
+    return any(r.verdict == name for r in rows)
 
 
-def voided_by(rows, unit, verdict):
-    """The path of a reject or invalid row of the unit that follows the verdict's last row, '' when none does. A verdict with no row is older than
-    every row; an inconclusive row voids nothing."""
+def voided_by(rows, store, unit, verdict):
+    """The path of the verdict of a reject or invalid row of the unit that follows the verdict's last row, '' when none does; with no verdict named,
+    of the newest such row. A verdict with no row is older than every row; an inconclusive row voids nothing."""
+    name = rel(store, verdict) if verdict else None
     last = -1
     for i, r in enumerate(rows):
-        if r.verdict == verdict:
+        if r.verdict == name:
             last = i
     for r in reversed(rows[last + 1 :]):
         if r.unit == unit and r.status in VOIDING:
-            return r.verdict
+            return full(store, r.verdict)
     return ''
 
 

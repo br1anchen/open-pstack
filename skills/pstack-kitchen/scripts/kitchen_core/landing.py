@@ -338,7 +338,7 @@ def not_in_ledger_notes(store, seq, rows):
     pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
     notes = ''
     for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
-        if f.endswith('-packet.md') or verdict_ledger.has_rows(rows, f):
+        if f.endswith('-packet.md') or verdict_ledger.has_rows(rows, store, f):
             continue
         try:
             named = any(pattern.search(line) for line in read_text(f).splitlines())
@@ -352,14 +352,21 @@ def not_in_ledger_notes(store, seq, rows):
     return notes
 
 
-def clean_cover(store, seq, indexes=None):
+def clean_cover(store, seq, indexes=None, rows=None):
     """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
     verdicts no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`); with none that holds, the newest clean one and its
     stale or unknown Cover; with clean verdicts that a later row voided all, ('', Cover('rejected', reject=<the newest voiding row's verdict>)); ('',
     Cover('none')) when no clean verdict names the unit."""
-    rows = verdict_ledger.load(store)
+    if rows is None:
+        # A torn ledger refuses land-check, not the packet or the fix that only asks whether a unit is covered.
+        try:
+            rows = verdict_ledger.load(store)
+        except verdict_ledger.LedgerError:
+            rows = []
     clean = unit_verdicts(store, seq)
-    standing = [p for p in clean if not verdict_ledger.voided_by(rows, seq, p.path)]
+    standing = [
+        p for p in clean if not verdict_ledger.voided_by(rows, store, seq, p.path)
+    ]
     newest = ('', Cover('none'))
     for parsed in reversed(standing):
         cover = verdict_cover(store, seq, parsed, indexes)
@@ -368,7 +375,9 @@ def clean_cover(store, seq, indexes=None):
         if not newest[0]:
             newest = (parsed.path, cover)
     if clean and not standing:
-        return '', Cover('rejected', reject=verdict_ledger.voided_by(rows, seq, ''))
+        return '', Cover(
+            'rejected', reject=verdict_ledger.voided_by(rows, store, seq, '')
+        )
     return newest
 
 
@@ -747,21 +756,20 @@ def formal_pass(store, say):
 def unit_cover(store, seq, brief, rows, ranges, landing_verdict, indexes, say):
     """(the unit's newest clean verdict path, its Cover, what covers it or ''): its own clean verdict, else a clean landing verdict whose range holds
     it and no reject or invalid ledger row of the unit follows."""
-    verdict_path, cover = clean_cover(store, seq, indexes)
+    verdict_path, cover = clean_cover(store, seq, indexes, rows)
     covering = verdict_path if cover.holds else ''
-    if covering:
-        note = not_in_ledger_notes(store, seq, rows)
-        if note:
-            say(note)
     if not covering and ranges:
-        holding = [r for r in ranges if not verdict_ledger.voided_by(rows, seq, r.path)]
+        holding = [
+            r for r in ranges if not verdict_ledger.voided_by(rows, store, seq, r.path)
+        ]
         if holding:
             covering = landing_range_covering(
                 store, seq, brief, holding, landing_verdict, say
             )
         elif cover.kind != 'rejected':
             cover = Cover(
-                'rejected', reject=verdict_ledger.voided_by(rows, seq, ranges[0].path)
+                'rejected',
+                reject=verdict_ledger.voided_by(rows, store, seq, ranges[0].path),
             )
     return verdict_path, cover, covering
 
@@ -820,6 +828,8 @@ def land_check(store, say=out):
             if fix:
                 say(f'covered: unit {seq} by its verified fix, unit {fix}\n')
                 covering = fix
+        if covering:
+            say(not_in_ledger_notes(store, seq, rows))
         if not covering:
             problems.append(
                 unverified_line(

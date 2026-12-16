@@ -4051,7 +4051,10 @@ class VerdictLedgerTests(unittest.TestCase):
         )
         for label, rows, verdict, expected in cases:
             with self.subTest(label):
-                self.assertEqual(self.ledger.voided_by(rows, '001', verdict), expected)
+                self.assertEqual(
+                    self.ledger.voided_by(rows, self.store, '001', verdict),
+                    os.path.join(self.store, expected) if expected else '',
+                )
 
 
 class VerdictLedgerRecordingTests(unittest.TestCase):
@@ -9844,7 +9847,7 @@ esac
                 self.run_sh('verify', str(self.store), '001', '--every', '0', code=code)
                 self.assertEqual(self.ledger_rows(), [('001', status)])
                 row = (self.store / 'verdicts.tsv').read_text().splitlines()[1]
-                self.assertEqual(row.split('\t')[2], open_['verdict'])
+                self.assertEqual(row.split('\t')[2], 'verdicts/001-util-v1.md')
                 self.assertEqual(row.split('\t')[4], self.git('rev-parse', 'HEAD'))
 
     def test_verdict_ledger_gives_a_batch_verdict_a_row_for_every_unit(self):
@@ -9875,7 +9878,7 @@ esac
         open_ = self.open_slow_verification()
         self.written_verdict(open_, 'clean')
         (self.store / 'verdicts.tsv').write_text(
-            f'at\tunit\tverdict\tstatus\thead\n1\t001\t{open_["verdict"]}\tclean\tabc1234\n'
+            'at\tunit\tverdict\tstatus\thead\n1\t001\tverdicts/001-util-v1.md\tclean\tabc1234\n'
         )
         self.run_sh('verify', str(self.store), '--wait', '--every', '0', code=0)
         self.assertEqual(self.ledger_rows(), [('001', 'clean')])
@@ -9940,7 +9943,7 @@ esac
         self.run_sh('verify', str(self.store), '--landing')
         self.assertEqual(self.ledger_rows(), [('landing', 'clean')])
 
-    def test_verdict_ledger_refuses_a_gates_mode_verify_after_a_reject_at_the_same_head(
+    def test_verdict_ledger_refuses_a_gates_mode_verify_after_a_reject_at_one_head(
         self,
     ):
         b = self.brief('001', 'docs', ['docs/**'])
@@ -9954,7 +9957,7 @@ esac
         for status in ('reject', 'invalid'):
             with self.subTest(status):
                 (self.store / 'verdicts.tsv').write_text(
-                    f'at\tunit\tverdict\tstatus\thead\n1\t001\t{self.store}/verdicts/001-docs-v1.md\t{status}\t{head}\n'
+                    f'at\tunit\tverdict\tstatus\thead\n1\t001\tverdicts/001-docs-v1.md\t{status}\t{head}\n'
                 )
                 out = self.run_sh('verify', str(self.store), '001', code=5)
                 self.assertIn(f'unit 001 was {status} at {head[:9]}', out)
@@ -13607,18 +13610,19 @@ esac
         self.assertIn('land-check: pass', out)
 
     def ledger_world(self, verdicts):
-        """Own verdicts written in the order given as (name, file status, units, ledger status or None for no row), each with its ledger row appended
-        in that order; clean ones prove the stack tip. Returns the verdict paths by name."""
+        """Own verdicts written in the order given as (name, file status, units, ledger status or None for no row[, 'init' for one that proves only the
+        root commit]), each with its ledger row appended in that order; the others prove the stack tip. Returns the verdict paths by name."""
         from kitchen_core import verdict_ledger
 
         init = self.git('rev-list', '--max-parents=0', 'HEAD')
         tip = self.git('rev-parse', 'HEAD')
         paths = {}
-        for name, status, units, row in verdicts:
-            paths[name] = self.write_own_verdict(name, init, tip, status, units)
+        for name, status, units, row, *proved in verdicts:
+            at = init if proved == ['init'] else tip
+            paths[name] = self.write_own_verdict(name, init, at, status, units)
             if row:
                 verdict_ledger.append(
-                    str(self.store), str(paths[name]), units.split(), row, tip
+                    str(self.store), str(paths[name]), units.split(), row, at
                 )
         return paths
 
@@ -13691,6 +13695,15 @@ esac
                 False,
             ),
             (
+                'an older clean that holds covers when the newest clean is stale',
+                [
+                    ('001-u1-v1', 'clean', '001', 'clean'),
+                    ('001-u1-v2', 'clean', '001', 'clean', 'init'),
+                ],
+                [],
+                False,
+            ),
+            (
                 'no ledger at all: a reject voids nothing, and is noted',
                 [
                     ('001-u1-v1', 'clean', '001', None),
@@ -13758,6 +13771,38 @@ esac
                         f'covered: unit 001 by the clean landing verdict {landing}\n',
                         out,
                     )
+
+    def test_verdict_ledger_matches_verdicts_whatever_way_the_store_is_spelled(self):
+        (head,) = self.units_with_reviews(1)
+        self.ledger_world(
+            [
+                ('001-u1-v1', 'clean', '001', 'clean'),
+                ('001-u1-v2', 'reject', '001', 'reject'),
+            ]
+        )
+        link = self.store.parent / 'store-link'
+        os.symlink(self.store, link)
+        for spelled in (
+            f'{self.store}/',
+            str(link),
+            os.path.relpath(self.store, self.repo),
+        ):
+            with self.subTest(spelled):
+                out = self.run_sh('land-check', spelled, code=2)
+                self.assertIn('unverified: unit 001', out)
+                self.assertIn('rejects it', out)
+                self.assertNotIn('is not in the ledger', out)
+
+    def test_verdict_ledger_notes_a_verdict_it_lacks_for_a_unit_a_landing_verdict_covers(
+        self,
+    ):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        landing = self.write_landing(1, init, head)
+        reject = self.write_own_verdict('001-u1-v1', init, head, 'reject', '001')
+        out = self.land_check(0)
+        self.assertIn(f'covered: unit 001 by the clean landing verdict {landing}', out)
+        self.assertIn(f'{reject} is not in the ledger and voids nothing', out)
 
     def test_a_standing_reject_is_named_with_its_revise_command(self):
         (head,) = self.units_with_reviews(1)

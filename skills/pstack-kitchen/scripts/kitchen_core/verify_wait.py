@@ -382,10 +382,6 @@ class Waiter:
         ):
             if vs.start_failed(v.packet):
                 return
-            if vs.unsendable(store, v.packet):
-                raise vs.PacketNotSendable(
-                    f'{vs.unsendable_reason(store, v.packet)}; kitchen.sh verify {store} --cancel'
-                )
             vs.verification_still_open(store, v.verdict)
             if agent_status(v.name) in ('idle', 'done'):
                 vs.redeliver_packet(
@@ -537,7 +533,7 @@ class Waiter:
         verification open and the next wait records it, and a verdict that already has rows is not recorded twice. An append that fails fails
         the wait with `.verifying` kept."""
         store = self.store
-        if verdict_ledger.has_rows(verdict_ledger.load(store), v.verdict):
+        if verdict_ledger.has_rows(verdict_ledger.load(store), store, v.verdict):
             return
         units = v.units.split()
         try:

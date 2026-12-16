@@ -279,8 +279,8 @@ def refuse_after_reject(store, units, head):
         ):
             raise ToolFailed(
                 5,
-                f'verify: unit {unit} was {newest.status} at {head[:9]} by {newest.verdict}; a gates verdict cannot clear it: '
-                f'kitchen.sh revise {store} {newest.verdict}, then verify the fix at a new head',
+                f'verify: unit {unit} was {newest.status} at {head[:9]} by {verdict_ledger.full(store, newest.verdict)}; a gates verdict cannot clear it: '
+                f'kitchen.sh revise {store} {verdict_ledger.full(store, newest.verdict)}, then verify the fix at a new head',
             )
 
 
@@ -390,11 +390,8 @@ def verify(ctx, args):
                 5,
             )
         packet = read(store, 'verifying.packet')
-        if vs.unsendable(store, packet):
-            raise Die(
-                f'{vs.unsendable_reason(store, packet)}; kitchen.sh verify {store} --cancel',
-                5,
-            )
+        if vs.start_failed(packet):
+            raise Die(f'{vs.START_FAILED}; kitchen.sh verify {store} --cancel', 5)
         return Waiter(ctx, store, o.every_m, retry=retry).run().rc
     if not o.landing and not o.units:
         raise Die('name at least one unit NNN, or --landing')
@@ -403,14 +400,9 @@ def verify(ctx, args):
     close_unread(ctx, store, o.covered)
     if read(store, 'verifying.verdict'):
         packet = read(store, 'verifying.packet')
-        if vs.unsendable(store, packet):
-            what = (
-                'its start failed'
-                if vs.start_failed(packet)
-                else 'its start is not recorded'
-            )
+        if vs.start_failed(packet):
             raise Die(
-                f'a verification is open ({read(store, "verifying.units")}) and {what}; kitchen.sh verify {store} --cancel',
+                f'a verification is open ({read(store, "verifying.units")}) and its start failed; kitchen.sh verify {store} --cancel',
                 5,
             )
         raise Die(

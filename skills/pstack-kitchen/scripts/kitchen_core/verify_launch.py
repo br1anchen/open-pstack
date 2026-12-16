@@ -383,8 +383,7 @@ def launch_verifier(v):
 
 
 def record_start(v, pane, started):
-    """The verifier and the open verification, in pair.json, once the agent has started; a Prime verifier must also have reported its session. Returns
-    the start epoch it recorded."""
+    """The verifier and the open verification, in pair.json, once the agent has started; a Prime verifier must also have reported its session."""
     store = v.store
     start_epoch = int(time.time())
     sample = 0 if v.landing else v.data.get('sample')
@@ -440,7 +439,6 @@ def record_start(v, pane, started):
     sys.stdout.write(
         f'verifier {v.name} ({v.identity}) in {pane} on {v.base[:9]}..{v.head[:9]}\n'
     )
-    return start_epoch
 
 
 def deliver_packet(v):

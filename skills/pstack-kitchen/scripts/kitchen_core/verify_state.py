@@ -20,7 +20,6 @@ from pstack_core.commands.scratch import remove_scratch
 from pstack_core.errors import (
     DamagedStore,
     NoVerification,
-    PairError,
     PrimeFailed,
     ToolFailed,
     VerificationTaken,
@@ -288,20 +287,7 @@ def start_failed(packet):
     return header_field(packet, 'verifier-outcome') == 'start-failed'
 
 
-class PacketNotSendable(PairError):
-    """The open verification's packet must not be sent (`unsendable`); the message names `verify --cancel`."""
-
-    code = 5
-
-
-def unsendable(store, packet):
-    """Whether the open verification's packet must not be sent: its start failed."""
-    return start_failed(packet)
-
-
-def unsendable_reason(store, packet):
-    """The refusal's words for an `unsendable` packet."""
-    return 'the verification start failed and no packet was sent'
+START_FAILED = 'the verification start failed and no packet was sent'
 
 
 def set_outcome(packet, value):
