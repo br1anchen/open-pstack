@@ -10701,6 +10701,29 @@ esac
         self.assertNotIn('agent start', calls)
         self.assertNotIn('stopped: the earlier verifier', out)
 
+    def test_verifier_args_make_a_claude_model_a_claude_model_id_and_leave_amps_alone(
+        self,
+    ):
+        from kitchen_core import verify_launch
+        from pstack_core.errors import BadModelId
+
+        def model_of(kind, model):
+            args = verify_launch.verifier_args(
+                kind, {'kind': kind, 'args': ['--model', model]}, self.tmp.name
+            )
+            return args[args.index('--model') + 1]
+
+        self.assertEqual(
+            model_of('claude', 'anthropic/claude-opus-5-5'), 'claude-opus-5-5'
+        )
+        self.assertEqual(model_of('claude', 'claude-opus-5-5'), 'claude-opus-5-5')
+        self.assertEqual(
+            model_of('amp', 'anthropic/claude-opus-5-5'), 'anthropic/claude-opus-5-5'
+        )
+        with self.assertRaises(BadModelId) as caught:
+            model_of('claude', 'openai/x')
+        self.assertIn('claude takes a Claude model id', str(caught.exception))
+
     def test_verify_cancel_with_nothing_open_exits_5(self):
         self.assertIn(
             'no verification open',

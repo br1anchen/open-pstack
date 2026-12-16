@@ -6716,6 +6716,22 @@ class CoreTests(unittest.TestCase):
                 f'({value} is an Amp provider/model id; use kind = "amp" for it)',
             )
 
+    def test_a_claude_role_under_a_starts_on_prompt_mux_keeps_its_provider_model(self):
+        from types import SimpleNamespace
+
+        from pstack_core import spawn
+
+        args = ['--model', 'anthropic/claude-opus-5-5']
+        for starts_on_prompt, want in (
+            (True, args),
+            (False, ['--model', 'claude-opus-5-5']),
+        ):
+            with self.subTest(starts_on_prompt=starts_on_prompt):
+                m = SimpleNamespace(starts_on_prompt=starts_on_prompt)
+                with mock.patch.object(spawn.mux, 'get', return_value=m):
+                    self.assertEqual(spawn.native_args('claude', list(args)), want)
+                    self.assertEqual(spawn.native_args('amp', list(args)), args)
+
     def test_a_claude_spawn_and_rotate_master_strip_anthropic_and_refuse_other_providers(
         self,
     ):
