@@ -79,6 +79,11 @@ The detail behind step 6 of [master.md](master.md).
      A `batch` unit may wait for the next done unit and verify together
      (`kitchen.sh verify <store> 004 005`); verify a batch before landing at
      the latest.
+     A `gates` verdict is the unit's own passing step row, so a unit whose
+     head has none (its commits were rewritten, its newest step failed, or git
+     cannot list the range) is verified by a verifier instead; `verify` prints
+     `unit <u> has no passing step at its head`, and no gates verdict is
+     written for it.
      Exit 2 with `reject`: run the `revise` command it prints,
      read the fix brief (it runs the `review-fix` workflow), dispatch it, and verify the fix together with the
      unit it fixes (`kitchen.sh verify <store> 007 --covers 003`): one
