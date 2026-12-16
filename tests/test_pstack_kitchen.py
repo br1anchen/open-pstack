@@ -6112,6 +6112,7 @@ esac
             timeout=60,
         )
         self.assertEqual((r.returncode, r.stderr), (0, ''))
+        self.worker_out = r.stdout
         return (job / 'rc').read_text()
 
     def test_the_worker_writes_the_exit_status_of_its_child_as_a_shell_would(self):
@@ -6168,6 +6169,60 @@ esac
         )
         self.assertEqual((job / 'rc').read_text(), '2\n')
         self.assertFalse((self.store / 'stub.py.ran').exists())
+
+    def test_a_failed_checkout_start_write_ends_the_run_rc_2_with_no_gate_and_says_so(
+        self,
+    ):
+        for command in ('step', 'finish'):
+            with self.subTest(command):
+                body = (
+                    "open(sys.argv[0] + '.ran', 'a').write(' '.join(argv) + '\\n')\n"
+                    "sys.exit(7 if 'checkout-start' in argv else 0)\n"
+                )
+                rc = self.run_worker(command, body)
+                job = self.store / 'job'
+                self.assertEqual(
+                    self.worker_out,
+                    f'could not write the checkout witness {job}/checkout-start\n',
+                )
+                ran = (self.store / 'stub.py.ran').read_text()
+                (self.store / 'stub.py.ran').unlink()
+                self.assertEqual(rc, '2\n')
+                self.assertEqual(ran.count('\n'), 1, ran)
+                self.assertNotIn('gate', ran)
+                self.assertNotIn('brief-verify', ran)
+
+    def test_a_detached_run_starts_with_none_of_an_earlier_runs_witness_files(self):
+        # a stand-in worker lists the job directory the moment it starts, before any witness of this run could be written
+        from kitchen_core import step as step_mod
+
+        job = self.store / 'job'
+        job.mkdir()
+        (self.store / 'slug').write_text('demo\n')
+        names = (
+            'checkout-start',
+            'checkout-start.tmp',
+            'checkout',
+            'checkout.tmp',
+            'checkout-reflog',
+            'checkout-reflog.tmp',
+        )
+        for name in names:
+            (job / name).write_text('a run at another HEAD\n')
+        seen = self.store / 'seen'
+        os.mkfifo(seen)
+        recorder = self.store / 'recorder.py'
+        recorder.write_text(
+            'import os\n'
+            f"open({str(seen)!r}, 'w').write(' '.join(sorted(os.listdir({str(job)!r}))))\n"
+        )
+        with mock.patch.object(step_mod, 'WORKER', str(recorder)):
+            step_mod.detached('step', [], str(job / 'out'), str(self.store))
+        with open(
+            seen
+        ) as f:  # blocks until the stand-in worker has listed the directory
+            listed = set(f.read().split())
+        self.assertEqual(listed & set(names), set())
 
     def test_the_worker_exits_1_and_writes_nothing_when_the_repo_is_gone(self):
         job = self.store / 'job'
