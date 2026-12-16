@@ -49,6 +49,7 @@ class Herdr(Mux):
     failure = 'herdr_error'
     pane_var = 'HERDR_PANE_ID'
     inside = 'HERDR_ENV=1'
+    launches_cli = True
 
     def reply(self, r, stderr=PIPE):
         """A Reply from herdr's CompletedProcess; with stderr merged, the error is read from stdout."""

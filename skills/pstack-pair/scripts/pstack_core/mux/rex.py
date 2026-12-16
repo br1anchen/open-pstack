@@ -187,6 +187,7 @@ class Rex(Mux):
     failure = 'rex_error'
     pane_var = 'REX_BLOCK'
     inside = 'REX_BLOCK set'
+    launches_cli = True
     tracks_sessions = False
 
     # The calling block.

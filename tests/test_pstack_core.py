@@ -6716,20 +6716,35 @@ class CoreTests(unittest.TestCase):
                 f'({value} is an Amp provider/model id; use kind = "amp" for it)',
             )
 
-    def test_a_claude_role_under_a_starts_on_prompt_mux_keeps_its_provider_model(self):
-        from types import SimpleNamespace
-
+    def test_only_a_backend_that_launches_the_cli_rewrites_a_claude_model(self):
         from pstack_core import spawn
+        from pstack_core.mux.amp import Amp
+        from pstack_core.mux.herdr import Herdr
+        from pstack_core.mux.rex import Rex
+        from pstack_core.mux.subagents import Subagents
 
         args = ['--model', 'anthropic/claude-opus-5-5']
-        for starts_on_prompt, want in (
-            (True, args),
-            (False, ['--model', 'claude-opus-5-5']),
+        other = ['--model', 'openai/gpt-6-astra']
+        for backend, launches in (
+            (Herdr, True),
+            (Rex, True),
+            (Amp, False),
+            (Subagents, False),
         ):
-            with self.subTest(starts_on_prompt=starts_on_prompt):
-                m = SimpleNamespace(starts_on_prompt=starts_on_prompt)
-                with mock.patch.object(spawn.mux, 'get', return_value=m):
-                    self.assertEqual(spawn.native_args('claude', list(args)), want)
+            with self.subTest(backend=backend.__name__):
+                with mock.patch.object(spawn.mux, 'get', return_value=backend()):
+                    if launches:
+                        self.assertEqual(
+                            spawn.native_args('claude', list(args)),
+                            ['--model', 'claude-opus-5-5'],
+                        )
+                        with self.assertRaises(errors.BadModelId):
+                            spawn.native_args('claude', list(other))
+                    else:
+                        self.assertEqual(spawn.native_args('claude', list(args)), args)
+                        self.assertEqual(
+                            spawn.native_args('claude', list(other)), other
+                        )
                     self.assertEqual(spawn.native_args('amp', list(args)), args)
 
     def test_a_claude_spawn_and_rotate_master_strip_anthropic_and_refuse_other_providers(

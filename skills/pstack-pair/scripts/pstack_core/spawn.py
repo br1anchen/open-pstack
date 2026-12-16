@@ -134,8 +134,8 @@ def start_permission(kind, permission, master_mode, args):
 
 
 def native_args(kind, args):
-    """ARGS as the agent's own CLI takes them: a claude's --model is a Claude model id, where an Amp role keeps its provider/model."""
-    if kind == 'claude' and not mux.get().starts_on_prompt:
+    """ARGS as the agent's own CLI takes them: a claude's --model is a Claude model id, where a backend that starts no CLI (Amp, subagents) keeps the provider/model."""
+    if kind == 'claude' and mux.get().launches_cli:
         return agents.claude_args(args)
     return args
 
