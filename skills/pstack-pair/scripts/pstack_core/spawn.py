@@ -11,6 +11,7 @@ from . import agents, mux
 from .argv import Spec, read
 from .errors import (
     AgentStartFailed,
+    BadModelId,
     BadPlacement,
     Die,
     FreshStartOnly,
@@ -423,6 +424,15 @@ def entry_preflight(kind, args):
     return preflight_reason(kind, args) if agents.has_preflight(kind) else (0, '')
 
 
+def start_preflight(kind, args):
+    """entry_preflight, and a claude model id the backend would refuse fails it too, so a sidekick chain steps down past it."""
+    try:
+        native_args(kind, list(args))
+    except BadModelId as e:
+        return 1, str(e)
+    return entry_preflight(kind, args)
+
+
 def walk_chain(chain, start, preflight):
     """(index, steps): the first entry of chain from `start` whose preflight passes, and the steps down the chain on the way, each (index of the entry
     that failed, why). preflight(kind, args) is (status, text) as preflight_reason; the index is None when every entry from `start` failed."""
@@ -474,7 +484,7 @@ def start_chain(ctx, store, request, chain, start):
         else walk_chain(
             chain,
             start,
-            entry_preflight,
+            start_preflight,
         )
     )
     for failed, reason in steps:
@@ -591,6 +601,7 @@ def start_sidekick(ctx, store, options):
     whole_number(options.timeout, '--timeout', 'milliseconds')
     if not options.kind:
         raise KindRequired()
+    native_args(options.kind, list(options.native))
     pair_file(store)
     set_placement(store, options.placement)
     record_fallback(store, options.fallback, options.fallback_args)

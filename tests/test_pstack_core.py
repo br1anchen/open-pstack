@@ -6747,6 +6747,28 @@ class CoreTests(unittest.TestCase):
                         )
                     self.assertEqual(spawn.native_args('amp', list(args)), args)
 
+    def test_a_sidekick_chain_steps_down_past_a_claude_entry_with_a_bad_model_id(self):
+        from pstack_core import spawn
+        from pstack_core.mux.herdr import Herdr
+
+        chain = [
+            {'kind': 'claude', 'args': ['--model', 'openai/x']},
+            {'kind': 'claude', 'args': ['--model', 'anthropic/claude-opus-5-5']},
+        ]
+        with mock.patch.object(spawn.mux, 'get', return_value=Herdr()):
+            index, steps = spawn.walk_chain(
+                chain,
+                0,
+                lambda k, a: (
+                    (0, '')
+                    if k != 'claude' or a[1] != 'openai/x'
+                    else spawn.start_preflight(k, a)
+                ),
+            )
+        self.assertEqual(index, 1)
+        self.assertEqual(len(steps), 1)
+        self.assertIn('claude takes a Claude model id', steps[0][1])
+
     def test_a_claude_spawn_and_rotate_master_strip_anthropic_and_refuse_other_providers(
         self,
     ):

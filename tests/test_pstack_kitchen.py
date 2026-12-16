@@ -4414,6 +4414,45 @@ esac
         self.assertEqual(state['dispatch']['sidekick'], 'pi devin/swe-2')
         self.assertEqual(state['sidekick_models'], {'001-util': 'pi devin/swe-2'})
 
+    def test_failover_to_a_claude_fallback_with_a_bad_model_id_changes_nothing(self):
+        doc = self.state()
+        bad = {'kind': 'claude', 'args': ['--model', 'openai/gpt-6-astra']}
+        running = doc['sidekick']
+        doc['sidekick']['chain'] = [
+            {'kind': running['kind'], 'args': running['start_args']},
+            bad,
+        ]
+        doc['sidekick']['chain_index'] = 0
+        doc['sidekick']['fallback'] = bad
+        (self.store / 'pair.json').write_text(json.dumps(doc))
+        before = (self.store / 'pair.json').read_text()
+        calls = (self.fake / 'calls.log').read_text()
+        out = self.run_sh('failover', str(self.store), '--reason', 'limit', code=5)
+        self.assertIn('claude takes a Claude model id', out)
+        self.assertEqual((self.store / 'pair.json').read_text(), before)
+        after = (self.fake / 'calls.log').read_text()[len(calls) :]
+        self.assertNotIn('agent stop', after)
+        self.assertNotIn('agent start', after)
+        self.assertNotIn('failover', (self.store / 'events.tsv').read_text())
+
+    def test_a_spawn_with_a_bad_claude_model_id_writes_no_store_field(self):
+        before = (self.store / 'pair.json').read_text()
+        out = self.run_sh(
+            'spawn',
+            str(self.store),
+            '--kind',
+            'claude',
+            '--fallback',
+            'devin',
+            '--tab',
+            '--',
+            '--model',
+            'openai/x',
+            code=5,
+        )
+        self.assertIn('claude takes a Claude model id', out)
+        self.assertEqual((self.store / 'pair.json').read_text(), before)
+
     def test_a_failover_changes_the_label_of_the_next_unit_only(self):
         first = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.dispatch(first)

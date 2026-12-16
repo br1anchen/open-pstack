@@ -23,6 +23,7 @@ from ..send import store_relative
 from ..spawn import (
     SpawnRequest,
     entry_label,
+    native_args,
     record_chain,
     record_failover,
     sidekick_chain,
@@ -532,6 +533,7 @@ def failover(ctx, args):
         raise Die(f'the sidekick runs the last of its chain ({running_label})', 5)
     target = chain[index + 1]
     fallback, target_label = target['kind'], entry_label(target)
+    native_args(fallback, list(target['args']))
     name = field(store, 'sidekick', 'name')
     status = agent_status(name)
     if status == 'working':
