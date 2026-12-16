@@ -311,9 +311,10 @@ place of the history:
   has compacted at all, `dispatch`, `discuss` and `queue` refuse with exit 9,
   print the rotation commands and log one `rotate-due` event per
   generation; `verify` and a sidekick's `finish` print the same line.
-  Write the handoff and run `rotate-master` at once, on
-  `--model anthropic/claude-opus-5-5` under the subscription-first roster;
-  the gate clears when the next master runs `take-master`.
+  Write the handoff and run `rotate-master` at once. Under Amp threads pass
+  `--model anthropic/claude-opus-5-5` (the subscription-first roster); under
+  Herdr and Rex pass a Claude model id (`--model claude-opus-5-5`) or none,
+  which keeps this session's own model. The gate clears when the next master runs `take-master`.
   `KITCHEN_MASTER_CONTEXT_GATE=warn` turns the refusal into the printed line,
   for a master that must finish one more step.
 - Besides that gate, from the `KITCHEN_MASTER_ROTATE_UNITS`-th (3) clean verdict on (a gates-mode unit and a landing verdict count too),

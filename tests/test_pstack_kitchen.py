@@ -37,7 +37,7 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
-from kitchen_core import classify, verdict_ledger  # noqa: E402
+from kitchen_core import classify, master, verdict_ledger  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -12636,8 +12636,13 @@ esac
         self.assertFalse(self.state()['sidekick'].get('rotation_required'))
 
     def claude_sidekick(self):
+        Path(self.env['PSTACK_KITCHEN_ROSTER']).write_text(
+            '[sidekick]\nkind = "claude"\nargs = ["--model", "claude-sonnet-5-5"]\n'
+            '[consultant]\nkind = "codex"\n'
+        )
         state = self.state()
         state['sidekick']['kind'] = 'claude'
+        state['sidekick']['start_args'] = ['--model', 'claude-sonnet-5-5']
         (self.store / 'pair.json').write_text(json.dumps(state))
         (self.fake / 'agents/demo-sidekick').write_text('idle claude\n')
 
@@ -21645,6 +21650,14 @@ class AmpKitchenTests(KitchenScriptTests):
             self.assertEqual(self.master_rotate_reason(), "None ''")
 
     ROTATE_LINE = 'master: your thread has used 61% of its context; rotate before dispatching: kitchen.sh new-handoff '
+
+    def test_the_rotate_line_names_provider_model_only_where_masters_are_threads(self):
+        for threads, want in ((True, '<provider/model>'), (False, '<model>')):
+            with self.subTest(master_threads=threads):
+                backend = types.SimpleNamespace(master_threads=threads)
+                with mock.patch.object(master.mux, 'get', return_value=backend):
+                    line = master.rotate_line('compacted', '/st')
+                self.assertIn(f'kitchen.sh rotate-master /st [--model {want}]', line)
 
     def rotate_due_events(self):
         return [

@@ -12,6 +12,7 @@ import time
 
 from . import mux
 from .argv import Spec, read
+from .errors import BadModelId
 from .numbers import env_float
 from .prime import with_timeout
 from .store import TEXT
@@ -233,6 +234,33 @@ def preflight_muse(args):
         return 0
     sys.stderr.write('\n'.join(out.split('\n')[-5:]) + '\n')
     return 1
+
+
+def claude_model(value):
+    """A Claude model id from an Amp-style one: `anthropic/<id>` is `<id>`; any other provider prefix is refused."""
+    if '/' not in value:
+        return value
+    provider, _, model = value.partition('/')
+    if provider == 'anthropic' and model and '/' not in model:
+        return model
+    raise BadModelId(
+        f'claude takes a Claude model id such as claude-opus-5-5, not {value} '
+        f'({value} is an Amp provider/model id; use kind = "amp" for it)'
+    )
+
+
+def claude_args(args):
+    """ARGS with the value of every --model X, --model=X and -m X made a Claude model id (claude_model)."""
+    out, take = [], False
+    for arg in args:
+        if take:
+            arg, take = claude_model(arg), False
+        elif arg in ('--model', '-m'):
+            take = True
+        elif arg.startswith('--model='):
+            arg = '--model=' + claude_model(arg.removeprefix('--model='))
+        out.append(arg)
+    return out
 
 
 def model_label(kind, args):

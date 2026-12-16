@@ -133,6 +133,13 @@ def start_permission(kind, permission, master_mode, args):
     return permission, flags
 
 
+def native_args(kind, args):
+    """ARGS as the agent's own CLI takes them: a claude's --model is a Claude model id, where an Amp role keeps its provider/model."""
+    if kind == 'claude' and not mux.get().starts_on_prompt:
+        return agents.claude_args(args)
+    return args
+
+
 def start_arguments(kind, flags, args, cwd):
     """The agent's start arguments: the permission flags, then the trust and MCP flags when the caller's arguments carry none, then the caller's own.
     A kind whose tasks start fresh refuses an argument that resumes a session."""
@@ -338,7 +345,7 @@ def spawn_role(ctx, store, role, request):
         kind, request.permission, master_mode, request.args
     )
     cwd = text_at(load(store), 'cwd')
-    args = start_arguments(kind, flags, list(request.args), cwd)
+    args = start_arguments(kind, flags, native_args(kind, list(request.args)), cwd)
     name = field(store, role, 'name')
     require_kind_runs(kind)
     status = agent_status(name)

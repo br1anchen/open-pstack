@@ -199,6 +199,12 @@ class FreshSessionRequired(PairError):
     code = 5
 
 
+class BadModelId(PairError):
+    """A claude start was given a model id of another provider, or an Amp provider/model id that Claude does not take."""
+
+    code = 5
+
+
 class FreshStartOnly(PairError):
     """An argument would resume a session of a kind that starts every task fresh."""
 

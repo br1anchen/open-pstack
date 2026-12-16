@@ -35,6 +35,7 @@ from pstack_core.send import submit_typed
 from pstack_core.spawn import (
     entry_label,
     entry_preflight,
+    native_args,
     require_kind_runs,
     walk_chain,
 )
@@ -248,7 +249,7 @@ def verifier_args(kind, entry, directory):
         lines += trust_args(kind)
     if not has_mcp_arg(args):
         lines += mcp_args(kind, directory)
-    return [*lines, *args]
+    return [*lines, *native_args(kind, args)]
 
 
 def record_verifier_session(store, name):

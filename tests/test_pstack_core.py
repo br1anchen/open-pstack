@@ -67,6 +67,7 @@ from pstack_core.errors import (  # noqa: E402
     AgentBlocked,
     AgentBusy,
     AgentNotLive,
+    BadModelId,
     BadNumber,
     BadScratch,
     BadSteer,
@@ -6668,6 +6669,92 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(got['rc'], 1, args)
             self.assertEqual(got['stderr'], f'pair.sh: {args[-1]} needs a value\n')
+
+    def test_claude_args_makes_a_model_a_claude_model_id(self):
+        table = {
+            '--model anthropic': (
+                ['--model', 'anthropic/claude-opus-5-5'],
+                ['--model', 'claude-opus-5-5'],
+            ),
+            '--model= anthropic': (
+                ['--model=anthropic/claude-opus-5-5'],
+                ['--model=claude-opus-5-5'],
+            ),
+            '-m anthropic': (
+                ['-m', 'anthropic/claude-opus-5-5'],
+                ['-m', 'claude-opus-5-5'],
+            ),
+            'a bare id': (
+                ['--model', 'claude-opus-5-5'],
+                ['--model', 'claude-opus-5-5'],
+            ),
+            'an alias': (['-m', 'opus'], ['-m', 'opus']),
+            'no --model': (
+                ['--permission-mode', 'auto'],
+                ['--permission-mode', 'auto'],
+            ),
+            'other flags kept in order': (
+                ['--a', '--model', 'anthropic/x', '--b'],
+                ['--a', '--model', 'x', '--b'],
+            ),
+        }
+        for name, (args, want) in table.items():
+            with self.subTest(name):
+                self.assertEqual(agents.claude_args(args), want)
+        for args in (
+            ['--model', 'openai/gpt-6-astra'],
+            ['--model=zhipuai/glm-5.3'],
+            ['-m', 'openai/gpt-6-astra'],
+        ):
+            with self.subTest(args), self.assertRaises(BadModelId) as caught:
+                agents.claude_args(args)
+            value = args[-1].removeprefix('--model=')
+            self.assertEqual(
+                str(caught.exception),
+                f'claude takes a Claude model id such as claude-opus-5-5, not {value} '
+                f'({value} is an Amp provider/model id; use kind = "amp" for it)',
+            )
+
+    def test_a_claude_spawn_and_rotate_master_strip_anthropic_and_refuse_other_providers(
+        self,
+    ):
+        spawn = dict(self.spawn_command4_cases()['the roster default kind'])
+        run = lambda *model: dict(
+            spawn, args=['spawn', '{st}', '--kind', 'claude', '--', '--model', *model]
+        )
+        got = self.kitchen_world('cmid0', run('anthropic/claude-opus-5-5'))
+        self.assertEqual(got['rc'], 0, got['stderr'])
+        self.assertIn('--model claude-opus-5-5', got['calls'])
+        self.assertNotIn('anthropic/', got['calls'])
+        got = self.kitchen_world('cmid1', run('openai/gpt-6-astra'))
+        self.assertNotEqual(got['rc'], 0)
+        self.assertIn('claude takes a Claude model id', got['stderr'])
+        self.assertIn('openai/gpt-6-astra', got['stderr'])
+        self.assertNotIn('agent start', got['calls'])
+        self.assertNotIn('pane split', got['calls'])
+        master = {
+            'name': 'm1',
+            'pane_id': 'p0',
+            'generation': 1,
+            'permission_mode': 'auto',
+        }
+        rotate = lambda model: dict(
+            args=['rotate-master', '{st}', '--model', model],
+            pair={'slug': 'demo', 'master': master},
+            panes={'p0': 'm1'},
+            files={'session-handoff.md': self.HANDOFF_FILLED},
+            pstable='SELF\t200\tbash\tbash kitchen.sh\n200\t1\tzsh\tzsh\n',
+        )
+        got = self.kitchen_world('cmid2', rotate('anthropic/claude-opus-5-5'))
+        self.assertEqual(got['rc'], 0, got['stderr'])
+        self.assertIn('--model claude-opus-5-5', got['calls'])
+        self.assertNotIn('anthropic/', got['calls'])
+        got = self.kitchen_world('cmid3', rotate('openai/gpt-6-astra'))
+        self.assertNotEqual(got['rc'], 0)
+        self.assertIn('claude takes a Claude model id', got['stderr'])
+        self.assertNotIn('agent start', got['calls'])
+        self.assertNotIn('pane split', got['calls'])
+        self.assertNotIn('sessions/master-1-handoff.md', json.dumps(got['state']))
 
     def test_rotate_master_behaviour(self):
         master = {

@@ -109,7 +109,10 @@ To use Muse Code, set `kind = "muse"` in any roster entry with Muse-native
 
 To use Amp, set `kind = "amp"` in any roster entry with Amp-native `args`
 (for example `["--model", "anthropic/claude-opus-5-5"]`); read
-[the Amp adapter](../pstack-pair/references/amp-sidekick.md).
+[the Amp adapter](../pstack-pair/references/amp-sidekick.md). The
+`provider/model` form is for `kind = "amp"` only: a `kind = "claude"` entry
+takes a bare id (`["--model", "claude-opus-5-5"]`); the kitchen strips an
+`anthropic/` prefix and refuses any other provider.
 
 To use Prime Agent, set `kind = "prime-agent"` in `[sidekick]`,
 `[consultant]`, or a verifier entry, with Prime-native `args`. Read

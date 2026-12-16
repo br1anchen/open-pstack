@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from pstack_core import git, gitstore, mux, procinfo, secrets
-from pstack_core.agents import mcp_args, permission_args
+from pstack_core.agents import claude_args, mcp_args, permission_args
 from pstack_core.argv import Spec
 from pstack_core.argv import read as read_options
 from pstack_core.commands import close as close_store
@@ -164,9 +164,10 @@ def rotate_line(reason, store, audience='master'):
         if deferrable(reason)
         else ''
     )
+    model = '<provider/model>' if mux.get().master_threads else '<model>'
     return (
         f'master: your thread {what}; rotate before dispatching: kitchen.sh new-handoff {store}, fill it, '
-        f'kitchen.sh rotate-master {store} [--model <provider/model>]{defer}\n'
+        f'kitchen.sh rotate-master {store} [--model {model}]{defer}\n'
     )
 
 
@@ -338,7 +339,7 @@ def next_master_argv(store, temp, model):
     permission = read(store, 'master.permission_mode') or mode_of_this_shell()
     argv = list(permission_args('claude', permission))
     if model:
-        argv += ['--model', model]
+        argv += claude_args(['--model', model])
     argv += mcp_args('claude')
     remote = os.environ.get('KITCHEN_MASTER_REMOTE_CONTROL', '1') != '0'
     if remote:
