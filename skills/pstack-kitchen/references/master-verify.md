@@ -38,7 +38,7 @@ The detail behind step 6 of [master.md](master.md).
      A `verify` that finds its unread verdict being closed by another call waits
      for it (`KITCHEN_VERIFY_CLOSE_WAIT_S`, 120 s) and goes on, printing
      `closed: <verdict> (closed by another call)`; `kitchen.sh verify <store>
-     --cancel` stops an open verification that has no verdict yet, closing its
+     --cancel` (which `verify --wait` and a refused `verify <NNN>` name when the open verification's start failed, its packet outcome `start-failed`, and no packet was ever sent) stops an open verification that has no verdict yet, closing its
      pane and scratch (it waits `KITCHEN_VERIFIER_EXIT_S`, 15 s, for the
      verifier to leave, and says nothing of `cancelled:` when another call
      closed the verification meanwhile) (`cancelled: <units>`; exit 5 with `no
@@ -78,7 +78,8 @@ The detail behind step 6 of [master.md](master.md).
      such folded unit and the verdict must answer every line of it.
      A `batch` unit may wait for the next done unit and verify together
      (`kitchen.sh verify <store> 004 005`); verify a batch before landing at
-     the latest. Exit 2 with `reject`: run the `revise` command it prints,
+     the latest. A gates-mode verdict over a batch whose earlier unit was rebased (its gates.tsv rows name pre-rebase commits) carries no start, so it covers nothing: step the rebased commit again or use `verify --landing`.
+     Exit 2 with `reject`: run the `revise` command it prints,
      read the fix brief (it runs the `review-fix` workflow), dispatch it, and verify the fix together with the
      unit it fixes (`kitchen.sh verify <store> 007 --covers 003`): one
      verdict at the fix's head covers both, and land-check accepts it. A
