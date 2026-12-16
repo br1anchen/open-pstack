@@ -574,7 +574,7 @@ manifest` names a Scope glob (`--paths` only) that could match a formal manifest
 manifest exists yet: a glob escalates when it matches the stock manifest path, the manifest path under one of its own `formal-` segments, or `formal.toml` in its own directory, whatever its last segment is. This is a heuristic over the glob's text with `land-check` as its backstop, since a manifest a unit creates is a touched property that needs a result before landing (a glob with no literal text once `*`, `?`, `/` and bracket classes are removed, like `**`, `**/*` or `*/**`, does not count, and a
 glob whose expansion already names a manifest gets the `in scope` line only), and `formal: manifest <path> does not
 validate` stands for a manifest on disk that fails `formal validate`, whose
-properties are then not read. This is the rule that decides a unit's class: `kitchen.sh step` records
+properties are then not read. Under `--at REV`, a Scope reads the formal manifests of that commit, not the working tree's. This is the rule that decides a unit's class: `kitchen.sh step` records
 the class of the range it runs and enforces nothing, so the class a unit runs
 under is the one dispatch gave its Scope. The result also carries
 `formal: {touched, new_markers}` as data.
