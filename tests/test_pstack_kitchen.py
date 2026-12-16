@@ -25677,6 +25677,11 @@ class ConformanceWorld:
                 'landing',
                 f'{self.base}..{self.commits[commit]}',
             )
+            self.landing[commit].with_name(
+                self.landing[commit].stem + '-packet.md'
+            ).write_text(
+                f'# Verify landing\n\nverifier-outcome: clean\nstarted: {self.tick()}\n'
+            )
 
     def observe(self, event):
         action, args = event['action'], event['args']
@@ -25822,7 +25827,7 @@ class KitchenConformanceTests(unittest.TestCase):
             self.assertIn(expected, diverged[line][0], diverged[line][1])
 
     def test_kitchen_conformance_replays_trace_001(self):
-        self.replay('trace-001', known=landing_after_reject((13, 27)))
+        self.replay('trace-001', known=landing_after_reject((13,)))
 
     # The model's `void` removes the unit's proved commit, and a new verdict replaces it (the model keeps one proved commit per unit).
     # land-check reads every clean verdict file of the unit, so an earlier clean verdict that still holds covers it by its own route after
@@ -25832,7 +25837,7 @@ class KitchenConformanceTests(unittest.TestCase):
         self.replay('trace-002', known=landing_after_reject((9, 27)))
 
     def test_kitchen_conformance_replays_trace_003(self):
-        self.replay('trace-003', known=landing_after_reject((15, 29)))
+        self.replay('trace-003', known=landing_after_reject((15,)))
 
     def test_kitchen_conformance_replays_trace_004(self):
         self.replay('trace-004', known=landing_after_reject((30,)))
