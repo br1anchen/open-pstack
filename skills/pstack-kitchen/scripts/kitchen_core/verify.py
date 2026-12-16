@@ -45,7 +45,7 @@ from pstack_core.store import (
 )
 from pstack_core.variant import commit_of
 
-from . import kpy
+from . import kpy, verdict_ledger
 from . import verify_state as vs
 from .classify import brief_kitchen, kitchen_snapshot
 from .landing import latest_landing_verdict, manifest_warning
@@ -267,6 +267,24 @@ def record_landing_parent(store, o, c):
         update(store, record)
 
 
+def refuse_after_reject(store, units, head):
+    """A gates verdict is the step gates passing again, not a fresh look at the commit a verifier rejected: it is refused (exit 5) while a unit's
+    newest ledger row is a reject or invalid at this head."""
+    rows = verdict_ledger.load(store)
+    for unit in units:
+        newest = verdict_ledger.newest_for(rows, unit)
+        if (
+            newest
+            and newest.status in verdict_ledger.VOIDING
+            and verdict_ledger.at_head(newest, head)
+        ):
+            raise ToolFailed(
+                5,
+                f'verify: unit {unit} was {newest.status} at {head[:9]} by {newest.verdict}; a gates verdict cannot clear it: '
+                f'kitchen.sh revise {store} {newest.verdict}, then verify the fix at a new head',
+            )
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
@@ -276,7 +294,9 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         pin_evidence(
             SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits)
         )
+        refuse_after_reject(store, allunits, c.head)
         gates_verdict(ctx, store, verdict, last, slug, allunits, c.base, c.head)
+        verdict_ledger.append(store, verdict, allunits, 'clean', c.head)
         event(store, 'master', 'verify', brief, 'gates:clean')
         wake(ctx, store, brief, 'verify:clean')
         out(f'verdict: {verdict}\nstatus: clean (gates only; mode gates)\n')

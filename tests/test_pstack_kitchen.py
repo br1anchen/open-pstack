@@ -4281,6 +4281,79 @@ class StampStartedTests(unittest.TestCase):
                 self.assertIn(why, error)
 
 
+class VerdictLedgerTests(unittest.TestCase):
+    """kitchen_core.verdict_ledger: the append-only record of the order of verdicts."""
+
+    def setUp(self):
+        from kitchen_core import verdict_ledger
+
+        self.ledger = verdict_ledger
+        self.store = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.store, True)
+
+    def test_verdict_ledger_appends_a_header_once_and_a_row_per_unit(
+        self,
+    ):
+        self.assertEqual(self.ledger.load(self.store), [])
+        self.ledger.append(
+            self.store, 'v/001-a-v1.md', ['001', '002'], 'reject', 'abc1234'
+        )
+        self.ledger.append(self.store, 'v/001-a-v2.md', ['001'], 'clean', 'def5678')
+        text = (Path(self.store) / 'verdicts.tsv').read_text()
+        self.assertEqual(text.count(self.ledger.HEADER), 1)
+        rows = self.ledger.load(self.store)
+        self.assertEqual(
+            [(r.unit, r.verdict, r.status, r.head) for r in rows],
+            [
+                ('001', 'v/001-a-v1.md', 'reject', 'abc1234'),
+                ('002', 'v/001-a-v1.md', 'reject', 'abc1234'),
+                ('001', 'v/001-a-v2.md', 'clean', 'def5678'),
+            ],
+        )
+
+    def test_verdict_ledger_refuses_a_torn_row_naming_its_line(self):
+        (Path(self.store) / 'verdicts.tsv').write_text(
+            f'{self.ledger.HEADER}\n1\t001\tv\tclean\th\n2\t001\tv\treject\n'
+        )
+        with self.assertRaises(self.ledger.LedgerError) as caught:
+            self.ledger.load(self.store)
+        self.assertIn('line 3 has 4 fields, not 5', str(caught.exception))
+
+    def test_verdict_ledger_voided_by_names_a_reject_or_invalid_row_after_the_verdict(
+        self,
+    ):
+        row = lambda v, status, unit='001': self.ledger.Row('1', unit, v, status, 'h')  # noqa: E731
+        # Each case: (rows, verdict asked about, voiding verdict or '').
+        cases = (
+            ('clean then reject', [row('a', 'clean'), row('b', 'reject')], 'a', 'b'),
+            ('reject then clean', [row('b', 'reject'), row('a', 'clean')], 'a', ''),
+            ('clean then invalid', [row('a', 'clean'), row('b', 'invalid')], 'a', 'b'),
+            (
+                'clean then inconclusive',
+                [row('a', 'clean'), row('b', 'inconclusive')],
+                'a',
+                '',
+            ),
+            (
+                'another unit rejects',
+                [row('a', 'clean'), row('b', 'reject', '002')],
+                'a',
+                '',
+            ),
+            ('rowless is older than every row', [row('b', 'reject')], 'a', 'b'),
+            ('no rows', [], 'a', ''),
+            (
+                'the last row of the verdict counts',
+                [row('a', 'reject'), row('b', 'reject'), row('a', 'clean')],
+                'a',
+                '',
+            ),
+        )
+        for label, rows, verdict, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(self.ledger.voided_by(rows, '001', verdict), expected)
+
+
 class KitchenScriptTests(unittest.TestCase):
     """kitchen.sh against a fake herdr, and a real repo and kitchen.py."""
 
@@ -10097,6 +10170,113 @@ esac
             if '\tmaster\tverify\t' in r
         ]
         self.assertEqual(len(rows), 1, rows)
+
+    def ledger_rows(self):
+        """(unit, status) of each row of the store's verdicts.tsv, in append order."""
+        path = self.store / 'verdicts.tsv'
+        if not path.exists():
+            return []
+        lines = path.read_text().splitlines()
+        self.assertEqual(lines[0], 'at\tunit\tverdict\tstatus\thead')
+        return [tuple(line.split('\t')[1:4:2]) for line in lines[1:]]
+
+    def test_verdict_ledger_records_a_verdict_the_next_verify_reads(
+        self,
+    ):
+        # A closed reject or inconclusive verdict ends the verify; a closed clean one goes on to start the next verification.
+        for status, code in (('reject', 2), ('clean', 4), ('inconclusive', 2)):
+            with self.subTest(status):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.setUp()
+                open_ = self.open_slow_verification()
+                self.written_verdict(open_, status, findings='1. x')
+                self.run_sh('verify', str(self.store), '001', '--every', '0', code=code)
+                self.assertEqual(self.ledger_rows(), [('001', status)])
+                row = (self.store / 'verdicts.tsv').read_text().splitlines()[1]
+                self.assertEqual(row.split('\t')[2], open_['verdict'])
+                self.assertEqual(row.split('\t')[4], self.git('rev-parse', 'HEAD'))
+
+    def test_verdict_ledger_gives_a_batch_verdict_a_row_for_every_unit(self):
+        self.env.update({'KITCHEN_VERIFY_POLL_S': '0', 'KITCHEN_VERDICT_SETTLE_S': '0'})
+        for n, slug in (('001', 'util'), ('002', 'more')):
+            b = self.brief(n, slug, ['src/**', 'tests/**'])
+            self.dispatch(b)
+            self.write('src/util.py', f'X = 1{n}\n')
+            self.done(b, self.commit(slug))
+        (self.fake / 'verdict-mode').write_text('slow')
+        self.run_sh(
+            'verify',
+            str(self.store),
+            '001',
+            '002',
+            '--every',
+            '0',
+            '--timeout',
+            '60',
+            code=4,
+        )
+        open_ = self.state()['verifying']
+        self.written_verdict(open_, 'reject', units='001 002', findings='1. x')
+        self.run_sh('verify', str(self.store), '001', '002', '--every', '0', code=2)
+        self.assertEqual(self.ledger_rows(), [('001', 'reject'), ('002', 'reject')])
+
+    def test_verdict_ledger_does_not_record_a_verdict_that_has_rows(self):
+        open_ = self.open_slow_verification()
+        self.written_verdict(open_, 'clean')
+        (self.store / 'verdicts.tsv').write_text(
+            f'at\tunit\tverdict\tstatus\thead\n1\t001\t{open_["verdict"]}\tclean\tabc1234\n'
+        )
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+        self.assertEqual(self.ledger_rows(), [('001', 'clean')])
+
+    def test_verdict_ledger_records_a_malformed_verdict_invalid(self):
+        open_ = self.open_slow_verification()
+        Path(open_['verdict']).write_text('status: Rejected\nunits: 001\n')
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=2)
+        self.assertEqual(self.ledger_rows(), [('001', 'invalid')])
+
+    def test_verdict_ledger_gets_nothing_from_a_wait_that_loses_the_close(self):
+        first = self.open_slow_verification()
+        self.written_verdict(first, 'reject', findings='1. x')
+        self.lose_a_wait(lambda: self.finish_close(first, 'reject'))
+        self.assertEqual(self.ledger_rows(), [])
+
+    def test_verdict_ledger_records_a_gates_mode_verdict_clean(self):
+        b = self.brief('001', 'docs', ['docs/**'])
+        self.dispatch(b)
+        self.write('docs/guide.md', '# Guide\nmore\n')
+        head = self.commit('docs')
+        self.done(b, head)
+        (self.store / 'gates.tsv').write_text(
+            f'1234\t001-docs\t{head[:9]}\tpass\tdocs\n'
+        )
+        self.run_sh('verify', str(self.store), '001')
+        self.assertEqual(self.ledger_rows(), [('001', 'clean')])
+        self.assertEqual(
+            (self.store / 'verdicts.tsv').read_text().splitlines()[1].split('\t')[4],
+            head,
+        )
+
+    def test_verdict_ledger_refuses_a_gates_mode_verify_after_a_reject_at_the_same_head(
+        self,
+    ):
+        b = self.brief('001', 'docs', ['docs/**'])
+        self.dispatch(b)
+        self.write('docs/guide.md', '# Guide\nmore\n')
+        head = self.commit('docs')
+        self.done(b, head)
+        (self.store / 'gates.tsv').write_text(
+            f'1234\t001-docs\t{head[:9]}\tpass\tdocs\n'
+        )
+        for status in ('reject', 'invalid'):
+            with self.subTest(status):
+                (self.store / 'verdicts.tsv').write_text(
+                    f'at\tunit\tverdict\tstatus\thead\n1\t001\t{self.store}/verdicts/001-docs-v1.md\t{status}\t{head}\n'
+                )
+                out = self.run_sh('verify', str(self.store), '001', code=5)
+                self.assertIn(f'unit 001 was {status} at {head[:9]}', out)
+                self.assertIn('kitchen.sh revise', out)
+                self.assertEqual(len(self.ledger_rows()), 1)
 
     def hold_close_claim(self):
         """A live process (this test) holds the close claim of the open verification, so a call that reaches the close loses it."""

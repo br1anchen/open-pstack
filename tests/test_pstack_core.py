@@ -23003,6 +23003,7 @@ class GitStoreTests(unittest.TestCase):
         self.assertIsNone(gitstore.classify('mystery.txt'))
         self.assertIsNone(gitstore.classify('reports/a/b.md'))
         self.assertEqual(gitstore.classify('snooze.tsv').kind, gitstore.MASTER)
+        self.assertEqual(gitstore.classify('verdicts.tsv').kind, gitstore.MASTER)
 
     def test_gitstore_ignores_exactly_the_local_class(self):
         self.assertIn(

@@ -48,6 +48,7 @@ from pstack_core.store import (
 )
 from pstack_core.wait import pending_line
 
+from . import verdict_ledger
 from . import verify_state as vs
 from .landing import accepted_units, engine_met, review_engine, unit_engine
 from .units import Verdict
@@ -354,6 +355,7 @@ class Waiter:
             packet=read(store, 'verifying.packet'),
             session=read(store, 'verifying.session'),
             brief=read(store, 'verifying.brief'),
+            units=read(store, 'verifying.units'),
             risk=read(store, 'verifying.risk'),
         )
         sample = peek(load(store), 'verifying').get('sample')
@@ -518,6 +520,7 @@ class Waiter:
         if os.path.isfile(v.verdict):
             problem, status = self.verdict_status(v.verdict)
             vs.set_outcome(v.packet, status)
+            self.record_verdict(v, status)
         else:
             vs.set_outcome(
                 v.packet,
@@ -528,6 +531,23 @@ class Waiter:
         if status not in ('clean', 'reject'):
             verifier_trail(v.session, v.packet, self.say)
         return problem, status
+
+    def record_verdict(self, v, status):
+        """One ledger row per unit of the verification for the verdict it read, before `.verifying` goes: a crash between the two leaves the
+        verification open and the next wait records it, and a verdict that already has rows is not recorded twice. An append that fails fails
+        the wait with `.verifying` kept."""
+        store = self.store
+        if verdict_ledger.has_rows(verdict_ledger.load(store), v.verdict):
+            return
+        units = v.units.split()
+        try:
+            verdict_ledger.append(
+                store, v.verdict, units, status, Verdict.parse(v.verdict).range_head
+            )
+        except OSError as e:
+            raise verdict_ledger.LedgerError(
+                f'recording {v.verdict} in {verdict_ledger.path(store)} failed ({e}); the verification stays open, run kitchen.sh verify {store} --wait again'
+            ) from e
 
     def report(self, v, state, provider, problem, status):
         """What the master reads and the outcome: a verdict's status and next step, or why there is none."""
