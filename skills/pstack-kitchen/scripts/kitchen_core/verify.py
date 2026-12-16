@@ -413,13 +413,17 @@ def is_number(value):
 
 
 def stamp_or_close(v, pane, started_at):
-    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier (`close_verifier`: its claim, agent, pane and scratch), drops the open verification and refuses
+    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier (`close_verifier`: its claim, agent, pane and scratch; a close that fails is said on stderr and does not hide the refusal), drops the open verification and refuses
     the start, so no verifier works on a packet the order of verdicts cannot place."""
     try:
         stamp_started(v.packet, started_at)
     except ValueError as e:
         try:
             vs.run_close(v.ctx, v.store, v.name, v.kind, pane, v.verdict)
+        except Exception as failure:
+            warn(
+                f'closing the verifier failed ({type(failure).__name__}: {failure}); its pane or scratch may remain\n'
+            )
         finally:
             vs.drop_verifying(v.store, v.verdict)
             vs.set_outcome(v.packet, 'start-failed')

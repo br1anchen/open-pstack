@@ -3886,6 +3886,57 @@ FLIP_CHECKOUT = (
 )
 
 
+class StampOrCloseTests(unittest.TestCase):
+    """verify.stamp_or_close: a packet that cannot take the start refuses the start, whatever the close of its verifier does."""
+
+    def refuse(self, close):
+        from kitchen_core import verify
+        from kitchen_core import verify_state as vs
+        from pstack_core.errors import VerifierStartFailed
+
+        v = types.SimpleNamespace(
+            ctx=None,
+            store='/s',
+            name='n',
+            kind='claude',
+            verdict='/s/verdicts/001-x-v1.md',
+            packet='/s/verdicts/001-x-v1-packet.md',
+        )
+        err = io.StringIO()
+        with (
+            mock.patch.object(verify, 'stamp_started', side_effect=ValueError('no')),
+            mock.patch.object(vs, 'run_close', side_effect=close),
+            mock.patch.object(vs, 'drop_verifying') as drop,
+            mock.patch.object(vs, 'set_outcome') as outcome,
+            contextlib.redirect_stderr(err),
+            self.assertRaises(VerifierStartFailed) as refused,
+        ):
+            verify.stamp_or_close(v, 'p1', 1)
+        drop.assert_called_once_with('/s', v.verdict)
+        outcome.assert_called_once_with(v.packet, 'start-failed')
+        return str(refused.exception), err.getvalue(), refused.exception.__cause__
+
+    def test_a_close_that_works_refuses_the_start_with_nothing_else_said(self):
+        message, said, cause = self.refuse(lambda *a: None)
+        self.assertIn('the verification start is not recorded (no)', message)
+        self.assertEqual(said, '')
+        self.assertIsInstance(cause, ValueError)
+
+    def test_a_close_that_raises_still_refuses_the_start_and_says_the_close_failed(
+        self,
+    ):
+        def broken(*a):
+            raise RuntimeError('pane gone')
+
+        message, said, cause = self.refuse(broken)
+        self.assertIn('the verification start is not recorded (no)', message)
+        self.assertEqual(
+            said,
+            'closing the verifier failed (RuntimeError: pane gone); its pane or scratch may remain\n',
+        )
+        self.assertIsInstance(cause, ValueError)
+
+
 class StampStartedTests(unittest.TestCase):
     """verify_packet.stamp_started: the kitchen's own start line in a packet's header."""
 
