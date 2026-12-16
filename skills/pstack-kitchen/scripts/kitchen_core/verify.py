@@ -156,15 +156,29 @@ def classify_landing(store, root, o):
     )
 
 
+def standing_rejects(store, covered):
+    """One escalate reason per covered unit whose newest ledger row voids it: its fix goes to a verifier, never to the gates alone."""
+    rows = verdict_ledger.load(store)
+    reasons = []
+    for unit in covered:
+        newest = verdict_ledger.newest_for(rows, unit)
+        if newest and newest.status in verdict_ledger.VOIDING:
+            reasons.append(
+                f'unit {unit} has a standing {newest.status} ({newest.verdict}); its fix is verified by a verifier'
+            )
+    return tuple(reasons)
+
+
 def classify_units(ctx, store, root, o, allunits):
-    """The named units' range and class. A unit dispatched as escalated is verified as escalated, whatever its diff touches."""
+    """The named units' range and class. A unit dispatched as escalated is verified as escalated, whatever its diff touches, and so is a fix that
+    covers a unit whose newest ledger row is a reject or invalid."""
     base, head = unit_range(ctx, store, allunits, o.covered, o.range_base)
     heads_in(store, head, allunits)
     escalate = tuple(
         f'unit {u} was dispatched as escalated'
         for u in allunits
         if risk_of(brief_or_nothing(ctx, store, u)) == 'escalated'
-    )
+    ) + standing_rejects(store, o.covered)
     cfg = brief_kitchen(brief_or_nothing(ctx, store, allunits[-1]))
     data = kpy.call(
         kpy.kitchen_py.classify_change,
@@ -267,8 +281,9 @@ def record_landing_parent(store, o, c):
 
 
 def refuse_after_reject(store, units):
-    """A gates verdict is the step gates passing again, never a new look at what a verifier rejected: it is refused (exit 5) while any unit's newest
-    ledger row, covered units included, is a reject or invalid, whatever its head. The fix goes to a verifier with `--covers`."""
+    """A gates verdict is the step gates passing again, never a new look at what a verifier rejected: it is refused (exit 5) while a named unit's
+    newest ledger row is a reject or invalid, whatever its head. A covered unit is not checked: its fix is classified escalated and goes to a
+    verifier. The fix is named with `--covers`."""
     rows = verdict_ledger.load(store)
     for unit in units:
         newest = verdict_ledger.newest_for(rows, unit)
@@ -276,7 +291,7 @@ def refuse_after_reject(store, units):
             raise ToolFailed(
                 5,
                 f'verify: unit {unit} was {newest.status} at {newest.head[:9]} by {verdict_ledger.full(store, newest.verdict)}; a gates verdict cannot clear it: '
-                f'kitchen.sh revise {store} {verdict_ledger.full(store, newest.verdict)}, then verify the fix with a verifier (--covers {unit})',
+                f'kitchen.sh revise {store} {verdict_ledger.full(store, newest.verdict)}, then verify the fix unit with a verifier: kitchen.sh verify {store} <fix unit> --covers {unit}',
             )
 
 
@@ -286,7 +301,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     data = c.data
     last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
     if c.mode == 'gates':
-        refuse_after_reject(store, allunits)
+        refuse_after_reject(store, [u for u in allunits if u not in o.covered])
         pin_evidence(
             SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits)
         )

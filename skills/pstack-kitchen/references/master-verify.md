@@ -82,7 +82,9 @@ The detail behind step 6 of [master.md](master.md).
      Exit 2 with `reject`: run the `revise` command it prints,
      read the fix brief (it runs the `review-fix` workflow), dispatch it, and verify the fix together with the
      unit it fixes (`kitchen.sh verify <store> 007 --covers 003`): one
-     verdict at the fix's head covers both, and land-check accepts it. A
+     verdict at the fix's head covers both, and land-check accepts it. A fix that
+     covers a rejected unit always goes to a verifier, whatever its paths
+     route to. A
      deviation you accept goes in the unit's review note under `## Amendments`
      before the fix or the re-verification is sent; the packet then gives it
      to the verifier as accepted. A

@@ -9710,7 +9710,7 @@ esac
         self.assertIn(
             '--covers 001: verifying the fix with the units it fixes now', out
         )
-        self.assertIn('verifying: units 001 002 by pi', out)
+        self.assertIn('verifying: units 001 002 by claude', out)
         self.assertEqual(self.state()['verifying']['units'], '001 002')
 
     def test_an_unread_sampled_clean_closed_by_the_next_verify_prints_the_audit_line(
@@ -9999,6 +9999,78 @@ esac
                 keep = f'refs/pstack/keep/{self.state()["slug"]}/'
                 self.assertEqual(self.git('for-each-ref', keep), '')
                 self.assertEqual(len(self.ledger_rows()), 1)
+
+    def rows_of_ledger(self):
+        lines = (self.store / 'verdicts.tsv').read_text().splitlines()[1:]
+        return [tuple(line.split('\t')[1:5]) for line in lines]
+
+    def docs_fix(self, heads, n='004'):
+        b = self.brief(n, 'fix', ['docs/**'])
+        self.dispatch(b)
+        self.write('docs/guide.md', '# Guide fixed\n')
+        head = self.commit('fix')
+        self.done(b, head)
+        with (self.store / 'gates.tsv').open('a') as f:
+            f.write(f'1234\t{n}-fix\t{head[:9]}\tpass\tdocs\n')
+        return head
+
+    def test_verdict_ledger_sends_a_covers_fix_of_a_rejected_gates_unit_to_a_verifier(
+        self,
+    ):
+        heads = self.gates_units()
+        self.run_sh('verify', str(self.store), '001', '003')
+        self.ledger_text(
+            *[
+                (u, v.removeprefix('verdicts/'), st, h)
+                for u, v, st, h in self.rows_of_ledger()
+            ],
+            ('002', '002-u2-v1.md', 'reject', heads[1]),
+        )
+        fix = self.docs_fix(heads)
+        out = self.run_sh('verify', str(self.store), '004', '--covers', '002')
+        self.assertNotIn('mode gates', out)
+        self.assertIn('status: clean', out)
+        packet = (self.store / 'verdicts/004-fix-v1-packet.md').read_text()
+        self.assertIn('units: 002 004', packet)
+        self.assertEqual(self.ledger_rows()[-2:], [('002', 'clean'), ('004', 'clean')])
+        self.assertEqual(len(self.ledger_rows()), 5)
+        self.assertEqual(
+            (self.store / 'verdicts.tsv').read_text().splitlines()[-1].split('\t')[4],
+            fix,
+        )
+        for name in ('001-u1', '002-u2', '003-u3', '004-fix'):
+            (self.store / f'reviews/{name}.md').write_text('verdict: accept\n')
+        self.assertIn('land-check: pass', self.run_sh('land-check', str(self.store)))
+
+    def test_verdict_ledger_refuses_a_gates_verify_of_a_rejected_unit_named_as_its_own(
+        self,
+    ):
+        heads = self.gates_units()
+        self.ledger_text(('001', '001-u1-v1.md', 'reject', heads[0]))
+        self.docs_fix(heads)
+        out = self.run_sh('verify', str(self.store), '001', '004', code=5)
+        self.assertIn('unit 001 was reject', out)
+        self.assertIn('--covers 001', out)
+        self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
+        self.assertEqual(len(self.ledger_rows()), 1)
+
+    def covered_unit_keeps_gates_mode(self, status):
+        heads = self.gates_units()
+        self.ledger_text(('002', '002-u2-v1.md', status, heads[1]))
+        self.docs_fix(heads)
+        out = self.run_sh('verify', str(self.store), '004', '--covers', '002')
+        self.assertIn('mode gates', out)
+        self.assertEqual(list((self.store / 'verdicts').glob('*-packet.md')), [])
+
+    def test_verdict_ledger_keeps_gates_mode_for_a_covered_unit_with_a_clean_row(
+        self,
+    ):
+        self.covered_unit_keeps_gates_mode('clean')
+
+    def test_verdict_ledger_keeps_gates_mode_for_a_covered_unit_with_an_inconclusive_row(
+        self,
+    ):
+        self.covered_unit_keeps_gates_mode('inconclusive')
 
     def test_verdict_ledger_lets_gates_verify_pass_once_a_clean_verdict_follows_a_reject(
         self,

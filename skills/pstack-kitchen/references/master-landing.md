@@ -21,7 +21,10 @@ The detail behind step 8 of [master.md](master.md).
    A gates-mode `verify` is refused (exit 5, naming the reject and `revise`)
    while any unit's newest row is a `reject` or `invalid`, at whatever head:
    the gates passing again is not a new look at what was rejected, so the fix
-   goes to a verifier with `--covers`.
+   goes to a verifier with `--covers`. A fix that covers a unit whose newest
+   row is a `reject` or `invalid` always goes to a verifier (escalated), even
+   when its own paths route to the gates alone; the refusal applies only to
+   the units the call names as its own.
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for

@@ -6025,7 +6025,7 @@ class CoreTests(unittest.TestCase):
         c = SimpleNamespace(
             mode='gates', base='a' * 40, head='b' * 40, data={}, cls='routine'
         )
-        o = SimpleNamespace(landing=False, every_m=1)
+        o = SimpleNamespace(landing=False, every_m=1, covered=())
         with (
             mock.patch.object(verify, 'warn_unreviewed'),
             mock.patch.object(verify, 'commits_in_range', return_value={'abc'}),
