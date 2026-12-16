@@ -17829,7 +17829,7 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertFalse(self.result_path(head).exists())
 
-    def test_formal_run_a_refused_run_removes_the_earlier_result_at_the_same_head(self):
+    def test_formal_run_a_refused_run_removes_the_earlier_result_at_one_head(self):
         self.write(
             'tools/dirty',
             '#!/bin/sh\n[ -e .dirty ] && echo more >> src/lease.rs\nexit 1\n',
@@ -17938,7 +17938,7 @@ class FormalRunCommandTests(KitchenTests):
         )
         self.assertTrue(self.result_path(head).is_file())
 
-    def test_formal_run_second_run_at_the_same_head_replaces_the_file(self):
+    def test_formal_run_second_run_at_one_head_replaces_the_file(self):
         head = self.committed()
         self.run_kitchen('formal', 'run')
         self.result_path(head).write_text('stale\n')
