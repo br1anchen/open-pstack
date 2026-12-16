@@ -382,7 +382,7 @@ def unit_verdicts(store, seq):
         if not os.path.exists(f) or f.endswith('-packet.md'):
             continue
         try:
-            named = any(pattern.search(line) for line in read_text(f).split('\n'))
+            named = any(pattern.search(line) for line in read_text(f).splitlines())
         except OSError:
             named = False
         if named:

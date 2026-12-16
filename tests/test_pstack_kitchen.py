@@ -13603,6 +13603,11 @@ esac
                 [],
             ),
             (
+                'a reject file written with CRLF throughout still voids',
+                [('clean', '001', 1, 0), ('reject-crlf', '001', 2, 0)],
+                ['001'],
+            ),
+            (
                 'a malformed reject still voids',
                 [('clean', '001', 1, 0), ('reject', '001', 2, 1)],
                 ['001'],
@@ -13680,9 +13685,10 @@ esac
                 for k, (status, units, started, malformed) in enumerate(verdicts, 1):
                     stale = status == 'stale'
                     void = status == 'reject-void'
+                    crlf = status == 'reject-crlf'
                     path = self.ordered_verdict(
                         f'001-u1-v{k}',
-                        'clean' if stale else 'reject' if void else status,
+                        'clean' if stale else 'reject' if void or crlf else status,
                         units,
                         init if stale else heads[1],
                         None
@@ -13691,6 +13697,10 @@ esac
                         else started,
                         bool(malformed),
                     )
+                    if crlf:
+                        path.write_bytes(
+                            path.read_text().replace('\n', '\r\n').encode()
+                        )
                     if void:
                         packet = self.store / f'verdicts/001-u1-v{k}-packet.md'
                         packet.write_text(
