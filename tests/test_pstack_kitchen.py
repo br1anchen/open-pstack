@@ -13593,6 +13593,9 @@ esac
         self.write_own_verdict(f'{fix.stem}-v1', init, head, units=fix.name[:3])
         self.assertIn('covered: unit 001 by its verified fix', self.land_check(0))
         landing = self.write_landing(1, init, head)
+        (self.store / 'verdicts/landing-v1-packet.md').write_text(
+            '# Verify landing\n\nstarted: 5\nverifier-outcome: clean\n'
+        )
         out = self.land_check(0)
         self.assertIn(
             f'covered: unit 001 by the clean landing verdict {landing}\n', out
