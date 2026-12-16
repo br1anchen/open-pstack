@@ -17439,6 +17439,9 @@ class FormalClassifyCliTests(FormalClassifyFixture):
         lone = self.commit('unrelated')
         out = self.run_kitchen('classify', '--base', lone, '--head', head, code=1)
         self.assertIn('no merge base', out)
+        # the refusal is classify's whole answer: no formal reasons, no classification printed
+        self.assertNotIn('risk:', out)
+        self.assertNotIn('formal:', out)
 
     def test_formal_classify_scope_naming_a_manifest_escalates(self):
         want = f'formal: manifest {self.MANIFEST} in scope'
