@@ -6028,6 +6028,7 @@ class CoreTests(unittest.TestCase):
         o = SimpleNamespace(landing=False, every_m=1)
         with (
             mock.patch.object(verify, 'warn_unreviewed'),
+            mock.patch.object(verify, 'commits_in_range', return_value={'abc'}),
             mock.patch.object(verify, 'launch_verifier') as launch,
             contextlib.redirect_stdout(io.StringIO()) as said,
         ):

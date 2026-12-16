@@ -18,6 +18,7 @@ import re
 import sys
 from types import SimpleNamespace
 
+from pstack_core import git
 from pstack_core.commands.report import require_pair
 from pstack_core.commands.scratch import make_scratch
 from pstack_core.errors import (
@@ -448,26 +449,41 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
         f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base}..{head}\nverifier: gates\n\n'
         "## Findings\n\nnone\n\n## Evidence\n\nEvery step passed its profiles' fast gates and the policy check:\n\n```\n"
     )
-    evidence = []
+    in_range = commits_in_range(repo_root(store), base, head)
+    newest = {}
     for u in allunits:
         wanted = os.path.basename(brief_or_nothing(ctx, store, u))
         wanted = wanted[:-3] if wanted.endswith('.md') else wanted
         try:
             for line in read_text(f'{store}/gates.tsv').split('\n'):
                 fields = line.split('\t')
-                if len(fields) >= 2 and fields[1] == wanted:
+                if (
+                    len(fields) >= 4
+                    and fields[1] == wanted
+                    and fields[3] in ('pass', 'none')
+                    and fields[2][:9] in in_range
+                ):
                     text += line + '\n'
                     if fields[0].isdigit():
-                        evidence.append(int(fields[0]))
+                        newest[u] = max(newest.get(u, 0), int(fields[0]))
         except OSError:
             pass
     text += '```\n'
     write_text(verdict, text)
-    # The kitchen's order of verdicts (`Verdict.started`): the time of the newest step row copied above, the evidence this verdict rests on, not the time
-    # it was written. A verdict that copied no dated row has no sidecar and stays unordered, which fails closed. The sidecar is written after the verdict
-    # and not atomically: a crash between the two leaves the clean verdict unordered, which fails closed.
-    if evidence:
-        write_text(verdict.removesuffix('.md') + '-started', f'{max(evidence)}\n')
+    # The kitchen's order of verdicts (`Verdict.started`): the oldest of the units' newest passing step rows inside the verified range, the evidence
+    # this verdict rests on, not the time it was written. A verdict with a unit that has no such dated row has no sidecar and stays unordered, which
+    # fails closed. The sidecar is written after the verdict and not atomically: a crash between the two leaves the clean verdict unordered, which
+    # fails closed.
+    if all(u in newest for u in allunits):
+        write_text(
+            verdict.removesuffix('.md') + '-started', f'{min(newest.values())}\n'
+        )
+
+
+def commits_in_range(root, base, head):
+    """The 9-character prefixes of the commits in base..head (gates.tsv's commit column); empty when git cannot list them."""
+    listed = git.run(root, 'rev-list', f'{base}..{head}', quiet=True)
+    return {c[:9] for c in listed.stdout.split()} if listed.returncode == 0 else set()
 
 
 class Sink:

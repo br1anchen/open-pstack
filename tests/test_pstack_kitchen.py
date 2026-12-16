@@ -7279,6 +7279,64 @@ esac
                 out = self.land_check(2 if refused else 0)
                 self.assertEqual('unverified: unit 001' in out, refused, out)
 
+    def test_a_gates_mode_verdict_is_dated_per_unit_from_passing_rows_in_its_range(
+        self,
+    ):
+        # Each row: (what it shows, gates.tsv rows as (time, unit, commit, state), whether land-check refuses unit 001 rejected at 100).
+        outside = 'f' * 9
+        rows = (
+            (
+                'unit 001 last stepped at 50, unit 002 at 200',
+                [(50, 1, 1, 'pass'), (200, 2, 2, 'pass')],
+                True,
+            ),
+            (
+                'a failing row after the reject does not date the unit',
+                [(50, 1, 1, 'pass'), (200, 1, 1, 'fail'), (300, 2, 2, 'pass')],
+                True,
+            ),
+            (
+                'a passing row for a commit outside the range is not counted',
+                [(50, 1, 1, 'pass'), (200, 1, outside, 'pass'), (300, 2, 2, 'pass')],
+                True,
+            ),
+            (
+                'both units stepped after the reject: covered',
+                [(150, 1, 1, 'pass'), (200, 2, 2, 'pass')],
+                False,
+            ),
+            (
+                'a unit with no passing row leaves the verdict unordered',
+                [(150, 1, 1, 'pass'), (200, 2, 2, 'fail')],
+                True,
+            ),
+        )
+        for label, tsv, refused in rows:
+            with self.subTest(label):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.setUp()
+                heads = []
+                for n in (1, 2):
+                    b = self.brief(f'00{n}', f'docs{n}', ['docs/**'])
+                    self.dispatch(b)
+                    self.write(f'docs/guide{n}.md', f'# Guide {n}\n')
+                    heads.append(self.commit(f'docs{n}'))
+                    self.done(b, heads[-1])
+                    (self.store / 'reviews').mkdir(exist_ok=True)
+                    (self.store / f'reviews/00{n}-docs{n}.md').write_text(
+                        'verdict: accept\n'
+                    )
+                self.ordered_verdict('001-docs1-v1', 'reject', '001', heads[0], 100)
+                (self.store / 'gates.tsv').write_text(
+                    ''.join(
+                        f'{t}\t00{u}-docs{u}\t{c if isinstance(c, str) else heads[c - 1][:9]}\t{state}\tdocs\n'
+                        for t, u, c, state in tsv
+                    )
+                )
+                self.run_sh('verify', str(self.store), '001', '002', code=None)
+                out = self.run_sh('land-check', str(self.store), code=None)
+                self.assertEqual('unverified: unit 001' in out, refused, out)
+
     def verify_app_unit(self, mode, code, stall=False):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.dispatch(b)
