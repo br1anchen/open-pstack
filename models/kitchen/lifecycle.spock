@@ -18,8 +18,8 @@
 // patch-id (`carried`), the one place the model and the code are the same words.
 //
 // The landing route (a clean landing verdict's range covering a unit, `landing_range_covering`) honours a
-// standing reject in the code (`reject_stands`, a reject started no earlier than the landing verdict
-// refuses the unit); the model does not model that route or the start order, a limit of the bounded checks.
+// standing reject in the code (`voided_by`: a reject or invalid ledger row of the unit after the landing
+// verdict's row refuses the unit); the model does not model that route, a limit of the bounded checks.
 //
 // What each model's `invariants` hold:
 //   fixed            no_land_without_cover, stale_never_approves, fix_on_current_head, one_closer,
@@ -44,15 +44,15 @@
 //                    end-head rule, REFLOG_WITNESS false: the A -> B -> A trace), and reject_keeps_cover
 //                    reject_never_lands (REJECT_KEEPS true: a reject leaves an older clean verdict covering).
 //
-// The reject rule (landing.py `reject_stands`, `clean_cover`) voids the clean verdicts older than a reject
+// The reject rule (landing.py `clean_cover`, through the ledger's `voided_by`) voids the clean verdicts older than a reject
 // that names the unit, for land-check's own route: `verify_reject` drops the unit's `proved` pairs and `prove`
 // (a clean verdict after it) clears the reject. Two sets keep two meanings apart: `rejected` is the standing
 // reject that `land_own` reads, and `filed` is that a reject verdict file exists, which `fix_covers` reads (a
 // fix drafted from it, `draft_reject_fix`) and only a fix's verification closes, as before unit 052. A reject
 // that is void (`void_verdict`) stops counting in the code; the model has no void reject. The model orders
-// verdicts as they happen, where the code orders them by when each verification started (the packet's
-// `started:`), and has one reject per unit. `fix_verify` closes `filed` and leaves `rejected`, as the code's
-// close of an unread reject does not void it for `reject_stands`. `reject_apart_from_runs` is a constraint of
+// verdicts as they happen, as the code does by the append order of the store's verdicts.tsv, and has one
+// reject per unit. `fix_verify` closes `filed` and leaves `rejected`, as the code's
+// close of an unread reject does not void it for `voided_by`. `reject_apart_from_runs` is a constraint of
 // the bounded `fixed` check only: it cuts every state with a reject (filed or standing) beside a gates or
 // Verify run or `moved_recorded`, which share no state with it, as `one_landing` does for a landing record.
 // Without it `fixed` explores 22.9M states, with it 3.65M. `unbounded` and `unbounded_heads` carry no such
@@ -1053,7 +1053,7 @@ model end_head_only {
     expect = invariant(State::discarded_never_evidence);
 }
 
-// landing.py `clean_cover` before unit 052 (`reject_stands`): a reject left an older clean verdict of the
+// landing.py `clean_cover` before unit 052 (`voided_by`): a reject left an older clean verdict of the
 // unit covering it. The trace: step(u), accept(u), verify_clean(u), verify_reject(u), then land_own(u)
 // records a landing of a unit in `rejected`.
 model reject_keeps_cover {

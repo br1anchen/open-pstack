@@ -5,19 +5,22 @@ The detail behind step 8 of [master.md](master.md).
    A malformed verdict (no command output under Evidence, or a status other
    than clean, reject or inconclusive) covers nothing in land-check, and
    `revise` refuses it; read it before a fix brief.
-   A status that starts with `reject` or `rejected` as a whole word, in any case, counts as a reject, so a stray space, a CR, a colon or trailing words never hide one.
-   A reject that names a unit voids every older clean verdict of it, whatever
-   head it proved, and a clean verdict is checked against every reject naming
-   the unit, not only the newest: land-check refuses the unit (`its newest
-   verdict <file> rejects it`) until a clean verdict whose verification started later names it
-   (the `started:` line of its packet; a tie goes to the reject, a clean verdict
-   with no `started:` is older than a reject with one, and a reject with no
-   `started:` (written before starts were stamped) is older than a clean
-   verdict that has one; with neither started, the higher `-v<k>` of one
-   `<NNN>-<slug>` decides, and under different prefixes the reject wins.
-   land-check prints a `note:` line for each reject it passed over for having
-   no start).
-   A reject made at the head of a gates-mode clean verdict (one with no packet) stands whatever the dates, since the gates are not a new look at the commit that was rejected. A verifier's clean verdict at that head is ordered by start like any other, so re-verifying a batch's unit alone clears it.
+   The kitchen records the order of verdicts: `verify` appends one row per unit
+   of each verdict it reads (`verify --wait`, the close of an unread verdict, a
+   gates-mode verify) to `verdicts.tsv` in the store, a landing verdict as unit
+   `landing`, and the append order is the order. A `reject` or `invalid` row of
+   a unit that follows a clean verdict's last row voids that verdict for the
+   unit: land-check refuses it (`its newest verdict <file> rejects it`) until a
+   clean verdict recorded after the reject names it. An `inconclusive` row voids
+   nothing. A verdict with no row is older than every row, so a hand-written
+   reject voids nothing and land-check prints a `note:` line naming it
+   (`is not in the ledger and voids nothing; read it`); a store with no ledger
+   is the same case. A reject the verifier wrote and nobody has read yet voids
+   nothing until `verify --wait` records it. A row with the wrong number of
+   fields makes land-check refuse, naming its line.
+   A gates-mode `verify` is refused (exit 5, naming the reject and `revise`)
+   while a unit's newest row is a `reject` or `invalid` at the same head: the
+   gates passing again is not a new look at the commit that was rejected.
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for
