@@ -58,6 +58,7 @@ from .units import (
     named_commit,
     repo_root,
     unit_brief,
+    unit_head,
     unit_range,
 )
 from .verify_launch import (
@@ -169,6 +170,63 @@ def standing_rejects(store, covered):
     return tuple(reasons)
 
 
+def gates_unit_name(ctx, store, unit):
+    """The unit's name in gates.tsv: its brief's basename without .md."""
+    name = os.path.basename(brief_or_nothing(ctx, store, unit))
+    return name[:-3] if name.endswith('.md') else name
+
+
+def gates_rows(store):
+    """gates.tsv's rows as field lists, in file order; none when the file is unreadable."""
+    try:
+        text = read_text(f'{store}/gates.tsv')
+    except OSError:
+        return []
+    return [f for f in (line.split('\t') for line in text.split('\n')) if len(f) >= 4]
+
+
+def gates_evidence(ctx, store, unit, base, head, in_range=None):
+    """(the unit's newest gates.tsv row whose commit is in base..head, or None; whether it passed at the unit's report head). Passing means the row
+    is `pass` or `none` and its commit is the unit's head, on the 9-character prefix gates.tsv uses."""
+    if in_range is None:
+        in_range = commits_in_range(repo_root(store), base, head) or set()
+    wanted = gates_unit_name(ctx, store, unit)
+    newest = None
+    for fields in gates_rows(store):
+        if fields[1] == wanted and fields[2][:9] in in_range:
+            newest = fields
+    if newest is None:
+        return None, False
+    at = unit_head(store, brief_or_nothing(ctx, store, unit))
+    return newest, newest[3] in ('pass', 'none') and bool(at) and newest[2][:9] == at[
+        :9
+    ]
+
+
+def missing_gates_evidence(ctx, store, units, base, head):
+    """One escalate reason per unit with no passing step row at its own head: a gates verdict would carry no evidence for it, so a verifier proves it."""
+    in_range = commits_in_range(repo_root(store), base, head)
+    reasons = []
+    for unit in units:
+        at = unit_head(store, brief_or_nothing(ctx, store, unit))
+        h9 = at[:9] or 'unknown'
+        row, passed = gates_evidence(ctx, store, unit, base, head, in_range or set())
+        if passed:
+            continue
+        if in_range is None:
+            why = f'git cannot list {base[:9]}..{head[:9]}'
+        elif row is None:
+            why = f'no step in {base[:9]}..{head[:9]} is recorded for it'
+        elif row[3] not in ('pass', 'none'):
+            why = f'its newest step in range failed ({row[2][:9]})'
+        else:
+            why = f'its newest passing step is {row[2][:9]}, not its head'
+        reasons.append(
+            f'unit {unit} has no passing step at its head {h9} ({why}); a verifier proves it'
+        )
+    return tuple(reasons)
+
+
 def classify_units(ctx, store, root, o, allunits):
     """The named units' range and class. A unit dispatched as escalated is verified as escalated, whatever its diff touches, and so is a fix that
     covers a unit whose newest ledger row is a reject or invalid."""
@@ -180,13 +238,22 @@ def classify_units(ctx, store, root, o, allunits):
         if risk_of(brief_or_nothing(ctx, store, u)) == 'escalated'
     ) + standing_rejects(store, o.covered)
     cfg = brief_kitchen(brief_or_nothing(ctx, store, allunits[-1]))
-    data = kpy.call(
-        kpy.kitchen_py.classify_change,
-        kpy.invocation(store, root, cfg[1] if cfg else None, head),
-        base=base,
-        head=head,
-        escalate=escalate,
-    )
+
+    def classified(reasons):
+        return kpy.call(
+            kpy.kitchen_py.classify_change,
+            kpy.invocation(store, root, cfg[1] if cfg else None, head),
+            base=base,
+            head=head,
+            escalate=reasons,
+        )
+
+    data = classified(escalate)
+    if (data.get('verify') or {}).get('mode') == 'gates':
+        missing = missing_gates_evidence(ctx, store, allunits, base, head)
+        if missing:
+            out(''.join(f'verify: {reason}\n' for reason in missing))
+            data = classified(escalate + missing)
     verify_class = data.get('verify') or {}
     return SimpleNamespace(
         base=base,
@@ -468,30 +535,19 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
         f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base}..{head}\nverifier: gates\n\n'
         "## Findings\n\nnone\n\n## Evidence\n\nEvery step passed its profiles' fast gates and the policy check:\n\n```\n"
     )
-    in_range = commits_in_range(repo_root(store), base, head)
+    in_range = commits_in_range(repo_root(store), base, head) or set()
     for u in allunits:
-        wanted = os.path.basename(brief_or_nothing(ctx, store, u))
-        wanted = wanted[:-3] if wanted.endswith('.md') else wanted
-        try:
-            for line in read_text(f'{store}/gates.tsv').split('\n'):
-                fields = line.split('\t')
-                if (
-                    len(fields) >= 4
-                    and fields[1] == wanted
-                    and fields[3] in ('pass', 'none')
-                    and fields[2][:9] in in_range
-                ):
-                    text += line + '\n'
-        except OSError:
-            pass
+        row, passed = gates_evidence(ctx, store, u, base, head, in_range)
+        if passed and row:
+            text += '\t'.join(row) + '\n'
     text += '```\n'
     write_text(verdict, text)
 
 
 def commits_in_range(root, base, head):
-    """The 9-character prefixes of the commits in base..head (gates.tsv's commit column); empty when git cannot list them."""
+    """The 9-character prefixes of the commits in base..head (gates.tsv's commit column); None when git cannot list them."""
     listed = git.run(root, 'rev-list', f'{base}..{head}', quiet=True)
-    return {c[:9] for c in listed.stdout.split()} if listed.returncode == 0 else set()
+    return {c[:9] for c in listed.stdout.split()} if listed.returncode == 0 else None
 
 
 class Sink:

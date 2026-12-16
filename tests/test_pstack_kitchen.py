@@ -38,6 +38,7 @@ import kitchen
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
 from kitchen_core import classify, master, verdict_ledger  # noqa: E402
+from kitchen_core import verify as verify_mod  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -8678,7 +8679,7 @@ esac
 
     def test_a_gates_mode_unit_counts_toward_the_handoff_nudge(self):
         self.env['KITCHEN_MASTER_ROTATE_UNITS'] = '2'
-        self.three_units(scope=('docs/**',))
+        self.gates_units()
         out = self.run_sh('verify', str(self.store), '001')
         self.assertIn('gates only', out)
         self.assertNotIn('since your last handoff', out)
@@ -10101,6 +10102,63 @@ esac
         )
         self.run_sh('verify', str(self.store), '001')
         self.assertEqual(self.ledger_rows()[-1], ('001', 'clean'))
+
+    def set_unit_002_rows(self, rows):
+        path = self.store / 'gates.tsv'
+        lines = [x for x in path.read_text().splitlines() if '\t002-u2\t' not in x]
+        lines += [f'1234\t002-u2\t{c}\t{r}\tdocs' for c, r in rows]
+        path.write_text('\n'.join(lines) + '\n')
+
+    def test_gates_verify_needs_a_passing_step_row_at_each_units_head(self):
+        cases = {
+            'pass at head': (lambda h: [(h[1][:9], 'pass')], ''),
+            'none at head': (lambda h: [(h[1][:9], 'none')], ''),
+            'pass at an older commit only': (
+                lambda h: [(h[0][:9], 'pass')],
+                'its newest passing step is',
+            ),
+            'newest in-range step failed': (
+                lambda h: [(h[1][:9], 'pass'), (h[1][:9], 'fail')],
+                'its newest step in range failed',
+            ),
+            'rewritten, no row in range': (
+                lambda h: [('deadbeef0', 'pass')],
+                'no step in',
+            ),
+        }
+        heads = self.gates_units()
+        for name, (rows, reason) in cases.items():
+            with self.subTest(name):
+                for f in (self.store / 'verdicts').glob('*'):
+                    f.unlink()
+                ledger = self.store / 'verdicts.tsv'
+                if ledger.exists():
+                    ledger.unlink()
+                self.set_unit_002_rows(rows(heads))
+                out = self.run_sh('verify', str(self.store), '001', '002')
+                if not reason:
+                    self.assertIn('mode gates', out)
+                    self.assertEqual(
+                        self.ledger_rows(), [('001', 'clean'), ('002', 'clean')]
+                    )
+                    continue
+                self.assertNotIn('mode gates', out)
+                self.assertIn('unit 002 has no passing step at its head', out)
+                self.assertIn(reason, out)
+                self.assertTrue((self.store / 'verdicts/002-u2-v1-packet.md').exists())
+                self.assertNotIn(
+                    'verifier: gates',
+                    (self.store / 'verdicts/002-u2-v1.md').read_text(),
+                )
+
+    def test_gates_verify_escalates_a_unit_when_git_cannot_list_the_range(self):
+        self.gates_units()
+        with mock.patch.object(verify_mod, 'commits_in_range', return_value=None):
+            reasons = verify_mod.missing_gates_evidence(
+                BARE_CTX, str(self.store), ['001'], 'a' * 40, 'b' * 40
+            )
+        self.assertEqual(len(reasons), 1)
+        self.assertIn('git cannot list aaaaaaaaa..bbbbbbbbb', reasons[0])
 
     def hold_close_claim(self):
         """A live process (this test) holds the close claim of the open verification, so a call that reaches the close loses it."""
@@ -13101,6 +13159,9 @@ esac
         self.write('docs/b.md', '# B\n')
         head = self.commit('b, on the new trunk')
         self.done(b, head)
+        (self.store / 'gates.tsv').write_text(
+            f'1234\t001-docs\t{head[:9]}\tpass\tdocs\n'
+        )
         out = self.run_sh('verify', str(self.store), '001')
         self.assertIn("note: unit 001's recorded base", out)
         self.assertIn(f'measuring from {landed[:9]}', out)
