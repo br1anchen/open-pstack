@@ -445,6 +445,7 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
         f'# Verdict {last}: {slug}\n\nstatus: clean\nunits: {" ".join(allunits)}\nrange: {base}..{head}\nverifier: gates\n\n'
         "## Findings\n\nnone\n\n## Evidence\n\nEvery step passed its profiles' fast gates and the policy check:\n\n```\n"
     )
+    evidence = []
     for u in allunits:
         wanted = os.path.basename(brief_or_nothing(ctx, store, u))
         wanted = wanted[:-3] if wanted.endswith('.md') else wanted
@@ -453,13 +454,17 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
                 fields = line.split('\t')
                 if len(fields) >= 2 and fields[1] == wanted:
                     text += line + '\n'
+                    if fields[0].isdigit():
+                        evidence.append(int(fields[0]))
         except OSError:
             pass
     text += '```\n'
     write_text(verdict, text)
-    # The kitchen's order of verdicts (`Verdict.started`): the time it wrote this verdict in the call that checked it, which is its verification's start.
-    # The sidecar is written after the verdict and not atomically: a crash between the two leaves the clean verdict unordered, which fails closed.
-    write_text(verdict.removesuffix('.md') + '-started', f'{int(time.time())}\n')
+    # The kitchen's order of verdicts (`Verdict.started`): the time of the newest step row copied above, the evidence this verdict rests on, not the time
+    # it was written. A verdict that copied no dated row has no sidecar and stays unordered, which fails closed. The sidecar is written after the verdict
+    # and not atomically: a crash between the two leaves the clean verdict unordered, which fails closed.
+    if evidence:
+        write_text(verdict.removesuffix('.md') + '-started', f'{max(evidence)}\n')
 
 
 class Sink:

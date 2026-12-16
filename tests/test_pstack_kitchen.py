@@ -7180,13 +7180,16 @@ esac
         self.write('docs/guide.md', '# Guide\nmore\n')
         head = self.commit('docs')
         self.done(b, head)
+        (self.store / 'gates.tsv').write_text(
+            f'1234\t001-docs\t{head[:9]}\tpass\tdocs\n'
+        )
         base = self.git('rev-parse', 'HEAD~1')
         out = self.run_sh('verify', str(self.store), '001')
         self.assertIn('status: clean (gates only', out)
         verdict = self.store / 'verdicts/001-docs-v1.md'
         self.assertNotIn('started:', verdict.read_text())
-        self.assertRegex(
-            (self.store / 'verdicts/001-docs-v1-started').read_text(), r'^[0-9]+\n$'
+        self.assertEqual(
+            (self.store / 'verdicts/001-docs-v1-started').read_text(), '1234\n'
         )
         self.assertNotIn(
             'agent start demo-verifier', (self.fake / 'calls.log').read_text()
@@ -7194,6 +7197,36 @@ esac
         keep = f'refs/pstack/keep/{self.state()["slug"]}/'
         for oid in (base, head):
             self.assertEqual(self.git('rev-parse', f'{keep}{oid}'), oid)
+
+    def test_a_gates_mode_verdict_is_dated_by_its_newest_step_row_not_by_when_it_was_written(
+        self,
+    ):
+        # Each row: (what it shows, gates.tsv row time or None, whether land-check refuses the unit rejected at 100).
+        rows = (
+            ('no step after the reject: still refused', 50, True),
+            ('a step after the reject: covered', 200, False),
+            ('no step rows at all: unordered, still refused', None, True),
+        )
+        for label, row_time, refused in rows:
+            with self.subTest(label):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.setUp()
+                b = self.brief('001', 'docs', ['docs/**'])
+                self.dispatch(b)
+                self.write('docs/guide.md', f'# Guide {label}\n')
+                head = self.commit('docs')
+                self.done(b, head)
+                (self.store / 'reviews').mkdir(exist_ok=True)
+                (self.store / 'reviews/001-docs.md').write_text('verdict: accept\n')
+                self.ordered_verdict('001-docs-v1', 'reject', '001', head, 100)
+                (self.store / 'gates.tsv').write_text(
+                    ''
+                    if row_time is None
+                    else f'{row_time}\t001-docs\t{head[:9]}\tpass\tdocs\n'
+                )
+                self.run_sh('verify', str(self.store), '001')
+                out = self.land_check(2 if refused else 0)
+                self.assertEqual('unverified: unit 001' in out, refused, out)
 
     def verify_app_unit(self, mode, code, stall=False):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
