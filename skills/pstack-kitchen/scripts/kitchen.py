@@ -5149,7 +5149,12 @@ def formal_landing(inv: Invocation, base: str, head: str) -> dict:
                 'formal: no landing base; run verify --landing --parent REF'
             )
         return found
-    forked = git(root, 'merge-base', base, sha, check=False).strip() or base
+    forked = git(root, 'merge-base', base, sha, check=False).strip()
+    if not forked:
+        found['problems'].append(
+            f'formal: no merge-base for {base} and {head}; judged from {base}'
+        )
+        forked = base
     ranged = formal_range(root, forked, sha)
     entries = tree_entries(root, sha) if after else {}
     short = sha[:12]

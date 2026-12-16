@@ -17376,6 +17376,14 @@ class FormalClassifyCliTests(FormalClassifyFixture):
             data = self.data('classify', '--paths', 'src/lease.rs')
             self.assertEqual(self.formal_reasons(data), [])
 
+    def test_formal_classify_unrelated_histories_are_refused(self):
+        head = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', '--orphan', 'lone')
+        self.write('lone.txt', 'x\n')
+        lone = self.commit('unrelated')
+        out = self.run_kitchen('classify', '--base', lone, '--head', head, code=1)
+        self.assertIn('no merge base', out)
+
     def test_formal_classify_scope_naming_a_manifest_escalates(self):
         want = f'formal: manifest {self.MANIFEST} in scope'
         with self.subTest('scope'):
@@ -17552,6 +17560,17 @@ class FormalLandTests(KitchenTests):
 
     def covered_edit(self):
         return self.change({'src/lease.rs': 'y\n'})
+
+    def test_formal_land_unrelated_histories_say_so(self):
+        head = self.covered_edit()
+        self.git('checkout', '-q', '--orphan', 'lone')
+        self.write('lone.txt', 'x\n')
+        lone = self.commit('unrelated')
+        found = self.land(base=lone, head=head)
+        self.assertIn(
+            f'formal: no merge-base for {lone} and {head}; judged from {lone}',
+            found['problems'],
+        )
 
     def test_formal_land_a_passing_result_at_the_head_satisfies(self):
         head = self.covered_edit()
