@@ -414,22 +414,27 @@ def is_number(value):
 
 
 def stamp_or_close(v, pane, started_at):
-    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier (`close_verifier`: its claim, agent, pane and scratch; a close that fails is said on stderr and does not hide the refusal), drops the open verification and refuses
-    the start, so no verifier works on a packet the order of verdicts cannot place."""
+    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier (`close_verifier`: its claim, agent, pane and scratch), drops the open
+    verification only when the close returned, and refuses the start, so no verifier works on a packet the order of verdicts cannot place. A close that fails is said on
+    stderr and keeps `.verifying`, so `kitchen.sh verify <store> --cancel` can finish the cleanup; the refusal then says the verifier was not closed."""
     try:
         stamp_started(v.packet, started_at)
     except ValueError as e:
+        closed = True
         try:
             vs.run_close(v.ctx, v.store, v.name, v.kind, pane, v.verdict)
         except Exception as failure:
+            closed = False
             warn(
-                f'closing the verifier failed ({type(failure).__name__}: {failure}); its pane or scratch may remain\n'
+                f'closing the verifier failed ({type(failure).__name__}: {failure}); its pane or scratch may remain; '
+                f'run kitchen.sh verify {v.store} --cancel to finish the cleanup\n'
             )
-        finally:
+        if closed:
             vs.drop_verifying(v.store, v.verdict)
-            vs.set_outcome(v.packet, 'start-failed')
+        vs.set_outcome(v.packet, 'start-failed')
+        state = 'verifier closed' if closed else 'verifier not closed (see stderr)'
         raise VerifierStartFailed(
-            f'the verification start is not recorded ({e}); verifier closed, no packet sent'
+            f'the verification start is not recorded ({e}); {state}, no packet sent'
         ) from e
 
 

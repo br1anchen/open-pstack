@@ -3889,7 +3889,7 @@ FLIP_CHECKOUT = (
 class StampOrCloseTests(unittest.TestCase):
     """verify.stamp_or_close: a packet that cannot take the start refuses the start, whatever the close of its verifier does."""
 
-    def refuse(self, close):
+    def refuse(self, close, dropped=True):
         from kitchen_core import verify
         from kitchen_core import verify_state as vs
         from pstack_core.errors import VerifierStartFailed
@@ -3912,7 +3912,10 @@ class StampOrCloseTests(unittest.TestCase):
             self.assertRaises(VerifierStartFailed) as refused,
         ):
             verify.stamp_or_close(v, 'p1', 1)
-        drop.assert_called_once_with('/s', v.verdict)
+        if dropped:
+            drop.assert_called_once_with('/s', v.verdict)
+        else:
+            drop.assert_not_called()
         outcome.assert_called_once_with(v.packet, 'start-failed')
         return str(refused.exception), err.getvalue(), refused.exception.__cause__
 
@@ -3922,19 +3925,67 @@ class StampOrCloseTests(unittest.TestCase):
         self.assertEqual(said, '')
         self.assertIsInstance(cause, ValueError)
 
-    def test_a_close_that_raises_still_refuses_the_start_and_says_the_close_failed(
+    def test_a_close_that_raises_keeps_the_open_verification_and_says_it_is_not_closed(
         self,
     ):
-        def broken(*a):
-            raise RuntimeError('pane gone')
+        from pstack_core.errors import ToolFailed
 
-        message, said, cause = self.refuse(broken)
-        self.assertIn('the verification start is not recorded (no)', message)
-        self.assertEqual(
-            said,
-            'closing the verifier failed (RuntimeError: pane gone); its pane or scratch may remain\n',
-        )
-        self.assertIsInstance(cause, ValueError)
+        for error in (RuntimeError('pane gone'), ToolFailed(1)):
+            with self.subTest(type(error).__name__):
+
+                def broken(*a, error=error):
+                    raise error
+
+                message, said, cause = self.refuse(broken, dropped=False)
+                self.assertIn(
+                    'the verification start is not recorded (no); verifier not closed (see stderr)',
+                    message,
+                )
+                self.assertNotIn('verifier closed', message)
+                self.assertIn('closing the verifier failed (', said)
+                self.assertIn('kitchen.sh verify /s --cancel', said)
+                self.assertIsInstance(cause, ValueError)
+
+    def test_a_close_that_works_says_the_verifier_closed(self):
+        message, _, _ = self.refuse(lambda *a: None)
+        self.assertIn('; verifier closed, no packet sent', message)
+
+    def test_cancel_clears_a_verification_whose_packet_outcome_is_start_failed(self):
+        from kitchen_core import verify_state as vs
+
+        with tempfile.TemporaryDirectory() as d:
+            store = os.path.join(d, 'store')
+            os.makedirs(f'{store}/verdicts')
+            verdict = f'{store}/verdicts/001-x-v1.md'
+            packet = f'{store}/verdicts/001-x-v1-packet.md'
+            Path(packet).write_text('# V\n\nverifier-outcome: start-failed\n')
+            Path(f'{store}/pair.json').write_text(
+                json.dumps(
+                    {
+                        'verifying': {
+                            'verdict': verdict,
+                            'packet': packet,
+                            'units': '001',
+                            'brief': 'b',
+                        },
+                        'verifier': {'name': 'n', 'kind': 'claude', 'pane_id': 'p1'},
+                    }
+                )
+            )
+            ctx = types.SimpleNamespace(prog='kitchen.sh')
+            with (
+                mock.patch.object(vs, 'run_close', return_value=True),
+                mock.patch.object(vs, 'still_my_claim'),
+                mock.patch.object(vs, 'mux'),
+                mock.patch.object(vs, 'event'),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                vs.verify_cancel(ctx, store)
+            self.assertEqual(out.getvalue(), 'cancelled: 001\n')
+            self.assertNotIn(
+                'verifying', json.loads(Path(f'{store}/pair.json').read_text())
+            )
+            self.assertIn('verifier-outcome: cancelled', Path(packet).read_text())
 
 
 class StampStartedTests(unittest.TestCase):
