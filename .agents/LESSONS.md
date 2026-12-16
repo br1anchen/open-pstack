@@ -214,12 +214,13 @@ evidence:
 
 ## L013: Extend the kitchen conformance replay only for a landing-code mutant the suite misses and it catches; B2 caught none of six, so a mutant gap becomes a named land-check test.
 
-status: proposed
+status: retired
 kind: catch
 class: verify
 layer: verify
 area: skills/pstack-kitchen
 since: 2026-12-15
+note: human 2026-12-16: standing order 23 already holds the decision
 
 evidence:
 
