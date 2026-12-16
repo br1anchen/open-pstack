@@ -13474,6 +13474,35 @@ esac
                         f'unverified: unit {seq}' in out, seq in refused, (label, out)
                     )
 
+    def test_a_standing_reject_newer_than_a_landing_verdict_blocks_its_range_cover(
+        self,
+    ):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        landing = self.write_landing(1, init, head)
+        (self.store / 'verdicts/landing-v1-packet.md').write_text(
+            '# Verify landing\n\nstarted: 5\nverifier-outcome: clean\n'
+        )
+        for label, started, refused in (
+            ('a reject started after the landing verdict', 6, True),
+            ('a tie: the reject wins', 5, True),
+            ('a reject older than the landing verdict', 4, False),
+        ):
+            with self.subTest(label):
+                self.ordered_verdict('001-u1-v1', 'reject', '001', head, started)
+                out = self.land_check(2 if refused else 0)
+                self.assertEqual('unverified: unit 001' in out, refused, out)
+                if refused:
+                    self.assertIn('001-u1-v1.md rejects it', out)
+                    self.assertNotIn(
+                        f'covered: unit 001 by the clean landing verdict {landing}', out
+                    )
+                else:
+                    self.assertIn(
+                        f'covered: unit 001 by the clean landing verdict {landing}\n',
+                        out,
+                    )
+
     def test_a_standing_reject_is_named_with_its_revise_command(self):
         (head,) = self.units_with_reviews(1)
         self.ordered_verdict('001-u1-v1', 'clean', '001', head, 1)

@@ -17,6 +17,10 @@
 // guard's `cover_carries` is the right test: that is the abstraction of the code's ancestry and
 // patch-id (`carried`), the one place the model and the code are the same words.
 //
+// The landing route (a clean landing verdict's range covering a unit, `landing_range_covering`) honours a
+// standing reject in the code (`reject_stands`, a reject started no earlier than the landing verdict
+// refuses the unit); the model does not model that route or the start order, a limit of the bounded checks.
+//
 // What each model's `invariants` hold:
 //   fixed            no_land_without_cover, stale_never_approves, fix_on_current_head, one_closer,
 //                    discarded_never_evidence, one_master, reject_never_lands (all six promises,

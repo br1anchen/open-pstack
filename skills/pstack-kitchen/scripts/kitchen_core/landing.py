@@ -780,9 +780,17 @@ def land_check(store, say=out):
         verdict_path, cover = clean_cover(store, seq, indexes)
         covering = verdict_path if cover.holds else ''
         if not covering and ranges:
-            covering = landing_range_covering(
-                store, seq, brief, ranges, landing_verdict, say
-            )
+            # A landing verdict a standing reject of the unit is newer than covers nothing.
+            reject = unit_verdicts(store, seq)[1]
+            holding = [
+                r for r in ranges if not reject_stands(reject, Verdict.parse(r.path))
+            ]
+            if holding:
+                covering = landing_range_covering(
+                    store, seq, brief, holding, landing_verdict, say
+                )
+            elif cover.kind != 'rejected':
+                cover = Cover('rejected', reject=reject.path)
         if not covering:
             fix = verified_fix(store, seq, fixes, indexes=indexes)
             if fix:
