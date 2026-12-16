@@ -5667,7 +5667,7 @@ class CoreTests(unittest.TestCase):
         from kitchen_core import landing
 
         covers = {'001': ['002'], '002': ['003', '005'], '003': ['001', '004']}
-        clean = lambda store, seq, indexes=None: (
+        clean = lambda store, seq, indexes=None, rows=None: (
             '/st/verdicts/x.md' if seq in {'004', '005'} else ''
         )
         holds = lambda *args: landing.Cover('holds')
