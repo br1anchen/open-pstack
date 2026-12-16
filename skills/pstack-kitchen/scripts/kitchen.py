@@ -4426,12 +4426,17 @@ def snapshot(inv: Invocation, dest: Path) -> str:
     return str(snap.resolve())
 
 
-def head_reflog(root: Path) -> tuple[int, str]:
-    """HEAD's reflog as git reports it for this checkout: the number of entries and the newest one's whole line (its commit, time and message), or
-    (0, '') when there is none or git cannot read it. Read through git, never from logs/HEAD, so a linked worktree and a reftable repo answer too."""
-    lines = git(
+def reflog_lines(root: Path) -> list[str]:
+    """HEAD's reflog as git reports it for this checkout, newest first, one `%H %gd %gs` line per entry (commit, selector and message), or [] when there is
+    none or git cannot read it. Read through git, never from logs/HEAD, so a linked worktree and a reftable repo answer too."""
+    return git(
         root, 'reflog', '--date=iso', '--format=%H %gd %gs', check=False
     ).splitlines()
+
+
+def head_reflog(root: Path) -> tuple[int, str]:
+    """The number of HEAD's reflog entries and the newest one's whole line, or (0, '') when there is none."""
+    lines = reflog_lines(root)
     return len(lines), lines[0] if lines else ''
 
 
@@ -4458,7 +4463,8 @@ def record_checkout(inv: Invocation, dest: Path) -> None:
     text = git(root, 'rev-parse', 'HEAD', check=False) + git(
         root, 'status', '--porcelain', '--untracked-files=no', check=False
     )
-    count, newest = head_reflog(root)
+    lines = reflog_lines(root)
+    count, newest = len(lines), lines[0] if lines else ''
     started = dest.with_name('checkout-start')
     try:
         _, was_s, was_newest = started.read_text().split('\n')[:3]
@@ -4467,15 +4473,12 @@ def record_checkout(inv: Invocation, dest: Path) -> None:
         was, was_newest = count, newest
     commits = ''
     if newest != was_newest:
-        lines = git(
-            root, 'reflog', '--date=iso', '--format=%H %gd %gs', check=False
-        ).splitlines()
         if was_newest in lines:
-            added = [x.split()[0] for x in lines[: lines.index(was_newest)]]
+            added = lines[: lines.index(was_newest)]
         else:
-            added = lines if was == 0 and lines else []
+            added = lines if was == 0 else []
         if added:
-            commits = f'commits: {" ".join(added)}\n'
+            commits = f'commits: {" ".join(x.split()[0] for x in added)}\n'
     for name, body in (
         (dest.name, text),
         ('checkout-reflog', f'{count}\n{newest}\n{commits}'),

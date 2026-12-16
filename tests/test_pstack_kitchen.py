@@ -7455,6 +7455,32 @@ esac
                 )
                 run('reset', '-q', '--hard', head)
 
+        # A reflog that expired to empty before the run starts: the run's whole reflog is what it added, and `commits:` holds bare hashes.
+        for name, between, moves in (
+            ('empty-a-b-a', flip, True),
+            (
+                'empty-reset-hard-head',
+                lambda: run('reset', '-q', '--hard', 'HEAD'),
+                False,
+            ),
+        ):
+            with self.subTest(name):
+                job = Path(self.tmp.name) / f'job-{name}'
+                job.mkdir()
+                run('reflog', 'expire', '--expire=now', '--all')
+                kitchen('checkout-start', job / 'checkout-start')
+                head = run('rev-parse', 'HEAD')
+                between()
+                kitchen('checkout', job / 'checkout')
+                log = (job / 'checkout-reflog').read_text()
+                self.assertTrue(
+                    all(len(c) == 40 for c in log.split('commits: ')[1].split())
+                )
+                self.assertEqual(
+                    variant.checkout_moved(str(job), head) is not None, moves
+                )
+                run('reset', '-q', '--hard', head)
+
     def test_finish_with_no_verify_commands_and_a_slow_one(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.verify_block(b, 'none')
