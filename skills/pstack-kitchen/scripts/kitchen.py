@@ -4504,13 +4504,24 @@ def formal_scope(
     formal = formal_module()
     edited = [c for c in changed if formal.MANIFEST_PATH.match(c)]
     if rev:
-        props, found = formal_at(root, rev)
-        listed = git(root, 'ls-tree', '-r', '--name-only', '-z', _commit_of(root, rev))
+        sha = _commit_of(root, rev)
+        read = _formal_read(root, sha)
+        listed = git(root, 'ls-tree', '-r', '--name-only', '-z', sha)
         manifests = [
             m for m in listed.split('\0') if m and formal.MANIFEST_PATH.match(m)
         ]
-        plan = list(props.values())
-        broken = [m for m in manifests if any(m in p for p in found)]
+        plan = list(read.props.values())
+        found = [
+            *formal.problems_of(
+                read.texts, files, lambda glob, path: bool(glob_regex(glob).match(path))
+            ),
+            *read.problems,
+        ]
+        broken = [
+            m
+            for m in manifests
+            if any(p.startswith((f'{m}:', f'manifest {m} ')) for p in found)
+        ]
     else:
         manifests = [m.relative_to(root).as_posix() for m in formal.manifests(root)]
         plan = formal.plan(root) if manifests else []
@@ -4919,10 +4930,11 @@ class Trees(NamedTuple):
 
 @dataclass(frozen=True)
 class FormalRev:
-    """The formal properties a commit holds, by id, and the problems reading its manifests gave."""
+    """The formal properties a commit holds, by id, the problems reading its manifests gave, and the text of each manifest that is a file."""
 
     props: dict[str, dict]
     problems: list[str]
+    texts: dict[str, str]
 
 
 def _commit_of(root: Path, rev: str) -> str:
@@ -4939,6 +4951,7 @@ def _formal_read(root: Path, sha: str) -> FormalRev:
     formal = formal_module()
     props: dict[str, dict] = {}
     problems: list[str] = []
+    texts: dict[str, str] = {}
     listed = git(root, 'ls-tree', '-r', '-z', sha, '--', '.agents/skills')
     for entry in listed.split('\0'):
         meta, _, path = entry.partition('\t')
@@ -4946,6 +4959,8 @@ def _formal_read(root: Path, sha: str) -> FormalRev:
             continue
         mode, _, oid = meta.split()
         text = None if mode in ('160000', '120000') else _blob_text(root, oid)
+        if text is not None:
+            texts[path] = text
         try:
             data = tomllib.loads(text) if text is not None else None
         except tomllib.TOMLDecodeError:
@@ -4969,7 +4984,7 @@ def _formal_read(root: Path, sha: str) -> FormalRev:
                 )
             else:
                 props[pid] = prop
-    return FormalRev(props, problems)
+    return FormalRev(props, problems, texts)
 
 
 def formal_at(root: Path, rev: str) -> tuple[dict[str, dict], list[str]]:

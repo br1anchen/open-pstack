@@ -16899,6 +16899,7 @@ FORMAL_OTHER = textwrap.dedent("""\
     spec = ["specs/other.spock"]
     command = "true"
     tier = "fast"
+    sync = { subject = "Another subject" }
     """)
 
 
@@ -17457,6 +17458,43 @@ class FormalClassifyCliTests(FormalClassifyFixture):
                     f'escalate: formal: manifest {self.MANIFEST} does not validate', out
                 )
                 self.assertNotIn('scope covers', out)
+
+    def test_formal_classify_at_validates_the_manifests_of_that_commit(self):
+        bad = FORMAL_MANIFEST.replace('tier = "fast"', 'tier = "bogus"', 1)
+        self.write(self.MANIFEST, bad)
+        at = self.commit('invalid manifest')
+        self.write(self.MANIFEST, FORMAL_MANIFEST)
+        self.commit('valid manifest again')
+        with self.subTest('REV holds a manifest that parses but does not validate'):
+            data = self.data('--at', at, 'classify', '--paths', 'src/lease.rs')
+            self.assertEqual(
+                self.formal_reasons(data),
+                [f'formal: manifest {self.MANIFEST} does not validate'],
+            )
+        with self.subTest('the working tree holds the valid one'):
+            data = self.data('classify', '--paths', 'src/lease.rs')
+            self.assertEqual(
+                self.formal_reasons(data),
+                ['formal: lease-fencing scope covers src/lease.rs'],
+            )
+
+    def test_formal_classify_at_a_duplicate_id_keeps_the_first_manifests_properties(
+        self,
+    ):
+        other = '.agents/skills/formal-other/formal.toml'
+        self.write(other, FORMAL_MANIFEST)
+        at = self.commit('the same property in a second manifest')
+        data = self.data('--at', at, 'classify', '--paths', 'src/lease.rs')
+        self.assertEqual(
+            self.formal_reasons(data),
+            [
+                'formal: lease-fencing scope covers src/lease.rs',
+                f'formal: manifest {other} does not validate',
+            ],
+        )
+        self.assertEqual(
+            [t['id'] for t in data['formal']['touched']], ['lease-fencing']
+        )
 
 
 class FormalClassifyWithoutManifestTests(KitchenTests):

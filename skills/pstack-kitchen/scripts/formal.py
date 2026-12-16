@@ -278,13 +278,21 @@ def _property(c: _Check, where: str, p: dict, ids: set[str]) -> None:
             c.tracked_match(f'{w}.file', t['file'])
 
 
-def problems(
-    root: Path, tracked: list[str], match: Callable[[str, str], bool]
+def _parse(rel: str, text: str) -> tuple[str, dict | None, str]:
+    try:
+        return rel, tomllib.loads(text), ''
+    except tomllib.TOMLDecodeError as e:
+        return rel, None, str(e)
+
+
+def _problems(
+    loaded: list[tuple[str, dict | None, str]],
+    tracked: list[str],
+    match: Callable[[str, str], bool],
 ) -> list[str]:
     out: list[str] = []
     ids: set[str] = set()
-    for path in manifests(root):
-        rel, data, error = _load(root, path)
+    for rel, data, error in loaded:
         if data is None:
             out.append(f'{rel}: parse error: {error}')
             continue
@@ -300,6 +308,19 @@ def problems(
             _property(c, where, p, ids)
         out += c.out
     return out
+
+
+def problems(
+    root: Path, tracked: list[str], match: Callable[[str, str], bool]
+) -> list[str]:
+    return _problems([_load(root, path) for path in manifests(root)], tracked, match)
+
+
+def problems_of(
+    texts: dict[str, str], tracked: list[str], match: Callable[[str, str], bool]
+) -> list[str]:
+    """`problems` for manifests given as text, by repo-relative path, such as those of a commit."""
+    return _problems([_parse(rel, texts[rel]) for rel in sorted(texts)], tracked, match)
 
 
 def properties(root: Path) -> list[dict]:
