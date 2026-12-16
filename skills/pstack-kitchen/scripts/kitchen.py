@@ -4612,7 +4612,8 @@ def classify_change(
         head_rev = head or 'HEAD'
         assert base is not None  # changes() refused a range with no base
         forked = git(root, 'merge-base', base, head_rev, check=False).strip()
-        ranged = formal_range(root, forked or base, head_rev)
+        assert forked  # changes() refused a range with no merge base
+        ranged = formal_range(root, forked, head_rev)
         formal['touched'], formal['new_markers'] = (
             ranged['touched'],
             ranged['new_markers'],
