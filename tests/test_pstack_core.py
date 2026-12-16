@@ -17831,7 +17831,7 @@ class CoreTests(unittest.TestCase):
             'reports/002-y.md': '# R\n\nstatus: done\nhead: {u2}\n',
             'reports/003-docs.md': '# R\n\nstatus: done\nhead: {d1}\n',
             'reports/004-api.md': '# R\n\nstatus: done\nhead: {k1}\n',
-            'gates.tsv': '1\t003-docs\tabc\tpass\tdocs\n',
+            'gates.tsv': '1\t003-docs\t{d1}\tpass\tdocs\n',
             **extra.pop('files', {}),
         }
         files = {k: v for k, v in files.items() if v is not None}
