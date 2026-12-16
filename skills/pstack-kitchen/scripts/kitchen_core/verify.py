@@ -415,15 +415,16 @@ def is_number(value):
 
 
 def stamp_or_close(v, pane, started_at):
-    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier, drops the open verification and refuses
+    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier (`close_verifier`: its claim, agent, pane and scratch), drops the open verification and refuses
     the start, so no verifier works on a packet the order of verdicts cannot place."""
     try:
         stamp_started(v.packet, started_at)
     except ValueError as e:
-        mux.get().pane_close(pane)
-        vs.remove_scratch(v.ctx, v.store, v.scratch_id)
-        vs.drop_verifying(v.store, v.verdict)
-        vs.set_outcome(v.packet, 'start-failed')
+        try:
+            vs.run_close(v.ctx, v.store, v.name, v.kind, pane, v.verdict)
+        finally:
+            vs.drop_verifying(v.store, v.verdict)
+            vs.set_outcome(v.packet, 'start-failed')
         raise VerifierStartFailed(
             f'the verification start is not recorded ({e}); verifier closed, no packet sent'
         ) from e

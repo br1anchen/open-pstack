@@ -9523,8 +9523,9 @@ esac
         self.done(b, self.commit('util'))
         hook = self.fake / 'once/start'
         hook.parent.mkdir(exist_ok=True)
+        # The outcome line moves out of the packet header, so the stamp cannot find it but the outcome writes still reach it.
         hook.write_text(
-            f"#!/bin/bash\nperl -i -ne 'print unless /^verifier-outcome:/' {self.store}/verdicts/*-packet.md\n"
+            f'#!/bin/bash\nfor f in {self.store}/verdicts/*-packet.md; do perl -i -ne \'print unless /^verifier-outcome:/\' "$f"; printf \'\\n## Tail\\nverifier-outcome: running\\n\' >>"$f"; done\n'
         )
         hook.chmod(0o755)
         out = self.run_sh('verify', str(self.store), '001', code=5)
@@ -9533,8 +9534,12 @@ esac
         )
         self.assertIn('verifier closed, no packet sent', out)
         self.assertNotIn('verifying', self.state())
+        (packet,) = (self.store / 'verdicts').glob('*-packet.md')
+        self.assertIn('verifier-outcome: start-failed', packet.read_text())
+        self.assertNotIn('verifier-outcome: running', packet.read_text())
         calls = (self.fake / 'calls.log').read_text()
-        self.assertNotIn('agent prompt demo-verifier', calls)
+        self.assertNotIn('VERIFY', calls)
+        self.assertIn('agent prompt demo-verifier /quit', calls)
         self.assertIn('pane close p2', calls)
 
     def run_sh_unit_clean(self, n):
