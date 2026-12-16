@@ -457,10 +457,11 @@ def verified_fix(store, seq, covers, links=1, seen=(), indexes=None, rows=None):
     still cover the fix, and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A cycle, a chain
     longer than that and a last fix with no such verdict give ''."""
     seen = (*seen, seq)
+    loaded = {} if rows is None else {'rows': rows}
     for fix in covers.get(seq, ()):
         if fix in seen:
             continue
-        path = clean_verdict_for(store, fix, indexes, rows)
+        path = clean_verdict_for(store, fix, indexes, **loaded)
         if path and all(
             verdict_cover(store, unit, Verdict.parse(path), indexes).holds
             for unit in seen
