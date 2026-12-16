@@ -7320,7 +7320,14 @@ esac
                 self.done(b, head)
                 (self.store / 'reviews').mkdir(exist_ok=True)
                 (self.store / 'reviews/001-docs.md').write_text('verdict: accept\n')
-                self.ordered_verdict('001-docs-v1', 'reject', '001', head, 100)
+                # The reject is made at the root commit: one at the clean verdict's own head would stand whatever the dates.
+                self.ordered_verdict(
+                    '001-docs-v1',
+                    'reject',
+                    '001',
+                    self.git('rev-list', '--max-parents=0', 'HEAD'),
+                    100,
+                )
                 (self.store / 'gates.tsv').write_text(
                     ''
                     if row_time is None
@@ -7377,7 +7384,13 @@ esac
                     (self.store / f'reviews/00{n}-docs{n}.md').write_text(
                         'verdict: accept\n'
                     )
-                self.ordered_verdict('001-docs1-v1', 'reject', '001', heads[0], 100)
+                self.ordered_verdict(
+                    '001-docs1-v1',
+                    'reject',
+                    '001',
+                    self.git('rev-list', '--max-parents=0', 'HEAD'),
+                    100,
+                )
                 (self.store / 'gates.tsv').write_text(
                     ''.join(
                         f'{t}\t00{u}-docs{u}\t{c if isinstance(c, str) else heads[c - 1][:9]}\t{state}\tdocs\n'
@@ -13795,8 +13808,11 @@ esac
         for label, verdicts, refused, noted in rows:
             with self.subTest(label):
                 shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
+                init = self.git('rev-list', '--max-parents=0', 'HEAD')
                 for name, status, started in verdicts:
-                    self.ordered_verdict(name, status, '001', head, started)
+                    # A reject at the clean verdict's own head stands whatever the dates, so the reject is made at the root commit.
+                    tip = init if status == 'reject' else head
+                    self.ordered_verdict(name, status, '001', tip, started)
                 out = self.land_check(2 if refused else 0)
                 self.assertEqual('unverified: unit 001' in out, refused, out)
                 self.assertEqual('has no start and was passed over' in out, noted, out)
@@ -13841,10 +13857,11 @@ esac
         for label, verdicts, refused, unit in rows:
             with self.subTest(label):
                 shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
+                init = self.git('rev-list', '--max-parents=0', 'HEAD')
                 for name, status, units in verdicts:
-                    self.ordered_verdict(
-                        name, status, units, heads[int(unit) - 1], None
-                    )
+                    # A reject at the clean verdict's own head stands whatever the dates, so the reject is made at the root commit.
+                    tip = init if status == 'reject' else heads[int(unit) - 1]
+                    self.ordered_verdict(name, status, units, tip, None)
                 out = self.run_sh('land-check', str(self.store), code=None)
                 self.assertEqual(f'unverified: unit {unit}' in out, refused, out)
                 if not refused:
@@ -13866,7 +13883,8 @@ esac
             ('a reject older than the landing verdict', 4, False),
         ):
             with self.subTest(label):
-                self.ordered_verdict('001-u1-v1', 'reject', '001', head, started)
+                # Made at the root commit: a reject at the landing verdict's own head would stand whatever the dates.
+                self.ordered_verdict('001-u1-v1', 'reject', '001', init, started)
                 out = self.land_check(2 if refused else 0)
                 self.assertEqual('unverified: unit 001' in out, refused, out)
                 if refused:
