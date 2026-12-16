@@ -33,11 +33,13 @@ def path(store):
 
 
 def rel(store, verdict):
-    """The verdict as the ledger names it: its path under the store (`verdicts/<file>`), so a store spelled another way (a symlink, a trailing slash, a
-    relative path) still matches. A name that is not absolute is already relative."""
-    if not os.path.isabs(verdict):
-        return verdict
-    return os.path.relpath(os.path.realpath(verdict), os.path.realpath(store))
+    """The verdict as the ledger names it: its path under the store (`verdicts/<file>`). Both are resolved to real absolute paths first, so a store
+    spelled another way (a symlink, a trailing slash, a relative path) still matches. A verdict outside the store raises."""
+    root = os.path.realpath(store)
+    name = os.path.relpath(os.path.realpath(verdict), root)
+    if name == os.pardir or name.startswith(os.pardir + os.sep):
+        raise LedgerError(f'{verdict} is not under the store {store}')
+    return name
 
 
 def full(store, verdict):

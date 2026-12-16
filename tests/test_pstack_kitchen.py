@@ -3995,10 +3995,11 @@ class VerdictLedgerTests(unittest.TestCase):
         self,
     ):
         self.assertEqual(self.ledger.load(self.store), [])
+        at = lambda name: os.path.join(self.store, name)  # noqa: E731
         self.ledger.append(
-            self.store, 'v/001-a-v1.md', ['001', '002'], 'reject', 'abc1234'
+            self.store, at('v/001-a-v1.md'), ['001', '002'], 'reject', 'abc1234'
         )
-        self.ledger.append(self.store, 'v/001-a-v2.md', ['001'], 'clean', 'def5678')
+        self.ledger.append(self.store, at('v/001-a-v2.md'), ['001'], 'clean', 'def5678')
         text = (Path(self.store) / 'verdicts.tsv').read_text()
         self.assertEqual(text.count(self.ledger.HEADER), 1)
         rows = self.ledger.load(self.store)
@@ -4052,7 +4053,9 @@ class VerdictLedgerTests(unittest.TestCase):
         for label, rows, verdict, expected in cases:
             with self.subTest(label):
                 self.assertEqual(
-                    self.ledger.voided_by(rows, self.store, '001', verdict),
+                    self.ledger.voided_by(
+                        rows, self.store, '001', os.path.join(self.store, verdict)
+                    ),
                     os.path.join(self.store, expected) if expected else '',
                 )
 
@@ -13843,6 +13846,57 @@ esac
                 self.assertIn('unverified: unit 001', out)
                 self.assertIn('rejects it', out)
                 self.assertNotIn('is not in the ledger', out)
+
+    def test_verdict_ledger_matches_a_relative_store_named_from_its_parent_directory(
+        self,
+    ):
+        self.units_with_reviews(1)
+        self.ledger_world(
+            [
+                ('001-u1-v1', 'reject', '001', 'reject'),
+                ('001-u1-v2', 'clean', '001', 'clean'),
+            ]
+        )
+        result = subprocess.run(
+            [str(self.script), 'land-check', self.store.name],
+            cwd=self.store.parent,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        out = result.stdout + result.stderr
+        self.assertNotIn('is not in the ledger', out)
+        self.assertNotIn('unverified: unit 001', out)
+
+    def test_verdict_ledger_refuses_a_verdict_outside_the_store(self):
+        from kitchen_core import verdict_ledger
+
+        with self.assertRaises(verdict_ledger.LedgerError):
+            verdict_ledger.rel(str(self.store), str(self.store.parent / 'other.md'))
+
+    def test_verdict_ledger_names_a_verdict_the_same_whatever_spells_the_store(self):
+        from kitchen_core import verdict_ledger
+
+        link = self.store.parent / 'store-link'
+        os.symlink(self.store, link)
+        verdict = self.store / 'verdicts' / '001-u1-v1.md'
+        cwd = os.getcwd()
+        os.chdir(self.store.parent)
+        try:
+            spellings = (
+                (self.store.name, f'{self.store.name}/verdicts/001-u1-v1.md'),
+                (f'{self.store}/', str(verdict)),
+                (str(link), str(link / 'verdicts' / '001-u1-v1.md')),
+            )
+            for store, name in spellings:
+                with self.subTest(store):
+                    self.assertEqual(
+                        verdict_ledger.rel(store, name), 'verdicts/001-u1-v1.md'
+                    )
+        finally:
+            os.chdir(cwd)
 
     def test_verdict_ledger_notes_a_verdict_it_lacks_for_a_unit_a_landing_verdict_covers(
         self,
