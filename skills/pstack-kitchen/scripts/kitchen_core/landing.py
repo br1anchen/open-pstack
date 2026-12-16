@@ -316,22 +316,17 @@ def accepted_units(store):
 
 def reject_stands(newest_reject, verdict):
     """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it, by when each verification started (the packet's
-    `started:`). The reject wins a tie. A verdict with no start is older than one that has it; when neither has one, the reject wins (fail closed)."""
-    if newest_reject is None:
+    `started:`). The reject wins a tie. A reject with no start (written before starts were stamped) voids nothing; a clean verdict with no start loses
+    to any reject that has one."""
+    if newest_reject is None or newest_reject.started is None:
         return False
-    if verdict.started is None:
-        return True
-    return (
-        newest_reject.started is not None and newest_reject.started >= verdict.started
-    )
+    return verdict.started is None or newest_reject.started >= verdict.started
 
 
-def clean_cover(store, seq, indexes=None):
-    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
-    verdicts no newer reject of the unit stands over (`reject_stands`); with none that holds, the newest clean one and its stale or unknown Cover; with
-    clean verdicts that a standing reject voided all, ('', Cover('rejected', reject=<the reject's path>)); ('', Cover('none')) when no clean verdict
-    names the unit. A reject counts when it names the unit, is not void, and has status `reject`, malformed or not; an inconclusive verdict counts for
-    nothing."""
+def unit_verdicts(store, seq):
+    """([clean Verdicts], newest reject or None) of the verdicts whose units: line names the unit, in file order. A reject counts when it is not void
+    and has status `reject`, malformed or not; an inconclusive verdict counts for nothing. The newest reject has the latest start (an unstarted one
+    before any that has one), the later file on a tie."""
     pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
     clean, rejects = [], []
     for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
@@ -347,9 +342,16 @@ def clean_cover(store, seq, indexes=None):
                 clean.append(parsed)
             elif parsed.status == 'reject' and not void_verdict(f):
                 rejects.append(parsed)
-    # The newest reject: the latest start (an unstarted one before any that has one), the later file on a tie.
     rejects.sort(key=lambda r: -1 if r.started is None else r.started)
-    newest_reject = rejects[-1] if rejects else None
+    return clean, (rejects[-1] if rejects else None)
+
+
+def clean_cover(store, seq, indexes=None):
+    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
+    verdicts no newer reject of the unit stands over (`reject_stands`); with none that holds, the newest clean one and its stale or unknown Cover; with
+    clean verdicts that a standing reject voided all, ('', Cover('rejected', reject=<the reject's path>)); ('', Cover('none')) when no clean verdict
+    names the unit (`unit_verdicts` says which verdicts count)."""
+    clean, newest_reject = unit_verdicts(store, seq)
     standing = [parsed for parsed in clean if not reject_stands(newest_reject, parsed)]
     newest = ('', Cover('none'))
     for parsed in reversed(standing):

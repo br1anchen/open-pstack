@@ -13335,9 +13335,19 @@ esac
                 ['001'],
             ),
             (
-                'neither ordered: the reject wins',
+                'neither ordered: an unstarted reject voids nothing',
                 [('clean', '001', None, 0), ('reject', '001', None, 0)],
-                ['001'],
+                [],
+            ),
+            (
+                'an unstarted reject, then a clean re-verify, also unstarted',
+                [('reject', '001', None, 0), ('clean', '001', None, 0)],
+                [],
+            ),
+            (
+                'an unstarted reject voids no started clean',
+                [('clean', '001', 1, 0), ('reject', '001', None, 0)],
+                [],
             ),
             (
                 'an inconclusive verdict voids nothing',

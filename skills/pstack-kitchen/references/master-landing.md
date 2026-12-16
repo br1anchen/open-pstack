@@ -8,8 +8,9 @@ The detail behind step 8 of [master.md](master.md).
    A reject that names a unit voids every older clean verdict of it, whatever
    head it proved: land-check refuses the unit (`its newest verdict <file>
    rejects it`) until a clean verdict whose verification started later names it
-   (the `started:` line of its packet; a tie goes to the reject, a verdict with
-   no `started:` is older than one with it, and with neither the reject wins).
+   (the `started:` line of its packet; a tie goes to the reject, a clean verdict
+   with no `started:` is older than a reject with one, and a reject with no
+   `started:` (written before starts were stamped) voids nothing).
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for
