@@ -10,7 +10,7 @@ from pathlib import Path
 from pstack_core import git
 from pstack_core.store import expected_report, header_field, read, read_text, write_text
 
-from . import kpy
+from . import kpy, verdict_ledger
 from .landing import clean_verdict_for, is_landing, playbooks
 from .playbook_delivery import provenance, read_composition
 from .units import RecordedUnit, StackIndex, inclusion, unit_brief
@@ -363,7 +363,16 @@ def landing_sections(p, parts):
     ]
     stacked = landing_covered_briefs(p.store, p.root, p.base, p.head)
     names = {b: os.path.basename(b)[:-3] for b in stacked}
-    folded = [b for b in stacked if not clean_verdict_for(p.store, names[b][:3])]
+    try:
+        rows = verdict_ledger.load(p.store)
+    except verdict_ledger.LedgerError as e:
+        rows = []
+        sys.stderr.write(
+            f'warn: verdicts.tsv is torn ({e}); units it voids may read as covered here; land-check refuses until it is repaired\n'
+        )
+    folded = [
+        b for b in stacked if not clean_verdict_for(p.store, names[b][:3], rows=rows)
+    ]
     verified = ', '.join(names[b] for b in stacked if b not in folded) or 'none'
     parts.append(
         f'Verified on their own: {verified}.\nFolded into this landing, with no verdict of their own: '

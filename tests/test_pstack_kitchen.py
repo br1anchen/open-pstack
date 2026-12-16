@@ -11477,6 +11477,7 @@ esac
         with_plan=True,
         reviews=(),
         moved=(),
+        torn=False,
     ):
         """A landing over units (seq, slug, goal, acceptance) of briefs that name plans/900-demo.md, with reviews as (unit name, text) notes
         written before the packet is made; returns the landing packet's text."""
@@ -11526,10 +11527,33 @@ esac
             self.done(self.store / 'briefs' / f'{name}.md', self.commit(f'moved {seq}'))
         for name, text in reviews:
             (self.store / f'reviews/{name}.md').write_text(text)
-        self.run_sh(
-            'verify', str(self.store), '--timeout', '60', '--landing', '--every', '0'
+        if torn:
+            (self.store / 'verdicts.tsv').write_text(
+                'at\tunit\tverdict\tstatus\thead\n1\t001\tv\treject\n'
+            )
+        # A torn ledger fails the verify later on (a ledger read elsewhere in it); the packet, and its warning, come first.
+        self.landing_output = self.run_sh(
+            'verify',
+            str(self.store),
+            '--timeout',
+            '60',
+            '--landing',
+            '--every',
+            '0',
+            code=None if torn else 0,
         )
         return (self.store / 'verdicts/landing-v1-packet.md').read_text()
+
+    def test_a_landing_packet_over_a_torn_ledger_says_so_once(self):
+        self.landing_world([('001', 'util', 'g1', 'a1')], torn=True)
+        warn = 'warn: verdicts.tsv is torn ('
+        self.assertEqual(self.landing_output.count(warn), 1, self.landing_output)
+        self.assertIn('line 2 has 4 fields, not 5', self.landing_output)
+        self.assertIn('land-check refuses until it is repaired', self.landing_output)
+
+    def test_a_landing_packet_over_a_sound_ledger_has_no_torn_warning(self):
+        self.landing_world([('001', 'util', 'g1', 'a1')])
+        self.assertNotIn('verdicts.tsv is torn', self.landing_output)
 
     def test_a_landing_packet_runs_only_a_plans_shell_fences_and_lists_every_other_line_as_a_master_obligation(
         self,

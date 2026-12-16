@@ -386,9 +386,9 @@ def clean_cover(store, seq, indexes=None, rows=None):
     return newest
 
 
-def clean_verdict_for(store, seq, indexes=None):
+def clean_verdict_for(store, seq, indexes=None, rows=None):
     """The path of the newest clean verdict that names the unit and still covers it (`clean_cover`), '' when none does."""
-    path, cover = clean_cover(store, seq, indexes)
+    path, cover = clean_cover(store, seq, indexes, rows)
     return path if cover.holds else ''
 
 
