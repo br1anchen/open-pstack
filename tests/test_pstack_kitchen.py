@@ -10014,9 +10014,7 @@ esac
             f.write(f'1234\t{n}-fix\t{head[:9]}\tpass\tdocs\n')
         return head
 
-    def test_verdict_ledger_sends_a_covers_fix_of_a_rejected_gates_unit_to_a_verifier(
-        self,
-    ):
+    def covers_fix_of_a_voided_gates_unit(self, status):
         heads = self.gates_units()
         self.run_sh('verify', str(self.store), '001', '003')
         self.ledger_text(
@@ -10024,7 +10022,7 @@ esac
                 (u, v.removeprefix('verdicts/'), st, h)
                 for u, v, st, h in self.rows_of_ledger()
             ],
-            ('002', '002-u2-v1.md', 'reject', heads[1]),
+            ('002', '002-u2-v1.md', status, heads[1]),
         )
         fix = self.docs_fix(heads)
         out = self.run_sh('verify', str(self.store), '004', '--covers', '002')
@@ -10041,6 +10039,16 @@ esac
         for name in ('001-u1', '002-u2', '003-u3', '004-fix'):
             (self.store / f'reviews/{name}.md').write_text('verdict: accept\n')
         self.assertIn('land-check: pass', self.run_sh('land-check', str(self.store)))
+
+    def test_verdict_ledger_sends_a_covers_fix_of_a_rejected_gates_unit_to_a_verifier(
+        self,
+    ):
+        self.covers_fix_of_a_voided_gates_unit('reject')
+
+    def test_verdict_ledger_sends_a_covers_fix_of_a_gates_unit_with_an_invalid_row_to_a_verifier(
+        self,
+    ):
+        self.covers_fix_of_a_voided_gates_unit('invalid')
 
     def test_verdict_ledger_refuses_a_gates_verify_of_a_rejected_unit_named_as_its_own(
         self,
