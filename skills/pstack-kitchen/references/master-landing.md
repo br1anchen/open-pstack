@@ -5,7 +5,7 @@ The detail behind step 8 of [master.md](master.md).
    A malformed verdict (no command output under Evidence, or a status other
    than clean, reject or inconclusive) covers nothing in land-check, and
    `revise` refuses it; read it before a fix brief.
-   A status whose first word is `reject`, in any case, counts as a reject, so a stray space, a CR or trailing words never hide one.
+   A status that starts with `reject` or `rejected` as a whole word, in any case, counts as a reject, so a stray space, a CR, a colon or trailing words never hide one.
    A reject that names a unit voids every older clean verdict of it, whatever
    head it proved, and a clean verdict is checked against every reject naming
    the unit, not only the newest: land-check refuses the unit (`its newest
@@ -17,6 +17,7 @@ The detail behind step 8 of [master.md](master.md).
    `<NNN>-<slug>` decides, and under different prefixes the reject wins.
    land-check prints a `note:` line for each reject it passed over for having
    no start).
+   A reject made at the clean verdict's own head stands whatever the dates, since a rejected unit is never re-verified at its own head.
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for

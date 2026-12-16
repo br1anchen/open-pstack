@@ -321,6 +321,17 @@ def verdict_series(path):
     return (prefix, int(number)) if sep and prefix and number.isdigit() else None
 
 
+def same_head(a, b):
+    """Whether two verdicts were made at one commit: their range heads are hex names of 7 or more digits, one a prefix of the other."""
+    x, y = a.range_head.lower(), b.range_head.lower()
+    return (
+        min(len(x), len(y)) >= 7
+        and re.fullmatch(r'[0-9a-f]+', x) is not None
+        and re.fullmatch(r'[0-9a-f]+', y) is not None
+        and (x.startswith(y) or y.startswith(x))
+    )
+
+
 def reject_stands(newest_reject, verdict):
     """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it. By when each verification started (the packet's
     `started:`), the reject wins a tie. A reject with no start (written before starts were stamped) is older than a clean verdict that has one; a clean
@@ -328,6 +339,8 @@ def reject_stands(newest_reject, verdict):
     prefix (the higher k is newer); under different prefixes the reject stands, which fails closed."""
     if newest_reject is None:
         return False
+    if same_head(newest_reject, verdict):
+        return True
     if newest_reject.started is not None:
         return verdict.started is None or newest_reject.started >= verdict.started
     if verdict.started is not None:

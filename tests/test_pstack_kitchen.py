@@ -13608,6 +13608,16 @@ esac
                 ['001'],
             ),
             (
+                'a reject at the clean verdict head stands over a later clean: never re-verified at its own head',
+                [('reject-same', '001', 100, 0), ('clean', '001', 200, 0)],
+                ['001'],
+            ),
+            (
+                'a clean at another head than the reject covers when it is later',
+                [('reject', '001', 100, 0), ('clean', '001', 200, 0)],
+                [],
+            ),
+            (
                 'a malformed reject still voids',
                 [('clean', '001', 1, 0), ('reject', '001', 2, 1)],
                 ['001'],
@@ -13686,11 +13696,18 @@ esac
                     stale = status == 'stale'
                     void = status == 'reject-void'
                     crlf = status == 'reject-crlf'
+                    same = status == 'reject-same'
+                    # A reject is made at the unit's own head unless the row says it shares the clean verdict's head.
+                    own_head = status.startswith('reject') and not same
                     path = self.ordered_verdict(
                         f'001-u1-v{k}',
-                        'clean' if stale else 'reject' if void or crlf else status,
+                        'clean'
+                        if stale
+                        else 'reject'
+                        if void or crlf or same
+                        else status,
                         units,
-                        init if stale else heads[1],
+                        init if stale else heads[0] if own_head else heads[1],
                         None
                         if started
                         in ('own', 'sidecar', 'packet-sidecar', 'packet-body')
