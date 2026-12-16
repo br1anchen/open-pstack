@@ -13578,8 +13578,28 @@ esac
                 ['001'],
             ),
             (
-                'a status that only starts with the letters reject voids nothing',
+                'rejected still voids',
+                [('clean', '001', 1, 0), ('rejected', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'reject with a colon still voids',
+                [('clean', '001', 1, 0), ('reject: tests fail', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'reject with a full stop still voids',
+                [('clean', '001', 1, 0), ('reject.', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'rejected-ish voids: the word boundary follows rejected',
                 [('clean', '001', 1, 0), ('rejected-ish', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'a status that only starts with the letters reject voids nothing',
+                [('clean', '001', 1, 0), ('rejection', '001', 2, 0)],
                 [],
             ),
             (

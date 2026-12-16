@@ -368,9 +368,9 @@ def passed_over_reject_note(store, seq, clean_path):
 
 
 def loose_reject(status):
-    """Whether a status line reads as a reject: its first word, lower-cased, is `reject` (`Reject`, `reject\\r`, `reject - tests fail`); fail closed."""
-    words = status.lower().split()
-    return bool(words) and words[0] == 'reject'
+    """Whether a status line reads as a reject: it starts, case-insensitively and stripped, with `reject` or `rejected` as a whole word (`Reject`,
+    `reject\\r`, `rejected`, `reject: tests fail`, `reject.`, `rejected-ish`); `rejection` is not one. Fail closed."""
+    return re.match(r'reject(ed)?\b', status.strip(), re.IGNORECASE) is not None
 
 
 def unit_verdicts(store, seq):
