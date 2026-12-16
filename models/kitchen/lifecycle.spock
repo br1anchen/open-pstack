@@ -267,11 +267,11 @@ impl State {
     }
 
     // models skills/pstack-kitchen/scripts/kitchen_core/verify.py:close_wait
-    // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:reject_stands
+    // models skills/pstack-kitchen/scripts/kitchen_core/verdict_ledger.py:voided_by
     // models skills/pstack-kitchen/scripts/kitchen_core/landing.py:clean_cover
     // A verdict that rejects the unit. The reject file exists from now on (`filed`, which `fix_covers` reads
     // and only a fix's verification closes) and it stands (`rejected`, which `prove` clears). It is newer
-    // than every clean verdict that exists, so `reject_stands`
+    // than every clean verdict that exists, so the ledger's `voided_by`
     // voids them all for land-check's own route: the unit's `proved` pairs go (REJECT_KEEPS true: the code
     // before unit 052, where a reject left an older clean verdict covering). A clean verdict that comes
     // after it (`prove`) covers again.

@@ -578,32 +578,6 @@ def prove_section(p, parts):
     parts.append('verification skill: ' + ''.join(s + ' ' for s in skills) + '\n')
 
 
-def stamp_started(path, epoch):
-    """Records when the verification started in its packet, a `started: <epoch>` line after `verifier-outcome:` in the header (the lines before the
-    first `## ` heading; one already there is replaced): the kitchen's order of verdicts, which a verifier's own verdict text cannot set. A packet
-    written again for a restarted verification is stamped again. Raises ValueError when it cannot (no start recorded, no packet, or no
-    `verifier-outcome:` line): a verification that cannot be ordered never starts."""
-    try:
-        header, sep, rest = read_text(path).partition('\n## ')
-    except OSError as e:
-        raise ValueError(f'cannot read {path}: {e}') from e
-    header = re.sub(r'(?m)^started:.*\n', '', header)
-    stamped, found = re.subn(
-        r'(?m)^(verifier-outcome:.*\n)',
-        lambda m: f'{m.group(1)}started: {epoch}\n',
-        header,
-        count=1,
-    )
-    if not epoch:
-        raise ValueError('no start recorded')
-    if not found:
-        raise ValueError('no verifier-outcome line')
-    try:
-        write_text(path, stamped + sep + rest)
-    except OSError as e:
-        raise ValueError(f'cannot write {path}: {e}') from e
-
-
 def write_packet(path, packet):
     """The verifier's packet, written even when a step fails midway, so what was gathered stays."""
     p, parts = packet, []

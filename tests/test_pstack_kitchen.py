@@ -37,6 +37,7 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
+from kitchen_core import verdict_ledger  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -3980,307 +3981,6 @@ class StartFailedVerificationTests(unittest.TestCase):
         self.assertNotIn('--wait', str(refused.exception))
 
 
-class UnstampedPacketTests(unittest.TestCase):
-    """An undelivered packet with no `started:` line (a verify that stopped between record_start and the stamp) is never sent: `--wait` and the open-verification refusal name `--cancel`."""
-
-    def open_verification(self, header):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        store = os.path.join(d.name, 'store')
-        os.makedirs(f'{store}/verdicts')
-        packet = f'{store}/verdicts/001-x-v1-packet.md'
-        Path(packet).write_text(header)
-        Path(f'{store}/pair.json').write_text(
-            json.dumps(
-                {
-                    'verifying': {
-                        'verdict': f'{store}/verdicts/001-x-v1.md',
-                        'packet': packet,
-                        'units': '001',
-                        'brief': 'b',
-                        'delivered': False,
-                    },
-                    'verifier': {'name': 'n', 'kind': 'claude', 'pane_id': 'p1'},
-                }
-            )
-        )
-        return store, packet
-
-    ROWS = (
-        ('outcome prepared, no started line', '# V\n\nverifier-outcome: prepared\n'),
-        ('no outcome line at all', '# V\n\nrange: a..b\n'),
-        (
-            'started only in the body',
-            '# V\n\nverifier-outcome: prepared\n\n## Brief\n\nstarted: 9\n',
-        ),
-    )
-
-    def test_wait_sends_nothing_and_names_cancel(self):
-        from kitchen_core import verify, verify_wait
-        from kitchen_core import verify_state as vs
-        from pstack_core.errors import Die
-
-        for label, header in self.ROWS:
-            with self.subTest(label):
-                store, _ = self.open_verification(header)
-                with (
-                    mock.patch.object(verify, 'require_mux'),
-                    mock.patch.object(verify, 'pair_file'),
-                    mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
-                    mock.patch.object(vs, 'redeliver_packet') as sent,
-                    self.assertRaises(Die) as refused,
-                ):
-                    verify.verify(
-                        types.SimpleNamespace(prog='kitchen.sh'), [store, '--wait']
-                    )
-                sent.assert_not_called()
-                self.assertEqual(refused.exception.code, 5)
-                self.assertIn(
-                    f'kitchen.sh verify {store} --cancel', str(refused.exception)
-                )
-
-    def test_the_waiter_itself_sends_nothing_and_names_cancel(self):
-        from kitchen_core import verify_state as vs
-        from kitchen_core import verify_wait
-        from kitchen_core.verify_state import PacketNotSendable
-
-        for label, header in self.ROWS:
-            with self.subTest(label):
-                store, packet = self.open_verification(header)
-                waiter = verify_wait.Waiter(
-                    types.SimpleNamespace(prog='kitchen.sh'), store, 1
-                )
-                v = types.SimpleNamespace(
-                    verdict=f'{store}/verdicts/001-x-v1.md',
-                    packet=packet,
-                    name='n',
-                    brief='b',
-                    kind='claude',
-                )
-                with (
-                    mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
-                    mock.patch.object(vs, 'redeliver_packet') as sent,
-                    self.assertRaises(PacketNotSendable) as refused,
-                ):
-                    waiter.send_unsent_packet(v)
-                sent.assert_not_called()
-                self.assertIn(
-                    f'kitchen.sh verify {store} --cancel', str(refused.exception)
-                )
-
-    def test_a_stamped_packet_is_sent(self):
-        from kitchen_core import verify_state as vs
-        from kitchen_core import verify_wait
-
-        store, packet = self.open_verification(
-            '# V\n\nverifier-outcome: prepared\nstarted: 7\n'
-        )
-        waiter = verify_wait.Waiter(types.SimpleNamespace(prog='kitchen.sh'), store, 1)
-        v = types.SimpleNamespace(
-            verdict=f'{store}/verdicts/001-x-v1.md',
-            packet=packet,
-            name='n',
-            brief='b',
-            kind='claude',
-        )
-        with (
-            mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
-            mock.patch.object(vs, 'verification_still_open'),
-            mock.patch.object(vs, 'redeliver_packet') as sent,
-            mock.patch.object(waiter, 'update'),
-        ):
-            waiter.send_unsent_packet(v)
-        sent.assert_called_once()
-
-    def test_verify_of_a_unit_names_cancel(self):
-        from kitchen_core import verify
-        from pstack_core.errors import Die
-
-        for label, header in self.ROWS:
-            with self.subTest(label):
-                store, _ = self.open_verification(header)
-                with (
-                    mock.patch.object(verify, 'require_mux'),
-                    mock.patch.object(verify, 'pair_file'),
-                    self.assertRaises(Die) as refused,
-                ):
-                    verify.verify(
-                        types.SimpleNamespace(prog='kitchen.sh'), [store, '001']
-                    )
-                self.assertIn(
-                    f'kitchen.sh verify {store} --cancel', str(refused.exception)
-                )
-                self.assertNotIn('--wait', str(refused.exception))
-
-
-class StampOrCloseTests(unittest.TestCase):
-    """verify.stamp_or_close: a packet that cannot take the start refuses the start, whatever the close of its verifier does."""
-
-    def refuse(self, close, dropped=True):
-        from kitchen_core import verify
-        from kitchen_core import verify_state as vs
-        from pstack_core.errors import VerifierStartFailed
-
-        v = types.SimpleNamespace(
-            ctx=None,
-            store='/s',
-            name='n',
-            kind='claude',
-            verdict='/s/verdicts/001-x-v1.md',
-            packet='/s/verdicts/001-x-v1-packet.md',
-        )
-        err = io.StringIO()
-        with (
-            mock.patch.object(verify, 'stamp_started', side_effect=ValueError('no')),
-            mock.patch.object(vs, 'run_close', side_effect=close),
-            mock.patch.object(vs, 'drop_verifying') as drop,
-            mock.patch.object(vs, 'set_outcome') as outcome,
-            contextlib.redirect_stderr(err),
-            self.assertRaises(VerifierStartFailed) as refused,
-        ):
-            verify.stamp_or_close(v, 'p1', 1)
-        if dropped:
-            drop.assert_called_once_with('/s', v.verdict)
-        else:
-            drop.assert_not_called()
-        outcome.assert_called_once_with(v.packet, 'start-failed')
-        return str(refused.exception), err.getvalue(), refused.exception.__cause__
-
-    def test_a_close_that_works_refuses_the_start_with_nothing_else_said(self):
-        message, said, cause = self.refuse(lambda *a: None)
-        self.assertIn('the verification start is not recorded (no)', message)
-        self.assertEqual(said, '')
-        self.assertIsInstance(cause, ValueError)
-
-    def test_a_close_that_raises_keeps_the_open_verification_and_says_it_is_not_closed(
-        self,
-    ):
-        from pstack_core.errors import ToolFailed
-
-        for error in (RuntimeError('pane gone'), ToolFailed(1)):
-            with self.subTest(type(error).__name__):
-
-                def broken(*a, error=error):
-                    raise error
-
-                message, said, cause = self.refuse(broken, dropped=False)
-                self.assertIn(
-                    'the verification start is not recorded (no); verifier not closed (see stderr)',
-                    message,
-                )
-                self.assertNotIn('verifier closed', message)
-                self.assertIn('closing the verifier failed (', said)
-                self.assertIn('kitchen.sh verify /s --cancel', said)
-                self.assertIsInstance(cause, ValueError)
-
-    def test_a_close_that_works_says_the_verifier_closed(self):
-        message, _, _ = self.refuse(lambda *a: None)
-        self.assertIn('; verifier closed, no packet sent', message)
-
-    def test_a_set_outcome_that_raises_does_not_replace_the_refusal(self):
-        from kitchen_core import verify
-        from kitchen_core import verify_state as vs
-        from pstack_core.errors import VerifierStartFailed
-
-        v = types.SimpleNamespace(
-            ctx=None,
-            store='/s',
-            name='n',
-            kind='claude',
-            verdict='/s/verdicts/001-x-v1.md',
-            packet='/s/verdicts/001-x-v1-packet.md',
-        )
-        err = io.StringIO()
-        with (
-            mock.patch.object(verify, 'stamp_started', side_effect=ValueError('no')),
-            mock.patch.object(vs, 'run_close'),
-            mock.patch.object(vs, 'drop_verifying'),
-            mock.patch.object(vs, 'set_outcome', side_effect=OSError('disk full')),
-            contextlib.redirect_stderr(err),
-            self.assertRaises(VerifierStartFailed) as refused,
-        ):
-            verify.stamp_or_close(v, 'p1', 1)
-        self.assertIn('verifier closed, no packet sent', str(refused.exception))
-        self.assertIn(
-            'recording the start failure failed (OSError: disk full)', err.getvalue()
-        )
-
-    def test_cancel_clears_a_verification_whose_packet_outcome_is_start_failed(self):
-        from kitchen_core import verify_state as vs
-
-        with tempfile.TemporaryDirectory() as d:
-            store = os.path.join(d, 'store')
-            os.makedirs(f'{store}/verdicts')
-            verdict = f'{store}/verdicts/001-x-v1.md'
-            packet = f'{store}/verdicts/001-x-v1-packet.md'
-            Path(packet).write_text('# V\n\nverifier-outcome: start-failed\n')
-            Path(f'{store}/pair.json').write_text(
-                json.dumps(
-                    {
-                        'verifying': {
-                            'verdict': verdict,
-                            'packet': packet,
-                            'units': '001',
-                            'brief': 'b',
-                        },
-                        'verifier': {'name': 'n', 'kind': 'claude', 'pane_id': 'p1'},
-                    }
-                )
-            )
-            ctx = types.SimpleNamespace(prog='kitchen.sh')
-            with (
-                mock.patch.object(vs, 'run_close', return_value=True),
-                mock.patch.object(vs, 'still_my_claim'),
-                mock.patch.object(vs, 'mux'),
-                mock.patch.object(vs, 'event'),
-                contextlib.redirect_stdout(io.StringIO()) as out,
-            ):
-                vs.verify_cancel(ctx, store)
-            self.assertEqual(out.getvalue(), 'cancelled: 001\n')
-            self.assertNotIn(
-                'verifying', json.loads(Path(f'{store}/pair.json').read_text())
-            )
-            self.assertIn('verifier-outcome: cancelled', Path(packet).read_text())
-
-
-class StampStartedTests(unittest.TestCase):
-    """verify_packet.stamp_started: the kitchen's own start line in a packet's header."""
-
-    def stamp(self, text, epoch='1700000000'):
-        from kitchen_core import verify_packet
-
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, 'p-packet.md')
-            Path(path).write_text(text)
-            try:
-                verify_packet.stamp_started(path, epoch)
-                error = ''
-            except ValueError as e:
-                error = str(e)
-            return Path(path).read_text(), error
-
-    def test_it_stamps_the_header_after_the_outcome_and_replaces_an_earlier_stamp(
-        self,
-    ):
-        body = '# V\n\nverifier-outcome: prepared\nstarted: 1\n\n## Prove\n\nstarted: not a header\n'
-        text, error = self.stamp(body)
-        self.assertEqual(
-            text,
-            '# V\n\nverifier-outcome: prepared\nstarted: 1700000000\n\n## Prove\n\nstarted: not a header\n',
-        )
-        self.assertEqual(error, '')
-
-    def test_it_raises_and_leaves_the_packet_when_it_cannot_stamp(self):
-        for body, epoch, why in (
-            ('# V\n\nno outcome\n', '5', 'no verifier-outcome line'),
-            ('# V\n\nverifier-outcome: prepared\n', '', 'no start recorded'),
-        ):
-            with self.subTest(why):
-                text, error = self.stamp(body, epoch)
-                self.assertEqual(text, body)
-                self.assertIn(why, error)
-
-
 class VerdictLedgerTests(unittest.TestCase):
     """kitchen_core.verdict_ledger: the append-only record of the order of verdicts."""
 
@@ -7700,118 +7400,12 @@ esac
         base = self.git('rev-parse', 'HEAD~1')
         out = self.run_sh('verify', str(self.store), '001')
         self.assertIn('status: clean (gates only', out)
-        verdict = self.store / 'verdicts/001-docs-v1.md'
-        self.assertNotIn('started:', verdict.read_text())
-        self.assertEqual(
-            (self.store / 'verdicts/001-docs-v1-started').read_text(), '1234\n'
-        )
         self.assertNotIn(
             'agent start demo-verifier', (self.fake / 'calls.log').read_text()
         )
         keep = f'refs/pstack/keep/{self.state()["slug"]}/'
         for oid in (base, head):
             self.assertEqual(self.git('rev-parse', f'{keep}{oid}'), oid)
-
-    def test_a_gates_mode_verdict_is_dated_by_its_newest_step_row_not_by_when_it_was_written(
-        self,
-    ):
-        # Each row: (what it shows, gates.tsv row time or None, whether land-check refuses the unit rejected at 100).
-        rows = (
-            ('no step after the reject: still refused', 50, True),
-            ('a step after the reject: covered', 200, False),
-            ('no step rows at all: unordered, still refused', None, True),
-        )
-        for label, row_time, refused in rows:
-            with self.subTest(label):
-                shutil.rmtree(self.store, ignore_errors=True)
-                self.setUp()
-                b = self.brief('001', 'docs', ['docs/**'])
-                self.dispatch(b)
-                self.write('docs/guide.md', f'# Guide {label}\n')
-                head = self.commit('docs')
-                self.done(b, head)
-                (self.store / 'reviews').mkdir(exist_ok=True)
-                (self.store / 'reviews/001-docs.md').write_text('verdict: accept\n')
-                # The reject is made at the root commit: one at the clean verdict's own head would stand whatever the dates.
-                self.ordered_verdict(
-                    '001-docs-v1',
-                    'reject',
-                    '001',
-                    self.git('rev-list', '--max-parents=0', 'HEAD'),
-                    100,
-                )
-                (self.store / 'gates.tsv').write_text(
-                    ''
-                    if row_time is None
-                    else f'{row_time}\t001-docs\t{head[:9]}\tpass\tdocs\n'
-                )
-                self.run_sh('verify', str(self.store), '001')
-                out = self.land_check(2 if refused else 0)
-                self.assertEqual('unverified: unit 001' in out, refused, out)
-
-    def test_a_gates_mode_verdict_is_dated_per_unit_from_passing_rows_in_its_range(
-        self,
-    ):
-        # Each row: (what it shows, gates.tsv rows as (time, unit, commit, state), whether land-check refuses unit 001 rejected at 100).
-        outside = 'f' * 9
-        rows = (
-            (
-                'unit 001 last stepped at 50, unit 002 at 200',
-                [(50, 1, 1, 'pass'), (200, 2, 2, 'pass')],
-                True,
-            ),
-            (
-                'a failing row after the reject does not date the unit',
-                [(50, 1, 1, 'pass'), (200, 1, 1, 'fail'), (300, 2, 2, 'pass')],
-                True,
-            ),
-            (
-                'a passing row for a commit outside the range is not counted',
-                [(50, 1, 1, 'pass'), (200, 1, outside, 'pass'), (300, 2, 2, 'pass')],
-                True,
-            ),
-            (
-                'both units stepped after the reject: covered',
-                [(150, 1, 1, 'pass'), (200, 2, 2, 'pass')],
-                False,
-            ),
-            (
-                'a unit with no passing row leaves the verdict unordered',
-                [(150, 1, 1, 'pass'), (200, 2, 2, 'fail')],
-                True,
-            ),
-        )
-        for label, tsv, refused in rows:
-            with self.subTest(label):
-                shutil.rmtree(self.store, ignore_errors=True)
-                self.setUp()
-                heads = []
-                for n in (1, 2):
-                    b = self.brief(f'00{n}', f'docs{n}', ['docs/**'])
-                    self.dispatch(b)
-                    self.write(f'docs/guide{n}.md', f'# Guide {n}\n')
-                    heads.append(self.commit(f'docs{n}'))
-                    self.done(b, heads[-1])
-                    (self.store / 'reviews').mkdir(exist_ok=True)
-                    (self.store / f'reviews/00{n}-docs{n}.md').write_text(
-                        'verdict: accept\n'
-                    )
-                self.ordered_verdict(
-                    '001-docs1-v1',
-                    'reject',
-                    '001',
-                    self.git('rev-list', '--max-parents=0', 'HEAD'),
-                    100,
-                )
-                (self.store / 'gates.tsv').write_text(
-                    ''.join(
-                        f'{t}\t00{u}-docs{u}\t{c if isinstance(c, str) else heads[c - 1][:9]}\t{state}\tdocs\n'
-                        for t, u, c, state in tsv
-                    )
-                )
-                self.run_sh('verify', str(self.store), '001', '002', code=None)
-                out = self.run_sh('land-check', str(self.store), code=None)
-                self.assertEqual('unverified: unit 001' in out, refused, out)
 
     def verify_app_unit(self, mode, code, stall=False):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
@@ -10133,33 +9727,6 @@ esac
         out = self.run_sh('verify', str(self.store), '002', '--every', '0', code=4)
         self.assertIn('master: 2 units verified since your last handoff', out)
 
-    def test_verify_whose_packet_cannot_be_stamped_refuses_and_sends_no_packet(self):
-        b = self.brief('001', 'util', ['src/**', 'tests/**'])
-        self.dispatch(b)
-        self.write('src/util.py', 'X = 12\n')
-        self.write('tests/test_app.py', 'x = 12\n')
-        self.done(b, self.commit('util'))
-        hook = self.fake / 'once/start'
-        hook.parent.mkdir(exist_ok=True)
-        # The outcome line moves out of the packet header, so the stamp cannot find it but the outcome writes still reach it.
-        hook.write_text(
-            f'#!/bin/bash\nfor f in {self.store}/verdicts/*-packet.md; do perl -i -ne \'print unless /^verifier-outcome:/\' "$f"; printf \'\\n## Tail\\nverifier-outcome: running\\n\' >>"$f"; done\n'
-        )
-        hook.chmod(0o755)
-        out = self.run_sh('verify', str(self.store), '001', code=5)
-        self.assertIn(
-            'the verification start is not recorded (no verifier-outcome line)', out
-        )
-        self.assertIn('verifier closed, no packet sent', out)
-        self.assertNotIn('verifying', self.state())
-        (packet,) = (self.store / 'verdicts').glob('*-packet.md')
-        self.assertIn('verifier-outcome: start-failed', packet.read_text())
-        self.assertNotIn('verifier-outcome: running', packet.read_text())
-        calls = (self.fake / 'calls.log').read_text()
-        self.assertNotIn('VERIFY', calls)
-        self.assertIn('agent prompt demo-verifier /quit', calls)
-        self.assertIn('pane close p2', calls)
-
     def run_sh_unit_clean(self, n):
         b = self.brief(n, 'first', ['src/**', 'tests/**'])
         self.dispatch(b)
@@ -10303,6 +9870,28 @@ esac
         self.written_verdict(open_, 'reject', units='001 002', findings='1. x')
         self.run_sh('verify', str(self.store), '001', '002', '--every', '0', code=2)
         self.assertEqual(self.ledger_rows(), [('001', 'reject'), ('002', 'reject')])
+
+    def test_verdict_ledger_does_not_record_a_verdict_that_has_rows(self):
+        open_ = self.open_slow_verification()
+        self.written_verdict(open_, 'clean')
+        (self.store / 'verdicts.tsv').write_text(
+            f'at\tunit\tverdict\tstatus\thead\n1\t001\t{open_["verdict"]}\tclean\tabc1234\n'
+        )
+        self.run_sh('verify', str(self.store), '--wait', '--every', '0', code=0)
+        self.assertEqual(self.ledger_rows(), [('001', 'clean')])
+        self.assertNotIn('verifying', self.state())
+
+    def test_verdict_ledger_fails_a_verify_wait_when_the_append_fails_and_keeps_the_verification(
+        self,
+    ):
+        open_ = self.open_slow_verification()
+        self.written_verdict(open_, 'clean')
+        # A directory where the file belongs: the append cannot open it.
+        (self.store / 'verdicts.tsv').mkdir()
+        out = self.run_sh('verify', str(self.store), '--wait', '--every', '0', code=1)
+        self.assertIn('verdicts.tsv failed', out)
+        self.assertIn('the verification stays open', out)
+        self.assertEqual(self.state()['verifying']['verdict'], open_['verdict'])
 
     def test_verdict_ledger_records_a_malformed_verdict_invalid(self):
         open_ = self.open_slow_verification()
@@ -14017,417 +13606,146 @@ esac
         self.assertNotIn('unverified: unit 001', out)
         self.assertIn('land-check: pass', out)
 
-    def ordered_verdict(self, name, status, units, tip, started, malformed=False):
-        """An own verdict over init..tip whose packet says the verification started at `started` (no packet when None); `malformed` leaves out its
-        Evidence. Returns the verdict's path."""
-        init = self.git('rev-list', '--max-parents=0', 'HEAD')
-        path = self.write_own_verdict(name, init, tip, status=status, units=units)
-        if malformed:
-            path.write_text(f'# Verdict\n\nstatus: {status}\nunits: {units}\n')
-        if started is not None:
-            (self.store / f'verdicts/{name}-packet.md').write_text(
-                f'# Verify {units}\n\nstarted: {started}\nverifier-outcome: clean\n'
-            )
-        return path
+    def ledger_world(self, verdicts):
+        """Own verdicts written in the order given as (name, file status, units, ledger status or None for no row), each with its ledger row appended
+        in that order; clean ones prove the stack tip. Returns the verdict paths by name."""
+        from kitchen_core import verdict_ledger
 
-    def test_a_newer_reject_of_a_unit_voids_its_older_clean_verdict_in_land_check(
-        self,
-    ):
-        # Each row: (what it shows, verdicts as (status, units, started, malformed) in file order, the units land-check refuses).
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        tip = self.git('rev-parse', 'HEAD')
+        paths = {}
+        for name, status, units, row in verdicts:
+            paths[name] = self.write_own_verdict(name, init, tip, status, units)
+            if row:
+                verdict_ledger.append(
+                    str(self.store), str(paths[name]), units.split(), row, tip
+                )
+        return paths
+
+    def test_verdict_ledger_orders_the_verdicts_land_check_reads(self):
+        # Each row: (what it shows, verdicts as (name, file status, units, ledger status), the units land-check refuses, whether it notes a verdict
+        # that is not in the ledger).
         rows = (
             (
-                'a reject after a clean',
-                [('clean', '001', 1, 0), ('reject', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'a clean after a reject',
-                [('reject', '001', 1, 0), ('clean', '001', 2, 0)],
-                [],
-            ),
-            (
-                'a tie: the reject wins',
-                [('clean', '001', 5, 0), ('reject', '001', 5, 0)],
-                ['001'],
-            ),
-            (
-                'a batch reject voids each unit it names, a clean naming both covers both',
+                'clean then reject: refused',
                 [
-                    ('clean', '001 002', 1, 0),
-                    ('reject', '001 002', 2, 0),
-                    ('clean', '001 002', 3, 0),
+                    ('001-u1-v1', 'clean', '001', 'clean'),
+                    ('001-u1-v2', 'reject', '001', 'reject'),
+                ],
+                ['001'],
+                False,
+            ),
+            (
+                'reject then clean: covered',
+                [
+                    ('001-u1-v1', 'reject', '001', 'reject'),
+                    ('001-u1-v2', 'clean', '001', 'clean'),
                 ],
                 [],
+                False,
             ),
             (
-                'a clean naming one unit of a rejected batch leaves the other refused',
+                'clean then invalid: refused',
                 [
-                    ('clean', '001 002', 1, 0),
-                    ('reject', '001 002', 2, 0),
-                    ('clean', '001', 3, 0),
+                    ('001-u1-v1', 'clean', '001', 'clean'),
+                    ('001-u1-v2', 'Rejected', '001', 'invalid'),
+                ],
+                ['001'],
+                False,
+            ),
+            (
+                'clean then inconclusive: covered',
+                [
+                    ('001-u1-v1', 'clean', '001', 'clean'),
+                    ('001-u1-v2', 'inconclusive', '001', 'inconclusive'),
+                ],
+                [],
+                False,
+            ),
+            (
+                'a reject of a batch, then a fix verified for one unit: that unit covered, the other refused',
+                [
+                    ('001-u1-v1', 'clean', '001 002', 'clean'),
+                    ('001-u1-v2', 'reject', '001 002', 'reject'),
+                    ('001-u1-v3', 'clean', '001', 'clean'),
                 ],
                 ['002'],
+                False,
             ),
             (
-                'an unordered reject is older than an ordered clean',
-                [('reject', '001', None, 0), ('clean', '001', 1, 0)],
-                [],
-            ),
-            (
-                'an unordered clean is older than an ordered reject',
-                [('clean', '001', None, 0), ('reject', '001', 1, 0)],
-                ['001'],
-            ),
-            (
-                'neither started, same prefix: the later version decides (reject v2 over clean v1)',
-                [('clean', '001', None, 0), ('reject', '001', None, 0)],
-                ['001'],
-            ),
-            (
-                'an unstarted reject, then a clean re-verify, also unstarted',
-                [('reject', '001', None, 0), ('clean', '001', None, 0)],
-                [],
-            ),
-            (
-                'an unstarted reject voids no started clean',
-                [('clean', '001', 1, 0), ('reject', '001', None, 0)],
-                [],
-            ),
-            (
-                'an inconclusive verdict voids nothing',
-                [('clean', '001', 1, 0), ('inconclusive', '001', 2, 0)],
-                [],
-            ),
-            (
-                'a reject status with a trailing space still voids',
-                [('clean', '001', 1, 0), ('reject ', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'a reject status with a carriage return still voids',
-                [('clean', '001', 1, 0), ('reject\r', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'a capitalised Reject still voids',
-                [('clean', '001', 1, 0), ('Reject', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'an upper-case REJECT still voids',
-                [('clean', '001', 1, 0), ('REJECT', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'a reject status with trailing words still voids',
-                [('clean', '001', 1, 0), ('reject - tests fail', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'rejected still voids',
-                [('clean', '001', 1, 0), ('rejected', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'reject with a colon still voids',
-                [('clean', '001', 1, 0), ('reject: tests fail', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'reject with a full stop still voids',
-                [('clean', '001', 1, 0), ('reject.', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'rejected-ish voids: the word boundary follows rejected',
-                [('clean', '001', 1, 0), ('rejected-ish', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'a status that only starts with the letters reject voids nothing',
-                [('clean', '001', 1, 0), ('rejection', '001', 2, 0)],
-                [],
-            ),
-            (
-                'a reject file written with CRLF throughout still voids',
-                [('clean', '001', 1, 0), ('reject-crlf', '001', 2, 0)],
-                ['001'],
-            ),
-            (
-                'a verifier clean at the reject head that started later covers (batch reject, one unit re-verified)',
-                [('reject-same', '001', 100, 0), ('clean', '001', 200, 0)],
-                [],
-            ),
-            (
-                'a verifier clean at the reject head that started earlier is refused',
-                [('reject-same', '001', 200, 0), ('clean', '001', 100, 0)],
-                ['001'],
-            ),
-            (
-                'a gates-mode clean at the reject head stands refused whatever the dates',
-                [('reject-same', '001', 1, 0), ('clean', '001', 'sidecar', 0)],
-                ['001'],
-            ),
-            (
-                'a clean at another head than the reject covers when it is later',
-                [('reject', '001', 100, 0), ('clean', '001', 200, 0)],
-                [],
-            ),
-            (
-                'a malformed reject still voids',
-                [('clean', '001', 1, 0), ('reject', '001', 2, 1)],
-                ['001'],
-            ),
-            (
-                'a started: line in a verifier-written verdict orders nothing',
-                [('reject', '001', 1, 0), ('clean', '001', 'own', 0)],
-                ['001'],
-            ),
-            (
-                'a sidecar beside a verifier verdict whose packet lacks started: orders nothing',
-                [('reject', '001', 1, 0), ('clean', '001', 'packet-sidecar', 0)],
-                ['001'],
-            ),
-            (
-                'a started: line in the packet body (after its header) orders nothing',
-                [('reject', '001', 1, 0), ('clean', '001', 'packet-body', 0)],
-                ['001'],
-            ),
-            (
-                'a gates-mode verdict (no packet) is ordered by its sidecar',
-                [('reject', '001', 1, 0), ('clean', '001', 'sidecar', 0)],
-                [],
-            ),
-            (
-                'a tie with the reject filed first: the reject still wins',
-                [('reject', '001', 5, 0), ('clean', '001', 5, 0)],
-                ['001'],
-            ),
-            (
-                'an older reject filed after a newer clean leaves the clean standing',
-                [('clean', '001', 2, 0), ('reject', '001', 1, 0)],
-                [],
-            ),
-            (
-                'of two rejects the later start decides, not the later file',
+                'a reject with no row after a recorded clean: covered, and noted',
                 [
-                    ('clean', '001', 2, 0),
-                    ('reject', '001', 3, 0),
-                    ('reject', '001', 1, 0),
-                ],
-                ['001'],
-            ),
-            (
-                'of two rejects the started one decides over a later unstarted one',
-                [
-                    ('clean', '001', 2, 0),
-                    ('reject', '001', 3, 0),
-                    ('reject', '001', None, 0),
-                ],
-                ['001'],
-            ),
-            (
-                'a void reject (its verification was cancelled) after a clean voids nothing',
-                [('clean', '001', 1, 0), ('reject-void', '001', 2, 0)],
-                [],
-            ),
-            (
-                'an older clean covers when the newest clean is stale and no reject is newer (M4)',
-                [
-                    ('reject', '001', 1, 0),
-                    ('clean', '001', 2, 0),
-                    ('stale', '001', 3, 0),
+                    ('001-u1-v1', 'clean', '001', 'clean'),
+                    ('001-u1-v2', 'reject', '001', None),
                 ],
                 [],
-            ),
-        )
-        heads = self.units_with_reviews(2)
-        init = self.git('rev-list', '--max-parents=0', 'HEAD')
-        for label, verdicts, refused in rows:
-            with self.subTest(label):
-                shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
-                # Unit 002 always has an older clean verdict of its own, which only a reject naming it voids.
-                self.ordered_verdict('002-u2-v1', 'clean', '002', heads[1], 0)
-                for k, (status, units, started, malformed) in enumerate(verdicts, 1):
-                    stale = status == 'stale'
-                    void = status == 'reject-void'
-                    crlf = status == 'reject-crlf'
-                    same = status == 'reject-same'
-                    # A reject is made at the unit's own head unless the row says it shares the clean verdict's head.
-                    own_head = status.startswith('reject') and not same
-                    path = self.ordered_verdict(
-                        f'001-u1-v{k}',
-                        'clean'
-                        if stale
-                        else 'reject'
-                        if void or crlf or same
-                        else status,
-                        units,
-                        init if stale else heads[0] if own_head else heads[1],
-                        None
-                        if started
-                        in ('own', 'sidecar', 'packet-sidecar', 'packet-body')
-                        else started,
-                        bool(malformed),
-                    )
-                    if crlf:
-                        path.write_bytes(
-                            path.read_text().replace('\n', '\r\n').encode()
-                        )
-                    if void:
-                        packet = self.store / f'verdicts/001-u1-v{k}-packet.md'
-                        packet.write_text(
-                            packet.read_text().replace(
-                                'verifier-outcome: clean', 'verifier-outcome: cancelled'
-                            )
-                        )
-                    if started == 'packet-body':
-                        (self.store / f'verdicts/001-u1-v{k}-packet.md').write_text(
-                            f'# Verify {units}\n\nverifier-outcome: clean\n\n## Brief\n\nstarted: 9\n'
-                        )
-                    if started == 'packet-sidecar':
-                        # A packet without `started:` and a sidecar the verifier could have written.
-                        (self.store / f'verdicts/001-u1-v{k}-packet.md').write_text(
-                            f'# Verify {units}\n\nverifier-outcome: clean\n'
-                        )
-                    if started in ('sidecar', 'packet-sidecar'):
-                        (self.store / f'verdicts/001-u1-v{k}-started').write_text('9\n')
-                    if started == 'own':
-                        # The verifier wrote its own start into its verdict; the packet has none.
-                        path.write_text(
-                            path.read_text().replace(
-                                '\n## Evidence', 'started: 9\n\n## Evidence', 1
-                            )
-                        )
-                out = self.land_check(2 if refused else 0)
-                for seq in ('001', '002'):
-                    self.assertEqual(
-                        f'unverified: unit {seq}' in out, seq in refused, (label, out)
-                    )
-
-    def test_unstarted_verdicts_are_ordered_by_version_within_one_prefix_and_fail_closed_across_prefixes(
-        self,
-    ):
-        (head,) = self.units_with_reviews(1)
-        # Each row: (what it shows, (file name, status, started) in order, whether land-check refuses unit 001, whether it prints the passed-over note).
-        rows = (
-            (
-                'reject v1, clean v2',
-                [('001-u1-v1', 'reject', None), ('001-u1-v2', 'clean', None)],
-                False,
                 True,
             ),
             (
-                'clean v1, reject v2',
-                [('001-u1-v1', 'clean', None), ('001-u1-v2', 'reject', None)],
-                True,
+                'a clean with no row after a recorded reject: refused',
+                [
+                    ('001-u1-v1', 'reject', '001', 'reject'),
+                    ('001-u1-v2', 'clean', '001', None),
+                ],
+                ['001'],
                 False,
             ),
             (
-                'versions compare as numbers',
-                [('001-u1-v2', 'reject', None), ('001-u1-v10', 'clean', None)],
-                False,
-                True,
-            ),
-            (
-                'different prefixes: the reject wins',
-                [('001-u1-v2', 'clean', None), ('001-other-v1', 'reject', None)],
-                True,
-                False,
-            ),
-            (
-                'reject started, clean unstarted',
-                [('001-u1-v1', 'clean', None), ('001-u1-v2', 'reject', 3)],
-                True,
-                False,
-            ),
-            (
-                'reject unstarted, clean started',
-                [('001-u1-v1', 'reject', None), ('001-u1-v2', 'clean', 3)],
-                False,
+                'no ledger at all: a reject voids nothing, and is noted',
+                [
+                    ('001-u1-v1', 'clean', '001', None),
+                    ('001-u1-v2', 'reject', '001', None),
+                ],
+                [],
                 True,
             ),
         )
         for label, verdicts, refused, noted in rows:
             with self.subTest(label):
-                shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
-                init = self.git('rev-list', '--max-parents=0', 'HEAD')
-                for name, status, started in verdicts:
-                    # A reject at the clean verdict's own head stands whatever the dates, so the reject is made at the root commit.
-                    tip = init if status == 'reject' else head
-                    self.ordered_verdict(name, status, '001', tip, started)
-                out = self.land_check(2 if refused else 0)
-                self.assertEqual('unverified: unit 001' in out, refused, out)
-                self.assertEqual('has no start and was passed over' in out, noted, out)
-
-    def test_a_clean_verdict_is_checked_against_every_unstarted_reject_of_its_unit(
-        self,
-    ):
-        heads = self.units_with_reviews(2)
-        # Each row: (what it shows, (file name, status, units) in order, whether land-check refuses the unit, the unit).
-        rows = (
-            (
-                'v10 stands over clean v9 though v2 does not',
-                [
-                    ('001-u1-v2', 'reject', '001'),
-                    ('001-u1-v10', 'reject', '001'),
-                    ('001-u1-v9', 'clean', '001'),
-                ],
-                True,
-                '001',
-            ),
-            (
-                'a clean v11 is newer than rejects v2 and v10',
-                [
-                    ('001-u1-v2', 'reject', '001'),
-                    ('001-u1-v10', 'reject', '001'),
-                    ('001-u1-v11', 'clean', '001'),
-                ],
-                False,
-                '001',
-            ),
-            (
-                'a batch reject under another prefix stands',
-                [
-                    ('001-u1-v1', 'reject', '002'),
-                    ('002-u2-v1', 'reject', '002'),
-                    ('002-u2-v2', 'clean', '002'),
-                ],
-                True,
-                '002',
-            ),
-        )
-        for label, verdicts, refused, unit in rows:
-            with self.subTest(label):
-                shutil.rmtree(self.store / 'verdicts', ignore_errors=True)
-                init = self.git('rev-list', '--max-parents=0', 'HEAD')
-                for name, status, units in verdicts:
-                    # A reject at the clean verdict's own head stands whatever the dates, so the reject is made at the root commit.
-                    tip = init if status == 'reject' else heads[int(unit) - 1]
-                    self.ordered_verdict(name, status, units, tip, None)
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.setUp()
+                self.units_with_reviews(2 if '002' in str(verdicts) else 1)
+                self.ledger_world(verdicts)
                 out = self.run_sh('land-check', str(self.store), code=None)
-                self.assertEqual(f'unverified: unit {unit}' in out, refused, out)
-                if not refused:
-                    self.assertIn('001-u1-v10.md has no start', out)
-                    self.assertIn('001-u1-v2.md has no start', out)
+                for seq in ('001', '002'):
+                    if (
+                        seq == '002'
+                        and '002' not in refused
+                        and '002' not in str(verdicts)
+                    ):
+                        continue
+                    self.assertEqual(
+                        f'unverified: unit {seq}' in out, seq in refused, (label, out)
+                    )
+                self.assertEqual(
+                    'is not in the ledger and voids nothing' in out, noted, (label, out)
+                )
 
-    def test_a_standing_reject_newer_than_a_landing_verdict_blocks_its_range_cover(
+    def test_verdict_ledger_blocks_a_landing_cover_only_for_a_reject_after_the_landing_verdict(
         self,
     ):
+        from kitchen_core import verdict_ledger
+
         init = self.git('rev-list', '--max-parents=0', 'HEAD')
         (head,) = self.units_with_reviews(1)
         landing = self.write_landing(1, init, head)
-        (self.store / 'verdicts/landing-v1-packet.md').write_text(
-            '# Verify landing\n\nstarted: 5\nverifier-outcome: clean\n'
-        )
-        for label, started, refused in (
-            ('a reject started after the landing verdict', 6, True),
-            ('a tie: the reject wins', 5, True),
-            ('a reject older than the landing verdict', 4, False),
+        reject = self.write_own_verdict('001-u1-v1', init, head, 'reject', '001')
+        store = str(self.store)
+        for label, order, refused in (
+            ('a reject row after the landing row', ('landing', 'reject'), True),
+            ('a reject row before the landing row', ('reject', 'landing'), False),
         ):
             with self.subTest(label):
-                # Made at the root commit: a reject at the landing verdict's own head would stand whatever the dates.
-                self.ordered_verdict('001-u1-v1', 'reject', '001', init, started)
+                (self.store / 'verdicts.tsv').unlink(missing_ok=True)
+                for which in order:
+                    if which == 'landing':
+                        verdict_ledger.append(
+                            store, str(landing), ['landing'], 'clean', head
+                        )
+                    else:
+                        verdict_ledger.append(
+                            store, str(reject), ['001'], 'reject', head
+                        )
                 out = self.land_check(2 if refused else 0)
                 self.assertEqual('unverified: unit 001' in out, refused, out)
                 if refused:
@@ -14443,13 +13761,27 @@ esac
 
     def test_a_standing_reject_is_named_with_its_revise_command(self):
         (head,) = self.units_with_reviews(1)
-        self.ordered_verdict('001-u1-v1', 'clean', '001', head, 1)
-        reject = self.ordered_verdict('001-u1-v2', 'reject', '001', head, 2)
+        paths = self.ledger_world(
+            [
+                ('001-u1-v1', 'clean', '001', 'clean'),
+                ('001-u1-v2', 'reject', '001', 'reject'),
+            ]
+        )
+        reject = paths['001-u1-v2']
         out = self.land_check(2)
         self.assertIn(
             f'unverified: unit 001: its newest verdict {reject} rejects it (kitchen.sh revise {self.store} {reject})',
             out,
         )
+
+    def test_verdict_ledger_makes_land_check_refuse_a_torn_row_naming_its_line(self):
+        self.units_with_reviews(1)
+        (self.store / 'verdicts.tsv').write_text(
+            'at\tunit\tverdict\tstatus\thead\n1\t001\tv\treject\n'
+        )
+        out = self.land_check(2)
+        self.assertIn('ledger: ', out)
+        self.assertIn('line 2 has 4 fields, not 5', out)
 
     def test_a_unit_rebased_onto_a_moved_trunk_is_covered_by_its_own_clean_verdict(
         self,
@@ -14474,9 +13806,6 @@ esac
         self.write_own_verdict(f'{fix.stem}-v1', init, head, units=fix.name[:3])
         self.assertIn('covered: unit 001 by its verified fix', self.land_check(0))
         landing = self.write_landing(1, init, head)
-        (self.store / 'verdicts/landing-v1-packet.md').write_text(
-            '# Verify landing\n\nstarted: 5\nverifier-outcome: clean\n'
-        )
         out = self.land_check(0)
         self.assertIn(
             f'covered: unit 001 by the clean landing verdict {landing}\n', out
@@ -18858,12 +18187,7 @@ class SubagentKitchenTests(KitchenScriptTests):
         self.assertIn('subagent demo-verifier', out)
         packet = self.store / 'verdicts/001-util-v1-packet.md'
         self.assertIn(f'VERIFY {packet}', out)
-        started = json.loads((self.store / 'pair.json').read_text())['verifying'][
-            'started'
-        ]
-        self.assertRegex(
-            packet.read_text(), rf'(?m)^verifier-outcome: running\nstarted: {started}$'
-        )
+        self.assertRegex(packet.read_text(), r'(?m)^verifier-outcome: running$')
         verdict = self.store / 'verdicts/001-util-v1.md'
         verdict.write_text(
             '# Verdict\n\nstatus: clean\nunits: 001\n\n## Findings\n\n## Evidence\n\n```\n$ true\n```\n'
@@ -26248,11 +25572,12 @@ class ConformanceWorld:
         path = (
             self.store / 'verdicts' / f'{self.name[unit]}-v{self.counter[unit]:03d}.md'
         )
-        # The packet the kitchen writes says when the verification started, one tick per verdict, so the order the code reads is the trace's.
+        # The kitchen records each verdict in the ledger as it reads it, so the order the code reads is the trace's.
         self.write_verdict(path, status, self.seq[unit], span)
         path.with_name(path.stem + '-packet.md').write_text(
-            f'# Verify {self.seq[unit]}\n\nverifier-outcome: {status}\nstarted: {self.tick()}\n'
+            f'# Verify {self.seq[unit]}\n\nverifier-outcome: {status}\n'
         )
+        verdict_ledger.append(str(self.store), str(path), [self.seq[unit]], status, 'h')
         self.newest[unit, status] = path
         return path
 
@@ -26368,8 +25693,9 @@ class ConformanceWorld:
             )
             self.landing[commit].with_name(
                 self.landing[commit].stem + '-packet.md'
-            ).write_text(
-                f'# Verify landing\n\nverifier-outcome: clean\nstarted: {self.tick()}\n'
+            ).write_text('# Verify landing\n\nverifier-outcome: clean\n')
+            verdict_ledger.append(
+                str(self.store), str(self.landing[commit]), ['landing'], 'clean', 'h'
             )
 
     def observe(self, event):

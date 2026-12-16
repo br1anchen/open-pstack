@@ -42,7 +42,6 @@ from pstack_core.store import (
     member,
     peek,
     read,
-    read_flag,
     read_int,
     read_text,
     update,
@@ -296,23 +295,13 @@ class PacketNotSendable(PairError):
 
 
 def unsendable(store, packet):
-    """Whether the open verification's packet must not be sent: its start failed, or it is marked undelivered and carries no `started:` line (a verify
-    that stopped between `record_start` and the stamp). A verifier handed such a packet would write a verdict the order of verdicts cannot place."""
-    from .units import packet_started, started_at
-
-    if start_failed(packet):
-        return True
-    return (
-        read_flag(store, 'verifying.delivered') is False
-        and started_at(packet_started(packet)) is None
-    )
+    """Whether the open verification's packet must not be sent: its start failed."""
+    return start_failed(packet)
 
 
 def unsendable_reason(store, packet):
     """The refusal's words for an `unsendable` packet."""
-    if start_failed(packet):
-        return 'the verification start failed and no packet was sent'
-    return 'the verification has no recorded start and no packet was sent'
+    return 'the verification start failed and no packet was sent'
 
 
 def set_outcome(packet, value):

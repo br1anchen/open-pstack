@@ -393,7 +393,7 @@ class Cover:
         return self.kind == 'holds'
 
 
-def same_head(a, b):
+def heads_match(a, b):
     """Whether two names are one commit by their text: equal, or one the abbreviation of the other (7 or more characters)."""
     return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
 
@@ -401,7 +401,7 @@ def same_head(a, b):
 def report_time(store, brief):
     """The epoch of the first passing `finish` at the unit's report head, or None. `finish` writes a `finish-verify-pass` row (column 5 the brief's `NNN-slug`,
     column 6 the head's first 9 characters; `brief` is its path or that name) when the Verify commands pass at the report's `head:`, and refuses a head older
-    than the last step, so the earliest row whose head is the report's head or its abbreviation (`same_head`) is when the report named this head. A repeat `notify` or a re-sent report
+    than the last step, so the earliest row whose head is the report's head or its abbreviation (`heads_match`) is when the report named this head. A repeat `notify` or a re-sent report
     adds rows later and moves nothing. The verifier proves that head, so a step recorded after this time is one it did not see. None when the report has no
     head, or no row names it (an older run, a report never finished at that head)."""
     name = os.path.basename(brief).removesuffix('.md')
@@ -417,7 +417,7 @@ def report_time(store, brief):
             and cols[3] == 'finish-verify-pass'
             and cols[4] == name
             and cols[5]
-            and same_head(named, cols[5])
+            and heads_match(named, cols[5])
             and cols[1].isdigit()
         ):
             found = int(cols[1]) if found is None else min(found, int(cols[1]))
@@ -452,7 +452,7 @@ def verdict_cover(store, seq, verdict, indexes=None):
     proved = verdict.refs()[1]
     if not proved:
         return Cover('unknown', cause='no range')
-    if all(same_head(h, proved) for h in heads):
+    if all(heads_match(h, proved) for h in heads):
         return Cover('holds')
     root = repo_root(store)
     proved_commit = commit_of(root, proved)
@@ -492,52 +492,18 @@ def void_verdict(path):
     return header_field(packet_of(path), 'verifier-outcome') in CLOSED_WITHOUT_VERDICT
 
 
-def sidecar_start(path):
-    """The start the kitchen wrote beside a verdict it wrote itself (`<verdict>-started`, a gates-mode verdict: it has no packet), '' when none. A
-    verdict's own text is never read for it: the verifier writes that."""
-    try:
-        return read_text(path.removesuffix('.md') + '-started')
-    except OSError:
-        return ''
-
-
-def packet_started(packet):
-    """The `started:` value in the packet's header (the lines before its first `## ` heading, where the kitchen stamps it), '' when there is none: a
-    `started:` line in the body, which carries the brief's and the plans' text, orders nothing."""
-    try:
-        header = read_text(packet).partition('\n## ')[0]
-    except OSError:
-        return ''
-    for line in header.split('\n'):
-        if line.startswith('started:'):
-            return line[len('started:') :].lstrip(' \t\n\r\f\v')
-    return ''
-
-
-def started_at(text):
-    """The epoch a `started:` header holds, or None when it is missing or not a whole number."""
-    word = text.split(None, 1)[0] if text.strip() else ''
-    return int(word) if word.isdigit() else None
-
-
 class Verdict:
     """A verdict file: its status, the units it names, the range it was made over (the packet's, which the kitchen wrote, else the one the verifier
-    copied into the verdict), when its verification started (`started`, from the packet the kitchen wrote, else, for a verdict with no packet file, the sidecar it wrote beside a gates-mode verdict; None when neither
-    exists, and never from the verdict's own text) and whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
+    copied into the verdict) and whether it is a landing verdict. A malformed field is read lazily: `problem` says what is wrong, and nothing else
     looks at it."""
 
-    def __init__(self, path, status, units, range_base, range_head, started=None):
+    def __init__(self, path, status, units, range_base, range_head):
         self.path, self.status, self.units = path, status, units
         self.range_base, self.range_head = range_base, range_head
-        self.started = started
 
     @classmethod
     def parse(cls, path):
         packet = packet_of(path)
-        # A verdict with a packet takes its order from the packet header or has none: the verifier is told the sidecar's path and could write it.
-        started = (
-            packet_started(packet) if os.path.exists(packet) else sidecar_start(path)
-        )
         span = header_field(packet, 'range') or header_field(path, 'range')
         span = re.split(r'[ \t\n\v\f\r]', span, maxsplit=1)[0]
         return cls(
@@ -546,7 +512,6 @@ class Verdict:
             header_field(path, 'units'),
             span.split('..', 1)[0],
             span.rsplit('..', 1)[-1],
-            started_at(started),
         )
 
     @property

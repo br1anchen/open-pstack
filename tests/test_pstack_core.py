@@ -12517,9 +12517,6 @@ class CoreTests(unittest.TestCase):
                     'verdicts/001-x-v1-packet.md': '# Packet\n\nverifier-outcome: running\nstarted: 7\n'
                 },
             ),
-            'an unstamped packet never delivered to an idle verifier': world(
-                '0', verifying={'delivered': False}
-            ),
             'a packet never delivered to a working verifier': world(
                 '0',
                 agents={'v1': 'working claude'},
@@ -12605,10 +12602,6 @@ class CoreTests(unittest.TestCase):
             'a packet never delivered to an idle verifier': (
                 4,
                 'redelivered: the verify that started this verifier stopped before sending its packet; sent it again',
-            ),
-            'an unstamped packet never delivered to an idle verifier': (
-                5,
-                'the verification has no recorded start and no packet was sent; kitchen.sh verify <T>/st --cancel',
             ),
             'a packet never delivered to a working verifier': (
                 4,

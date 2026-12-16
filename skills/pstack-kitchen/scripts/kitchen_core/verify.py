@@ -27,7 +27,6 @@ from pstack_core.errors import (
     Die,
     PairError,
     ToolFailed,
-    VerifierStartFailed,
     translate,
 )
 from pstack_core.panes import require_mux
@@ -70,7 +69,7 @@ from .verify_launch import (
     verifier_identity,
 )
 from .verify_options import parse_options
-from .verify_packet import Packet, stamp_started, write_packet
+from .verify_packet import Packet, write_packet
 from .verify_wait import (
     CLOSED_BY_ANOTHER_CALL,
     Waiter,
@@ -361,7 +360,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         ),
     )
     pane, started = launch_verifier(v)
-    stamp_or_close(v, pane, record_start(v, pane, started))
+    record_start(v, pane, started)
     deliver_packet(v)
     return (
         Waiter(ctx, store, o.every_m, retry=lambda again: verify(ctx, again)).run().rc
@@ -450,36 +449,6 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def stamp_or_close(v, pane, started_at):
-    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier (`close_verifier`: its claim, agent, pane and scratch), drops the open
-    verification only when the close returned, and refuses the start, so no verifier works on a packet the order of verdicts cannot place. A close that fails is said on
-    stderr and keeps `.verifying`, so `kitchen.sh verify <store> --cancel` can finish the cleanup; the refusal then says the verifier was not closed."""
-    try:
-        stamp_started(v.packet, started_at)
-    except ValueError as e:
-        closed = True
-        try:
-            vs.run_close(v.ctx, v.store, v.name, v.kind, pane, v.verdict)
-        except Exception as failure:
-            closed = False
-            warn(
-                f'closing the verifier failed ({type(failure).__name__}: {failure}); its pane or scratch may remain; '
-                f'run kitchen.sh verify {v.store} --cancel to finish the cleanup\n'
-            )
-        if closed:
-            vs.drop_verifying(v.store, v.verdict)
-        try:
-            vs.set_outcome(v.packet, 'start-failed')
-        except Exception as failure:
-            warn(
-                f'recording the start failure failed ({type(failure).__name__}: {failure}); the packet is unstamped, so it is never sent\n'
-            )
-        state = 'verifier closed' if closed else 'verifier not closed (see stderr)'
-        raise VerifierStartFailed(
-            f'the verification start is not recorded ({e}); {state}, no packet sent'
-        ) from e
-
-
 def scratch_path(ctx, store, scratch_id, head):
     """The scratch worktree's path at head; the scratch command's refusal ends verify with its status."""
     try:
@@ -497,7 +466,6 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
         "## Findings\n\nnone\n\n## Evidence\n\nEvery step passed its profiles' fast gates and the policy check:\n\n```\n"
     )
     in_range = commits_in_range(repo_root(store), base, head)
-    newest = {}
     for u in allunits:
         wanted = os.path.basename(brief_or_nothing(ctx, store, u))
         wanted = wanted[:-3] if wanted.endswith('.md') else wanted
@@ -511,20 +479,10 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
                     and fields[2][:9] in in_range
                 ):
                     text += line + '\n'
-                    if fields[0].isdigit():
-                        newest[u] = max(newest.get(u, 0), int(fields[0]))
         except OSError:
             pass
     text += '```\n'
     write_text(verdict, text)
-    # The kitchen's order of verdicts (`Verdict.started`): the oldest of the units' newest passing step rows inside the verified range, the evidence
-    # this verdict rests on, not the time it was written. A verdict with a unit that has no such dated row has no sidecar and stays unordered, which
-    # fails closed. The sidecar is written after the verdict and not atomically: a crash between the two leaves the clean verdict unordered, which
-    # fails closed.
-    if all(u in newest for u in allunits):
-        write_text(
-            verdict.removesuffix('.md') + '-started', f'{min(newest.values())}\n'
-        )
 
 
 def commits_in_range(root, base, head):

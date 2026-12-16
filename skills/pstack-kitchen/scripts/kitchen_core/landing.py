@@ -25,7 +25,7 @@ from pstack_core.store import (
 )
 from pstack_core.variant import commit_of
 
-from . import kpy
+from . import kpy, verdict_ledger
 from .units import (
     Cover,
     RecordedUnit,
@@ -36,7 +36,6 @@ from .units import (
     has_pair,
     inclusion,
     is_ancestor,
-    packet_of,
     patch_id,
     recorded_heads,
     repo_root,
@@ -315,85 +314,10 @@ def accepted_units(store):
         yield review, seq, brief
 
 
-def verdict_series(path):
-    """(prefix, k) of a verdict file named `<NNN>-<slug>-v<k>.md`, or None when its name has no numeric `-v<k>` end."""
-    stem = os.path.basename(path).removesuffix('.md')
-    prefix, sep, number = stem.rpartition('-v')
-    return (prefix, int(number)) if sep and prefix and number.isdigit() else None
-
-
-def same_head(a, b):
-    """Whether two verdicts were made at one commit: their range heads are hex names of 7 or more digits, one a prefix of the other."""
-    x, y = a.range_head.lower(), b.range_head.lower()
-    return (
-        min(len(x), len(y)) >= 7
-        and re.fullmatch(r'[0-9a-f]+', x) is not None
-        and re.fullmatch(r'[0-9a-f]+', y) is not None
-        and (x.startswith(y) or y.startswith(x))
-    )
-
-
-def reject_stands(newest_reject, verdict):
-    """Whether the newest reject naming a unit (a Verdict, or None) is newer than a clean verdict of it. By when each verification started (the packet's
-    `started:`), the reject wins a tie. A reject at the same head as a gates-mode clean verdict (no packet) stands whatever the dates: the gates proof is not a fresh look at the commit the verifier rejected. A reject with no start (written before starts were stamped) is older than a clean verdict that has one; a clean
-    verdict with no start loses to a reject that has one. With neither started, version order decides when both files share one `<NNN>-<slug>-v<k>`
-    prefix (the higher k is newer); under different prefixes the reject stands, which fails closed."""
-    if newest_reject is None:
-        return False
-    if same_head(newest_reject, verdict) and not os.path.exists(
-        packet_of(verdict.path)
-    ):
-        return True
-    if newest_reject.started is not None:
-        return verdict.started is None or newest_reject.started >= verdict.started
-    if verdict.started is not None:
-        return False
-    rejected, cleaned = verdict_series(newest_reject.path), verdict_series(verdict.path)
-    if rejected and cleaned and rejected[0] == cleaned[0]:
-        return rejected[1] > cleaned[1]
-    return True
-
-
-def reject_order(reject):
-    """Sort key of a reject: its start (none first), then its numeric `-v<k>`, then its name."""
-    series = verdict_series(reject.path)
-    return (
-        -1 if reject.started is None else reject.started,
-        series[1] if series else -1,
-        reject.path,
-    )
-
-
-def standing_reject(rejects, verdict):
-    """The newest of the rejects that stand over a clean verdict (`reject_stands`), or None."""
-    standing = [r for r in rejects if reject_stands(r, verdict)]
-    return max(standing, key=reject_order) if standing else None
-
-
-def passed_over_reject_note(store, seq, clean_path):
-    """land-check's note lines, one for each unstarted reject naming the unit that is passed over for the clean verdict that covers it, else ''."""
-    clean, rejects = unit_verdicts(store, seq)
-    covering = [parsed for parsed in clean if parsed.path == clean_path]
-    if not covering:
-        return ''
-    return ''.join(
-        f'land-check: note: unit {seq}: reject {r.path} has no start and was passed over for {clean_path}; read it\n'
-        for r in rejects
-        if r.started is None and not reject_stands(r, covering[0])
-    )
-
-
-def loose_reject(status):
-    """Whether a status line reads as a reject: it starts, case-insensitively and stripped, with `reject` or `rejected` as a whole word (`Reject`,
-    `reject\\r`, `rejected`, `reject: tests fail`, `reject.`, `rejected-ish`); `rejection` is not one. Fail closed."""
-    return re.match(r'reject(ed)?\b', status.strip(), re.IGNORECASE) is not None
-
-
 def unit_verdicts(store, seq):
-    """([clean Verdicts], [reject Verdicts]) of the verdicts whose units: line names the unit, in file order. A reject counts when it is not void
-    and its status reads as a reject (`loose_reject`), malformed or not; an inconclusive verdict counts for nothing. A clean verdict is checked against every reject."""
+    """The well-formed clean verdicts whose units: line names the unit, in file order."""
     pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
-    clean, rejects = [], []
+    clean = []
     for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
         if not os.path.exists(f) or f.endswith('-packet.md'):
             continue
@@ -405,18 +329,37 @@ def unit_verdicts(store, seq):
             parsed = Verdict.parse(f)
             if parsed.status == 'clean' and not parsed.problem:
                 clean.append(parsed)
-            elif loose_reject(parsed.status) and not void_verdict(f):
-                rejects.append(parsed)
-    return clean, rejects
+    return clean
+
+
+def not_in_ledger_notes(store, seq, rows):
+    """land-check's note lines, one for each verdict naming the unit that is not clean, not void and has no ledger row: it voids nothing, and the
+    master reads it."""
+    pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
+    notes = ''
+    for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
+        if f.endswith('-packet.md') or verdict_ledger.has_rows(rows, f):
+            continue
+        try:
+            named = any(pattern.search(line) for line in read_text(f).splitlines())
+        except OSError:
+            continue
+        if not named or void_verdict(f):
+            continue
+        parsed = Verdict.parse(f)
+        if parsed.status != 'clean' or parsed.problem:
+            notes += f'land-check: note: unit {seq}: {f} is not in the ledger and voids nothing; read it\n'
+    return notes
 
 
 def clean_cover(store, seq, indexes=None):
     """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
-    verdicts no reject of the unit stands over (`reject_stands`, checked against every reject); with none that holds, the newest clean one and its
-    stale or unknown Cover; with clean verdicts that a standing reject voided all, ('', Cover('rejected', reject=<the newest reject's path>)); ('',
-    Cover('none')) when no clean verdict names the unit (`unit_verdicts` says which verdicts count)."""
-    clean, rejects = unit_verdicts(store, seq)
-    standing = [parsed for parsed in clean if standing_reject(rejects, parsed) is None]
+    verdicts no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`); with none that holds, the newest clean one and its
+    stale or unknown Cover; with clean verdicts that a later row voided all, ('', Cover('rejected', reject=<the newest voiding row's verdict>)); ('',
+    Cover('none')) when no clean verdict names the unit."""
+    rows = verdict_ledger.load(store)
+    clean = unit_verdicts(store, seq)
+    standing = [p for p in clean if not verdict_ledger.voided_by(rows, seq, p.path)]
     newest = ('', Cover('none'))
     for parsed in reversed(standing):
         cover = verdict_cover(store, seq, parsed, indexes)
@@ -424,8 +367,8 @@ def clean_cover(store, seq, indexes=None):
             return parsed.path, cover
         if not newest[0]:
             newest = (parsed.path, cover)
-    if rejects and clean and not standing:
-        return '', Cover('rejected', reject=max(rejects, key=reject_order).path)
+    if clean and not standing:
+        return '', Cover('rejected', reject=verdict_ledger.voided_by(rows, seq, ''))
     return newest
 
 
@@ -801,6 +744,28 @@ def formal_pass(store, say):
     return problems
 
 
+def unit_cover(store, seq, brief, rows, ranges, landing_verdict, indexes, say):
+    """(the unit's newest clean verdict path, its Cover, what covers it or ''): its own clean verdict, else a clean landing verdict whose range holds
+    it and no reject or invalid ledger row of the unit follows."""
+    verdict_path, cover = clean_cover(store, seq, indexes)
+    covering = verdict_path if cover.holds else ''
+    if covering:
+        note = not_in_ledger_notes(store, seq, rows)
+        if note:
+            say(note)
+    if not covering and ranges:
+        holding = [r for r in ranges if not verdict_ledger.voided_by(rows, seq, r.path)]
+        if holding:
+            covering = landing_range_covering(
+                store, seq, brief, holding, landing_verdict, say
+            )
+        elif cover.kind != 'rejected':
+            cover = Cover(
+                'rejected', reject=verdict_ledger.voided_by(rows, seq, ranges[0].path)
+            )
+    return verdict_path, cover, covering
+
+
 def land_check(store, say=out):
     """Says what it finds line by line and returns the problem lines, none when the stack may land. A unit with no clean verdict of its own is
     covered by the newest clean landing verdict whose range holds it (head contained, or rebased by patch-id with no revert after); the newest landing
@@ -810,6 +775,12 @@ def land_check(store, say=out):
     ok, engine = validated_engine(store)
     if not ok:
         problem = 'kitchen: validate fails (kitchen.py validate shows why)\n'
+        say(problem)
+        return [problem]
+    try:
+        rows = verdict_ledger.load(store)
+    except verdict_ledger.LedgerError as e:
+        problem = f'ledger: {e}\n'
         say(problem)
         return [problem]
     root = ''
@@ -841,26 +812,9 @@ def land_check(store, say=out):
             say(
                 f'warning: unit {seq} touches {security}; {review} has no "security:" line saying how its change was reviewed for security\n'
             )
-        verdict_path, cover = clean_cover(store, seq, indexes)
-        covering = verdict_path if cover.holds else ''
-        if covering:
-            note = passed_over_reject_note(store, seq, covering)
-            if note:
-                say(note)
-        if not covering and ranges:
-            # A landing verdict a standing reject of the unit is newer than covers nothing.
-            rejects = unit_verdicts(store, seq)[1]
-            holding = [
-                r
-                for r in ranges
-                if standing_reject(rejects, Verdict.parse(r.path)) is None
-            ]
-            if holding:
-                covering = landing_range_covering(
-                    store, seq, brief, holding, landing_verdict, say
-                )
-            elif cover.kind != 'rejected':
-                cover = Cover('rejected', reject=max(rejects, key=reject_order).path)
+        verdict_path, cover, covering = unit_cover(
+            store, seq, brief, rows, ranges, landing_verdict, indexes, say
+        )
         if not covering:
             fix = verified_fix(store, seq, fixes, indexes=indexes)
             if fix:
