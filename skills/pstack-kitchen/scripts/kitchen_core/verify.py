@@ -16,7 +16,6 @@ import json
 import os
 import re
 import sys
-import time
 from types import SimpleNamespace
 
 from pstack_core.commands.report import require_pair
