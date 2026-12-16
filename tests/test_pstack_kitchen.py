@@ -14016,6 +14016,63 @@ esac
         self.assertNotIn('unverified: unit 001', out)
         self.assertIn('land-check: pass', out)
 
+    def test_a_verdict_reads_whatever_line_ending_it_has_and_splits_on_newlines_only(
+        self,
+    ):
+        from kitchen_core import landing, units
+
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        # Each row: (what it shows, file text, parsed status, parsed units, units the file names as unit 002).
+        rows = (
+            ('LF clean', 'status: clean\nunits: 001\n', 'clean', '001', False),
+            ('CRLF clean', 'status: clean\r\nunits: 001\r\n', 'clean', '001', False),
+            ('CRLF reject', 'status: reject\r\nunits: 001\r\n', 'reject', '001', False),
+            (
+                'CRLF names 002',
+                'status: clean\r\nunits: 001 002\r\n',
+                'clean',
+                '001 002',
+                True,
+            ),
+            *[
+                (
+                    f'{name} inside a line',
+                    f'status: clean\nunits: 001\nnote{ch}units: 002\n',
+                    'clean',
+                    '001',
+                    False,
+                )
+                for name, ch in (
+                    ('VT', '\x0b'),
+                    ('FF', '\x0c'),
+                    ('NEL', '\x85'),
+                    ('LS', '\u2028'),
+                    ('PS', '\u2029'),
+                )
+            ],
+        )
+        got = []
+        for n, (name, text, *_rest) in enumerate(rows):
+            path = self.store / f'verdicts/{n + 10:03d}-u-v1.md'
+            body = f'# V\n\n{text}range: {init[:9]}..{head[:9]}\n\n## Evidence\n\n```\n$ true\n```\n'
+            if name.startswith('CRLF'):
+                body = body.replace('\r\n', '\n').replace('\n', '\r\n')
+            path.write_text(body, newline='')
+            v = units.Verdict.parse(str(path))
+            names = landing.unit_verdicts(str(self.store), '002')
+            got.append((v.status, v.units, any(x.path == str(path) for x in names)))
+        self.assertEqual(got, [r[2:] for r in rows])
+
+    def test_a_crlf_clean_verdict_covers_its_unit_at_land_check(self):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        (head,) = self.units_with_reviews(1)
+        path = self.write_own_verdict('001-u1-v1', init, head)
+        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+        out = self.land_check(0)
+        self.assertNotIn('unverified: unit 001', out)
+        self.assertIn('land-check: pass', out)
+
     def ledger_world(self, verdicts):
         """Own verdicts written in the order given as (name, file status, units, ledger status or None for no row[, 'init' for one that proves only the
         root commit]), each with its ledger row appended in that order; the others prove the stack tip. Returns the verdict paths by name."""

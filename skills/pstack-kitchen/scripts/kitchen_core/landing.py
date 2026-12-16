@@ -322,7 +322,7 @@ def unit_verdicts(store, seq):
         if not os.path.exists(f) or f.endswith('-packet.md'):
             continue
         try:
-            named = any(pattern.search(line) for line in read_text(f).splitlines())
+            named = any(pattern.search(line) for line in unit_lines(f))
         except OSError:
             named = False
         if named:
@@ -330,6 +330,11 @@ def unit_verdicts(store, seq):
             if parsed.status == 'clean' and not parsed.problem:
                 clean.append(parsed)
     return clean
+
+
+def unit_lines(path):
+    """The lines of a verdict file, split on \\n alone with a trailing \\r dropped, so a \\x0b, \\x0c or \\x85 inside a line never starts one."""
+    return [line.rstrip('\r') for line in read_text(path).split('\n')]
 
 
 def not_in_ledger_notes(store, seq, rows):
@@ -341,7 +346,7 @@ def not_in_ledger_notes(store, seq, rows):
         if f.endswith('-packet.md') or verdict_ledger.has_rows(rows, store, f):
             continue
         try:
-            named = any(pattern.search(line) for line in read_text(f).splitlines())
+            named = any(pattern.search(line) for line in unit_lines(f))
         except OSError:
             continue
         if not named or void_verdict(f):
