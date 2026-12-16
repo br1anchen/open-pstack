@@ -342,17 +342,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         ),
     )
     pane, started = launch_verifier(v)
-    started_at = record_start(v, pane, started)
-    try:
-        stamp_started(packet, started_at)
-    except ValueError as e:
-        mux.get().pane_close(pane)
-        vs.remove_scratch(ctx, store, scratch_id)
-        vs.drop_verifying(store, v.verdict)
-        vs.set_outcome(packet, 'start-failed')
-        raise VerifierStartFailed(
-            f'the verification start is not recorded ({e}); verifier closed, no packet sent'
-        ) from e
+    stamp_or_close(v, pane, record_start(v, pane, started))
     deliver_packet(v)
     return (
         Waiter(ctx, store, o.every_m, retry=lambda again: verify(ctx, again)).run().rc
@@ -422,6 +412,21 @@ def verify(ctx, args):
 
 def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def stamp_or_close(v, pane, started_at):
+    """Stamps the verification's start into its packet; a packet that cannot take it closes the verifier, drops the open verification and refuses
+    the start, so no verifier works on a packet the order of verdicts cannot place."""
+    try:
+        stamp_started(v.packet, started_at)
+    except ValueError as e:
+        mux.get().pane_close(pane)
+        vs.remove_scratch(v.ctx, v.store, v.scratch_id)
+        vs.drop_verifying(v.store, v.verdict)
+        vs.set_outcome(v.packet, 'start-failed')
+        raise VerifierStartFailed(
+            f'the verification start is not recorded ({e}); verifier closed, no packet sent'
+        ) from e
 
 
 def scratch_path(ctx, store, scratch_id, head):
