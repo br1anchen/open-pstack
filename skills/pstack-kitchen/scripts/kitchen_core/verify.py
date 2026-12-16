@@ -266,21 +266,17 @@ def record_landing_parent(store, o, c):
         update(store, record)
 
 
-def refuse_after_reject(store, units, head):
-    """A gates verdict is the step gates passing again, not a fresh look at the commit a verifier rejected: it is refused (exit 5) while a unit's
-    newest ledger row is a reject or invalid at this head."""
+def refuse_after_reject(store, units):
+    """A gates verdict is the step gates passing again, never a new look at what a verifier rejected: it is refused (exit 5) while any unit's newest
+    ledger row, covered units included, is a reject or invalid, whatever its head. The fix goes to a verifier with `--covers`."""
     rows = verdict_ledger.load(store)
     for unit in units:
         newest = verdict_ledger.newest_for(rows, unit)
-        if (
-            newest
-            and newest.status in verdict_ledger.VOIDING
-            and verdict_ledger.at_head(newest, head)
-        ):
+        if newest and newest.status in verdict_ledger.VOIDING:
             raise ToolFailed(
                 5,
-                f'verify: unit {unit} was {newest.status} at {head[:9]} by {verdict_ledger.full(store, newest.verdict)}; a gates verdict cannot clear it: '
-                f'kitchen.sh revise {store} {verdict_ledger.full(store, newest.verdict)}, then verify the fix at a new head',
+                f'verify: unit {unit} was {newest.status} at {newest.head[:9]} by {verdict_ledger.full(store, newest.verdict)}; a gates verdict cannot clear it: '
+                f'kitchen.sh revise {store} {verdict_ledger.full(store, newest.verdict)}, then verify the fix with a verifier (--covers {unit})',
             )
 
 
@@ -290,7 +286,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     data = c.data
     last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
     if c.mode == 'gates':
-        refuse_after_reject(store, allunits, c.head)
+        refuse_after_reject(store, allunits)
         pin_evidence(
             SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits)
         )

@@ -19,8 +19,9 @@ The detail behind step 8 of [master.md](master.md).
    nothing until `verify --wait` records it. A row with the wrong number of
    fields makes land-check refuse, naming its line.
    A gates-mode `verify` is refused (exit 5, naming the reject and `revise`)
-   while a unit's newest row is a `reject` or `invalid` at the same head: the
-   gates passing again is not a new look at the commit that was rejected.
+   while any unit's newest row is a `reject` or `invalid`, at whatever head:
+   the gates passing again is not a new look at what was rejected, so the fix
+   goes to a verifier with `--covers`.
    A reject names every unit of its batch, so each needs that clean verdict or
    a fix. An inconclusive verdict voids nothing.
    A clean verdict covers a unit only while every head the store recorded for

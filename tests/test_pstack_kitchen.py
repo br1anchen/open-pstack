@@ -9943,7 +9943,7 @@ esac
         self.run_sh('verify', str(self.store), '--landing')
         self.assertEqual(self.ledger_rows(), [('landing', 'clean')])
 
-    def test_verdict_ledger_refuses_a_gates_mode_verify_after_a_reject_at_one_head(
+    def test_verdict_ledger_refuses_a_gates_mode_verify_over_a_standing_reject(
         self,
     ):
         b = self.brief('001', 'docs', ['docs/**'])
@@ -9967,6 +9967,57 @@ esac
                 keep = f'refs/pstack/keep/{self.state()["slug"]}/'
                 self.assertEqual(self.git('for-each-ref', keep), '')
                 self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
+
+    def gates_units(self):
+        heads = self.three_units(scope=('docs/**',))
+        (self.store / 'gates.tsv').write_text(
+            ''.join(
+                f'1234\t00{n}-u{n}\t{h[:9]}\tpass\tdocs\n'
+                for n, h in enumerate(heads, 1)
+            )
+        )
+        return heads
+
+    def ledger_text(self, *rows):
+        (self.store / 'verdicts.tsv').write_text(
+            'at\tunit\tverdict\tstatus\thead\n'
+            + ''.join(f'1\t{u}\tverdicts/{v}\t{s}\t{h}\n' for u, v, s, h in rows)
+        )
+
+    def test_verdict_ledger_refuses_gates_verify_over_a_reject_at_another_head(self):
+        heads = self.gates_units()
+        self.ledger_text(('001', '001-u1-v1.md', 'reject', heads[0]))
+        for status in ('reject', 'invalid'):
+            with self.subTest(status):
+                self.ledger_text(('001', '001-u1-v1.md', status, heads[0]))
+                out = self.run_sh('verify', str(self.store), '001', '002', code=5)
+                self.assertIn(f'unit 001 was {status} at {heads[0][:9]}', out)
+                self.assertIn('kitchen.sh revise', out)
+                keep = f'refs/pstack/keep/{self.state()["slug"]}/'
+                self.assertEqual(self.git('for-each-ref', keep), '')
+                self.assertEqual(len(self.ledger_rows()), 1)
+
+    def test_verdict_ledger_lets_gates_verify_pass_once_a_clean_verdict_follows_a_reject(
+        self,
+    ):
+        heads = self.gates_units()
+        self.ledger_text(
+            ('001', '001-u1-v1.md', 'reject', heads[0]),
+            ('001', '002-u2-v1.md', 'clean', heads[1]),
+        )
+        self.run_sh('verify', str(self.store), '003')
+        self.assertEqual(self.ledger_rows()[-1], ('003', 'clean'))
+
+    def test_verdict_ledger_lets_gates_verify_pass_over_an_inconclusive_newest_row(
+        self,
+    ):
+        heads = self.gates_units()
+        self.ledger_text(
+            ('001', '001-u1-v1.md', 'reject', heads[0]),
+            ('001', '001-u1-v2.md', 'inconclusive', heads[0]),
+        )
+        self.run_sh('verify', str(self.store), '001')
+        self.assertEqual(self.ledger_rows()[-1], ('001', 'clean'))
 
     def hold_close_claim(self):
         """A live process (this test) holds the close claim of the open verification, so a call that reaches the close loses it."""

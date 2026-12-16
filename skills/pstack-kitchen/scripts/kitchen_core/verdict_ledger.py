@@ -106,9 +106,3 @@ def newest_for(rows, unit):
         if r.unit == unit:
             return r
     return None
-
-
-def at_head(row, head):
-    """Whether the row was made at head: one of the two names is a prefix of the other and both hold 7 or more characters."""
-    a, b = row.head.lower(), head.lower()
-    return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
