@@ -6769,6 +6769,18 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         self.assertIn('claude takes a Claude model id', steps[0][1])
 
+    def test_a_claude_label_is_one_form_with_or_without_the_anthropic_prefix(self):
+        from pstack_core import agents, spawn
+
+        entry = {'kind': 'claude', 'args': ['--model', 'anthropic/claude-opus-5-5']}
+        started = agents.model_label('claude', ['--model', 'claude-opus-5-5'])
+        self.assertEqual(started, spawn.entry_label(entry))
+        self.assertEqual(started, 'claude claude-opus-5-5')
+        self.assertEqual(
+            agents.model_label('amp', ['--model', 'anthropic/claude-opus-5-5']),
+            'amp anthropic/claude-opus-5-5',
+        )
+
     def test_a_claude_spawn_and_rotate_master_strip_anthropic_and_refuse_other_providers(
         self,
     ):

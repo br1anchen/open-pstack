@@ -275,6 +275,8 @@ def model_label(kind, args):
         ),
     )
     model = parsed.last('--model') or parsed.last('-m') or parsed.last('--mode') or ''
+    if kind == 'claude':
+        model = model.removeprefix('anthropic/')
     items = (parsed.last('--features') or '').split(',')
     hosted = [i.removeprefix('model:') for i in items if i.startswith('model:')]
     return ' '.join(part for part in (kind, model, *hosted[-1:]) if part)
