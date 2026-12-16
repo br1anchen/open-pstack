@@ -10680,6 +10680,27 @@ esac
             calls.index(f'pane close {pane}'), calls.rindex('agent start demo-verifier')
         )
 
+    def test_a_bad_claude_model_id_in_the_verifier_entry_leaves_the_live_verifier_running(
+        self,
+    ):
+        self.open_slow_verification()
+        pane = self.state()['verifier']['pane_id']
+        doc = self.state()
+        del doc['verifying']
+        (self.store / 'pair.json').write_text(json.dumps(doc))
+        self.set_roster(
+            '[verifier]\nkind = "claude"\nargs = ["--model", "openai/gpt-6-astra"]\n'
+        )
+        before = (self.fake / 'calls.log').read_text()
+        out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=5)
+        self.assertIn('claude takes a Claude model id', out)
+        self.assertIn('openai/gpt-6-astra', out)
+        calls = (self.fake / 'calls.log').read_text()[len(before) :]
+        self.assertNotIn(f'pane close {pane}', calls)
+        self.assertNotIn('agent stop', calls)
+        self.assertNotIn('agent start', calls)
+        self.assertNotIn('stopped: the earlier verifier', out)
+
     def test_verify_cancel_with_nothing_open_exits_5(self):
         self.assertIn(
             'no verification open',
