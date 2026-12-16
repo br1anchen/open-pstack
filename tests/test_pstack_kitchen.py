@@ -13502,6 +13502,36 @@ esac
                 [],
             ),
             (
+                'a reject status with a trailing space still voids',
+                [('clean', '001', 1, 0), ('reject ', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'a reject status with a carriage return still voids',
+                [('clean', '001', 1, 0), ('reject\r', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'a capitalised Reject still voids',
+                [('clean', '001', 1, 0), ('Reject', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'an upper-case REJECT still voids',
+                [('clean', '001', 1, 0), ('REJECT', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'a reject status with trailing words still voids',
+                [('clean', '001', 1, 0), ('reject - tests fail', '001', 2, 0)],
+                ['001'],
+            ),
+            (
+                'a status that only starts with the letters reject voids nothing',
+                [('clean', '001', 1, 0), ('rejected-ish', '001', 2, 0)],
+                [],
+            ),
+            (
                 'a malformed reject still voids',
                 [('clean', '001', 1, 0), ('reject', '001', 2, 1)],
                 ['001'],

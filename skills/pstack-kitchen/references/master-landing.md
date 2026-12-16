@@ -5,6 +5,7 @@ The detail behind step 8 of [master.md](master.md).
    A malformed verdict (no command output under Evidence, or a status other
    than clean, reject or inconclusive) covers nothing in land-check, and
    `revise` refuses it; read it before a fix brief.
+   A status whose first word is `reject`, in any case, counts as a reject, so a stray space, a CR or trailing words never hide one.
    A reject that names a unit voids every older clean verdict of it, whatever
    head it proved, and a clean verdict is checked against every reject naming
    the unit, not only the newest: land-check refuses the unit (`its newest

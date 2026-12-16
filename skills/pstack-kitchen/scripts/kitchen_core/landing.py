@@ -367,9 +367,15 @@ def passed_over_reject_note(store, seq, clean_path):
     )
 
 
+def loose_reject(status):
+    """Whether a status line reads as a reject: its first word, lower-cased, is `reject` (`Reject`, `reject\\r`, `reject - tests fail`); fail closed."""
+    words = status.lower().split()
+    return bool(words) and words[0] == 'reject'
+
+
 def unit_verdicts(store, seq):
     """([clean Verdicts], [reject Verdicts]) of the verdicts whose units: line names the unit, in file order. A reject counts when it is not void
-    and has status `reject`, malformed or not; an inconclusive verdict counts for nothing. A clean verdict is checked against every reject."""
+    and its status reads as a reject (`loose_reject`), malformed or not; an inconclusive verdict counts for nothing. A clean verdict is checked against every reject."""
     pattern = re.compile(rf'^units:(.* )?{seq}( |$)')
     clean, rejects = [], []
     for f in sorted(glob.glob(f'{glob.escape(store)}/verdicts/*-v[0-9]*.md')):
@@ -383,7 +389,7 @@ def unit_verdicts(store, seq):
             parsed = Verdict.parse(f)
             if parsed.status == 'clean' and not parsed.problem:
                 clean.append(parsed)
-            elif parsed.status == 'reject' and not void_verdict(f):
+            elif loose_reject(parsed.status) and not void_verdict(f):
                 rejects.append(parsed)
     return clean, rejects
 
