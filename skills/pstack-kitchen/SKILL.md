@@ -638,10 +638,11 @@ its children may do beyond these shared rules.
    summary, or its absence, is in view; output that opens with a usage line
    (help, which exits 0 too) gets a warning.
    A step's gates or a finish's Verify run proves its commit only on an unmoved
-   checkout: one during which HEAD was updated is discarded, even when HEAD
-   ended back where it started (read from HEAD's reflog; with none, only the
-   end HEAD is compared). Tracked files changed and restored during a run are
-   not seen.
+   checkout: one during which HEAD left the commit is discarded, even when HEAD
+   ended back where it started (read from HEAD's reflog: an entry that names
+   another commit is a move; `git reset --hard HEAD` is not; with no reflog,
+   only the end HEAD is compared). Tracked files changed and restored during a
+   run are not seen.
 3. **Verify.** `kitchen.sh verify` per the unit's verify mode: `gates` (the
    step gates were the proof), `batch` (one verifier for several routine
    units), or `unit`. The verifier proves the brief's Acceptance at the
