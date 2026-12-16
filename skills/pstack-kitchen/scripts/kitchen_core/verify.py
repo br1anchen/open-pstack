@@ -370,6 +370,11 @@ def verify(ctx, args):
                 f'no verification is open; start one with kitchen.sh verify {store} <NNN>',
                 5,
             )
+        if vs.start_failed(read(store, 'verifying.packet')):
+            raise Die(
+                f'the verification start failed and no packet was sent; kitchen.sh verify {store} --cancel',
+                5,
+            )
         return Waiter(ctx, store, o.every_m, retry=retry).run().rc
     if not o.landing and not o.units:
         raise Die('name at least one unit NNN, or --landing')
@@ -377,6 +382,11 @@ def verify(ctx, args):
         raise Die('--landing verifies the whole stack; name no units')
     close_unread(ctx, store, o.covered)
     if read(store, 'verifying.verdict'):
+        if vs.start_failed(read(store, 'verifying.packet')):
+            raise Die(
+                f'a verification is open ({read(store, "verifying.units")}) and its start failed; kitchen.sh verify {store} --cancel',
+                5,
+            )
         raise Die(
             f'a verification is open ({read(store, "verifying.units")}); kitchen.sh verify {store} --wait',
             5,

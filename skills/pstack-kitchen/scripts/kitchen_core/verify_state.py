@@ -282,6 +282,11 @@ def run_close(ctx, store, name, kind, pane, verdict, err=None):
             release_close(store, verdict, read(store, 'verifying.closing.token'))
 
 
+def start_failed(packet):
+    """Whether the packet's host-written outcome says the verifier's start failed: nothing was ever sent to that verifier, and only `verify --cancel` ends it."""
+    return header_field(packet, 'verifier-outcome') == 'start-failed'
+
+
 def set_outcome(packet, value):
     """The packet's host-written outcome for this attempt: prepared, running, then one of clean, reject, inconclusive, invalid, provider, missing,
     stalled, cancelled, start-failed. `perl -i -pe 's/^verifier-outcome:.*/verifier-outcome: VALUE/'`, every such line."""

@@ -3886,6 +3886,100 @@ FLIP_CHECKOUT = (
 )
 
 
+class StartFailedVerificationTests(unittest.TestCase):
+    """A verification whose packet says `verifier-outcome: start-failed` never had a packet sent: `--wait` sends none and `verify` names `--cancel`."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.store = os.path.join(self.dir.name, 'store')
+        os.makedirs(f'{self.store}/verdicts')
+        self.packet = f'{self.store}/verdicts/001-x-v1-packet.md'
+        Path(self.packet).write_text('# V\n\nverifier-outcome: start-failed\n')
+        Path(f'{self.store}/pair.json').write_text(
+            json.dumps(
+                {
+                    'verifying': {
+                        'verdict': f'{self.store}/verdicts/001-x-v1.md',
+                        'packet': self.packet,
+                        'units': '001',
+                        'brief': 'b',
+                        'delivered': False,
+                    },
+                    'verifier': {'name': 'n', 'kind': 'claude', 'pane_id': 'p1'},
+                }
+            )
+        )
+
+    def test_wait_on_a_start_failed_verification_sends_no_packet_and_names_cancel(
+        self,
+    ):
+        from kitchen_core import verify, verify_wait
+        from kitchen_core import verify_state as vs
+        from pstack_core.errors import Die
+
+        ctx = types.SimpleNamespace(prog='kitchen.sh')
+        with (
+            mock.patch.object(verify, 'require_mux'),
+            mock.patch.object(verify, 'pair_file'),
+            mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
+            mock.patch.object(vs, 'redeliver_packet') as sent,
+            self.assertRaises(Die) as refused,
+        ):
+            verify.verify(ctx, [self.store, '--wait'])
+        sent.assert_not_called()
+        self.assertEqual(refused.exception.code, 5)
+        self.assertIn(
+            'the verification start failed and no packet was sent; kitchen.sh verify ',
+            str(refused.exception),
+        )
+        self.assertIn(
+            f'kitchen.sh verify {self.store} --cancel', str(refused.exception)
+        )
+
+    def test_an_unsent_packet_is_not_redelivered_when_the_start_failed(self):
+        from kitchen_core import verify_state as vs
+        from kitchen_core import verify_wait
+
+        waiter = verify_wait.Waiter(
+            types.SimpleNamespace(prog='kitchen.sh'), self.store, 1
+        )
+        v = types.SimpleNamespace(
+            verdict=f'{self.store}/verdicts/001-x-v1.md',
+            packet=self.packet,
+            name='n',
+            brief='b',
+            kind='claude',
+        )
+        with (
+            mock.patch.object(verify_wait, 'agent_status', return_value='idle'),
+            mock.patch.object(vs, 'redeliver_packet') as sent,
+        ):
+            waiter.send_unsent_packet(v)
+        sent.assert_not_called()
+
+    def test_verify_of_a_unit_names_cancel_when_the_open_verification_start_failed(
+        self,
+    ):
+        from kitchen_core import verify
+        from pstack_core.errors import Die
+
+        ctx = types.SimpleNamespace(prog='kitchen.sh')
+        with (
+            mock.patch.object(verify, 'require_mux'),
+            mock.patch.object(verify, 'pair_file'),
+            self.assertRaises(Die) as refused,
+        ):
+            verify.verify(ctx, [self.store, '001'])
+        self.assertIn(
+            f'kitchen.sh verify {self.store} --cancel', str(refused.exception)
+        )
+        self.assertIn(
+            ') and its start failed; kitchen.sh verify ', str(refused.exception)
+        )
+        self.assertNotIn('--wait', str(refused.exception))
+
+
 class StampOrCloseTests(unittest.TestCase):
     """verify.stamp_or_close: a packet that cannot take the start refuses the start, whatever the close of its verifier does."""
 

@@ -375,8 +375,10 @@ class Waiter:
     def send_unsent_packet(self, v):
         """A verify stopped between the verifier's start and its packet leaves the verifier idle with nothing to do, until the stall check closes it."""
         store = self.store
-        if read_flag(store, 'verifying.delivered') is False and not os.path.isfile(
-            v.verdict
+        if (
+            read_flag(store, 'verifying.delivered') is False
+            and not os.path.isfile(v.verdict)
+            and not vs.start_failed(v.packet)
         ):
             vs.verification_still_open(store, v.verdict)
             if agent_status(v.name) in ('idle', 'done'):
