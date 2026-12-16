@@ -17508,6 +17508,19 @@ class FormalClassifyWithoutManifestTests(KitchenTests):
                 if glob == 'src/**/*.py':
                     self.assertEqual(data['risk'], 'routine', glob)
 
+    def test_formal_scope_at_a_commit_without_a_manifest_reads_no_formal_state(self):
+        head = self.git('rev-parse', 'HEAD')
+        with (
+            mock.patch.object(kitchen, '_formal_read', side_effect=AssertionError),
+            mock.patch.object(
+                kitchen.formal_module(), 'problems_of', side_effect=AssertionError
+            ),
+        ):
+            scope = kitchen.formal_scope(
+                self.repo, ['src/app.py'], ['src/app.py'], head
+            )
+        self.assertEqual(scope, {'touched': [], 'problems': [], 'manifests': []})
+
     def test_formal_classify_leading_wildcard_scope_globs_escalate(self):
         data = self.data('classify', '--paths', '**/formal.toml')
         self.assertIn(
