@@ -13365,6 +13365,39 @@ esac
                 [],
             ),
             (
+                'a tie with the reject filed first: the reject still wins',
+                [('reject', '001', 5, 0), ('clean', '001', 5, 0)],
+                ['001'],
+            ),
+            (
+                'an older reject filed after a newer clean leaves the clean standing',
+                [('clean', '001', 2, 0), ('reject', '001', 1, 0)],
+                [],
+            ),
+            (
+                'of two rejects the later start decides, not the later file',
+                [
+                    ('clean', '001', 2, 0),
+                    ('reject', '001', 3, 0),
+                    ('reject', '001', 1, 0),
+                ],
+                ['001'],
+            ),
+            (
+                'of two rejects the started one decides over a later unstarted one',
+                [
+                    ('clean', '001', 2, 0),
+                    ('reject', '001', 3, 0),
+                    ('reject', '001', None, 0),
+                ],
+                ['001'],
+            ),
+            (
+                'a void reject (its verification was cancelled) after a clean voids nothing',
+                [('clean', '001', 1, 0), ('reject-void', '001', 2, 0)],
+                [],
+            ),
+            (
                 'an older clean covers when the newest clean is stale and no reject is newer (M4)',
                 [
                     ('reject', '001', 1, 0),
@@ -13383,9 +13416,10 @@ esac
                 self.ordered_verdict('002-u2-v1', 'clean', '002', heads[1], 0)
                 for k, (status, units, started, malformed) in enumerate(verdicts, 1):
                     stale = status == 'stale'
+                    void = status == 'reject-void'
                     path = self.ordered_verdict(
                         f'001-u1-v{k}',
-                        'clean' if stale else status,
+                        'clean' if stale else 'reject' if void else status,
                         units,
                         init if stale else heads[1],
                         None
@@ -13393,6 +13427,13 @@ esac
                         else started,
                         bool(malformed),
                     )
+                    if void:
+                        packet = self.store / f'verdicts/001-u1-v{k}-packet.md'
+                        packet.write_text(
+                            packet.read_text().replace(
+                                'verifier-outcome: clean', 'verifier-outcome: cancelled'
+                            )
+                        )
                     if started == 'packet-sidecar':
                         # A packet without `started:` and a sidecar the verifier could have written.
                         (self.store / f'verdicts/001-u1-v{k}-packet.md').write_text(
