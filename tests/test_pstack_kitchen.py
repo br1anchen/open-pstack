@@ -10168,7 +10168,7 @@ esac
         lines = (self.store / 'verdicts.tsv').read_text().splitlines()[1:]
         return [tuple(line.split('\t')[1:5]) for line in lines]
 
-    def docs_fix(self, heads, n='004'):
+    def docs_fix(self, n='004'):
         b = self.brief(n, 'fix', ['docs/**'])
         self.dispatch(b)
         self.write('docs/guide.md', '# Guide fixed\n')
@@ -10188,7 +10188,7 @@ esac
             ],
             ('002', '002-u2-v1.md', status, heads[1]),
         )
-        fix = self.docs_fix(heads)
+        fix = self.docs_fix()
         out = self.run_sh('verify', str(self.store), '004', '--covers', '002')
         self.assertNotIn('mode gates', out)
         self.assertIn('status: clean', out)
@@ -10219,7 +10219,7 @@ esac
     ):
         heads = self.gates_units()
         self.ledger_text(('001', '001-u1-v1.md', 'reject', heads[0]))
-        self.docs_fix(heads)
+        self.docs_fix()
         out = self.run_sh('verify', str(self.store), '001', '004', code=5)
         self.assertIn('unit 001 was reject', out)
         self.assertIn('--covers 001', out)
@@ -10229,7 +10229,7 @@ esac
     def covered_unit_keeps_gates_mode(self, status):
         heads = self.gates_units()
         self.ledger_text(('002', '002-u2-v1.md', status, heads[1]))
-        self.docs_fix(heads)
+        self.docs_fix()
         out = self.run_sh('verify', str(self.store), '004', '--covers', '002')
         self.assertIn('mode gates', out)
         self.assertEqual(list((self.store / 'verdicts').glob('*-packet.md')), [])

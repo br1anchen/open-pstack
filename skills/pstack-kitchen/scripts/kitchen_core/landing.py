@@ -452,7 +452,7 @@ def fix_covers(store):
     return covers
 
 
-def verified_fix(store, seq, covers, links=1, seen=(), indexes=None):
+def verified_fix(store, seq, covers, links=1, seen=(), indexes=None, rows=None):
     """The seq of the fix with the clean verdict that covers unit seq, directly or through fixes of fixes within FIX_LINKS links. The verdict must
     still cover the fix, and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A cycle, a chain
     longer than that and a last fix with no such verdict give ''."""
@@ -460,14 +460,14 @@ def verified_fix(store, seq, covers, links=1, seen=(), indexes=None):
     for fix in covers.get(seq, ()):
         if fix in seen:
             continue
-        path = clean_verdict_for(store, fix, indexes)
+        path = clean_verdict_for(store, fix, indexes, rows)
         if path and all(
             verdict_cover(store, unit, Verdict.parse(path), indexes).holds
             for unit in seen
         ):
             return fix
         if links < FIX_LINKS:
-            deeper = verified_fix(store, fix, covers, links + 1, seen, indexes)
+            deeper = verified_fix(store, fix, covers, links + 1, seen, indexes, rows)
             if deeper:
                 return deeper
     return ''
@@ -829,7 +829,7 @@ def land_check(store, say=out):
             store, seq, brief, rows, ranges, landing_verdict, indexes, say
         )
         if not covering:
-            fix = verified_fix(store, seq, fixes, indexes=indexes)
+            fix = verified_fix(store, seq, fixes, indexes=indexes, rows=rows)
             if fix:
                 say(f'covered: unit {seq} by its verified fix, unit {fix}\n')
                 covering = fix
