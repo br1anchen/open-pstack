@@ -577,7 +577,12 @@ def combine(results: list[str]) -> str:
 
 
 NOT_A_REJECTION = frozenset({0, 124, 126, 127})
-KILLED_UNDER_SHELL = frozenset({134, 137, 139, 143})
+# A shell reports 128 plus the signal for a process a signal killed: the signals that
+# terminate by default (1 to 15, the same numbers on Linux and macOS though the names
+# differ at 7, 10 and 12), plus XCPU (24) and XFSZ (25), which `ulimit -t` and
+# `ulimit -f` kill with. 150 (spock's syntax error) is signal 22, TTOU, which stops a
+# process and never kills it, so it stays out.
+KILLED_UNDER_SHELL = frozenset(range(129, 144)) | {152, 153}
 
 
 def control_outcome(
@@ -586,7 +591,7 @@ def control_outcome(
     expect_exit: list[int] | None,
     expect_output: str | None,
 ) -> str:
-    """`caught` when the control was rejected for the reason it names. An exit of 0, 124 (timeout), 126, 127 (not run) or a negative one (killed by a signal) is `missed` whatever the expectations say. With `expect_exit` set the exit must be in it; without it, 134, 137, 139 and 143 (a tool killed by a signal under `bash -c`) are `missed`. With `expect_output` set the regular expression must be found in the output. Expectations only narrow what counts."""
+    """`caught` when the control was rejected for the reason it names. An exit of 0, 124 (timeout), 126, 127 (not run) or a negative one (killed by a signal) is `missed` whatever the expectations say. With `expect_exit` set the exit must be in it; without it, an exit in `KILLED_UNDER_SHELL` (a tool killed by a signal under `bash -c`) is `missed`. With `expect_output` set the regular expression must be found in the output. Expectations only narrow what counts."""
     if exit < 0 or exit in NOT_A_REJECTION:
         return 'missed'
     if expect_exit is not None:

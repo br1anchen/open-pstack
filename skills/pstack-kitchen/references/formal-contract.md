@@ -81,7 +81,7 @@ the skill is named by its directory. A manifest holds `version` and one or more
 
 A `bug` model is the natural negative control: a `negative_control` may run it.
 
-A negative control's "exits nonzero" is the minimum, and an expectation only narrows it. Exits 0, 124, 126 and 127 and a negative status are `missed` under every expectation, since the control timed out, did not run or was killed. A control that names `expect_exit`, `expect_output` or both is `caught` only when every one it names holds, so a spec that no longer parses, a mutant that no longer builds or a crash reads `missed`, not `caught`. spock 0.13.0, for example, exits 12 when the invariant broke and 150 for a syntax error, so `expect_exit = 12` tells them apart. A Verus-style tool that always exits 1 is pinned by its output: `expect_output = "verification results:: \\d+ verified, [1-9]\\d* errors"`. With no `expect_exit`, 134, 137, 139 and 143 are `missed` too: under `bash -c` a tool killed by SIGABRT, SIGKILL (an out-of-memory kill), SIGSEGV or SIGTERM reports 128+n, and a control whose tool rejects with one of those exits names it in `expect_exit`. A control with neither key is `caught` unconfirmed: any other nonzero exit counts. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`; that pinning lives in the tool, not the manifest.
+A negative control's "exits nonzero" is the minimum, and an expectation only narrows it. Exits 0, 124, 126 and 127 and a negative status are `missed` under every expectation, since the control timed out, did not run or was killed. A control that names `expect_exit`, `expect_output` or both is `caught` only when every one it names holds, so a spec that no longer parses, a mutant that no longer builds or a crash reads `missed`, not `caught`. spock 0.13.0, for example, exits 12 when the invariant broke and 150 for a syntax error, so `expect_exit = 12` tells them apart. A Verus-style tool that always exits 1 is pinned by its output: `expect_output = "verification results:: \\d+ verified, [1-9]\\d* errors"`. With no `expect_exit`, an exit that means a signal killed the tool is `missed` too: under `bash -c` a tool killed by a signal reports 128 plus the signal number (an out-of-memory kill is 137), and a control whose tool rejects with one of those exits names it in `expect_exit`. The Result section lists the codes. A control with neither key is `caught` unconfirmed: any other nonzero exit counts. A repo's tool may pin more, as chenchess's `spock-traces.ts` pins each fixture's rejecting line and action from `expected.json`; that pinning lives in the tool, not the manifest.
 
 Example, for chenchess's `formal-daily-run-lease` skill (the registry in
 `tooling/scripts/promises.ts` at chenchess `12c90d79e`):
@@ -371,8 +371,9 @@ no property has, `--at` and `--head`. Reads come from two places:
     status (the process was killed by a signal). `expect_exit` may not name
     124, 126 or 127.
   - With `expect_exit` set, the exit must be in it, else `missed`. With none,
-    134, 137, 139 and 143 are `missed`: under `bash -c` a tool killed by
-    SIGABRT, SIGKILL, SIGSEGV or SIGTERM reports 128+n.
+    129 to 143, 152 and 153 are `missed`: 128 plus a signal that terminates
+    by default (1 to 15), XCPU or XFSZ. 150 is not in the set: it is
+    spock's syntax error, and signal 22 stops a process without killing it.
   - With `expect_output` set, `re.search(expect_output, output)` must find a
     match in the control's combined stdout and stderr (bytes that do not
     decode are replaced), else `missed`.

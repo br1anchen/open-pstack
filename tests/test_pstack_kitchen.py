@@ -16983,6 +16983,23 @@ class FormalRunTests(KitchenTests):
             with self.subTest(args=args):
                 self.assertEqual(self.formal.control_outcome(*args), want)
 
+    def test_formal_run_control_outcome_kill_set(self):
+        killed = self.formal.KILLED_UNDER_SHELL
+        self.assertEqual(killed, frozenset(range(129, 144)) | {152, 153})
+        for code in sorted(killed):
+            with self.subTest(code=code):
+                self.assertEqual(
+                    self.formal.control_outcome(code, '', None, None), 'missed'
+                )
+                self.assertEqual(
+                    self.formal.control_outcome(code, '', [code], None), 'caught'
+                )
+        for code in (12, 150):
+            with self.subTest(code=code):
+                self.assertEqual(
+                    self.formal.control_outcome(code, '', None, None), 'caught'
+                )
+
     def test_formal_run_plan_makes_expect_exit_a_list(self):
         self.write(
             '.agents/skills/formal-lease/formal.toml',
