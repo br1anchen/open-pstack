@@ -295,10 +295,16 @@ def set_outcome(packet, value):
     stalled, cancelled, start-failed. `perl -i -pe 's/^verifier-outcome:.*/verifier-outcome: VALUE/'`, every such line."""
     if not os.path.isfile(packet):
         return
-    text = read_text(packet)
-    text = re.sub(
-        r'(?m)^verifier-outcome:.*', lambda m: f'verifier-outcome: {value}', text
+    text, replaced = re.subn(
+        r'(?m)^verifier-outcome:.*',
+        lambda m: f'verifier-outcome: {value}',
+        read_text(packet),
     )
+    if not replaced:
+        sys.stderr.write(
+            f'warn: {packet} has no verifier-outcome line; outcome {value} not recorded\n'
+        )
+        return
     write_text(packet, text)
 
 

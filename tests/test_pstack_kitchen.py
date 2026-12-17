@@ -3939,6 +3939,21 @@ class StartFailedVerificationTests(unittest.TestCase):
             f'kitchen.sh verify {self.store} --cancel', str(refused.exception)
         )
 
+    def test_set_outcome_warns_and_leaves_a_packet_with_no_outcome_line_alone(self):
+        from kitchen_core import verify_state as vs
+
+        packet = Path(self.store) / 'verdicts' / 'no-outcome-packet.md'
+        packet.parent.mkdir(exist_ok=True)
+        packet.write_text('verifier-agent: x\n\nbody\n')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            vs.set_outcome(str(packet), 'start-failed')
+        self.assertEqual(
+            err.getvalue(),
+            f'warn: {packet} has no verifier-outcome line; outcome start-failed not recorded\n',
+        )
+        self.assertEqual(packet.read_text(), 'verifier-agent: x\n\nbody\n')
+
     def test_an_unsent_packet_is_not_redelivered_when_the_start_failed(self):
         from kitchen_core import verify_state as vs
         from kitchen_core import verify_wait
