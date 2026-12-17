@@ -432,10 +432,9 @@ def record_start(v, pane, started):
     if v.kind == 'prime-agent':
         if not started:
             vs.set_outcome(v.packet, 'start-failed')
-            record_prime_session(store, 'verifier')
             raise PrimeFailed(
-                f'Prime verifier start failed in {pane}; its pane and scratch stay for inspection. No Prime session is recorded, so kitchen.sh verify {store} --cancel '
-                f'cannot end the verification: close the pane, remove the scratch with kitchen.sh scratch {store} {v.scratch_id} --remove, and the open verification (.verifying in pair.json) needs the human'
+                f'Prime verifier start failed in {pane}; its pane and scratch stay for inspection'
+                + prime_recovery(store, pane, record_prime_session(store, 'verifier'))
             )
         if not record_prime_session(store, 'verifier'):
             raise PrimeFailed(
@@ -446,6 +445,13 @@ def record_start(v, pane, started):
     sys.stdout.write(
         f'verifier {v.name} ({v.identity}) in {pane} on {v.base[:9]}..{v.head[:9]}\n'
     )
+
+
+def prime_recovery(store, pane, session_recorded):
+    """The one recovery for a Prime verifier whose start failed: `--cancel` ends it, after its pane is closed when no session was recorded."""
+    if session_recorded:
+        return f'; kitchen.sh verify {store} --cancel ends the verification'
+    return f'; no Prime session was recorded: close the pane {pane}, then kitchen.sh verify {store} --cancel'
 
 
 def deliver_packet(v):

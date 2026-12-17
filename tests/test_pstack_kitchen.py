@@ -7802,14 +7802,14 @@ esac
         _, out = self.verify_app_unit('clean', 5)
         self.assertRegex(out, r'Prime verifier start failed in p\d+;')
         scratch_id = self.state()['verifying']['scratch']
+        pane = self.state()['verifier']['pane_id']
         self.assertIn(
-            f'its pane and scratch stay for inspection. No Prime session is recorded, so kitchen.sh verify {self.store} --cancel cannot end the verification: '
-            f'close the pane, remove the scratch with kitchen.sh scratch {self.store} {scratch_id} --remove, and the open verification (.verifying in pair.json) needs the human',
+            f'no Prime session was recorded: close the pane {pane}, then kitchen.sh verify {self.store} --cancel',
             out,
         )
+        self.assertNotIn('needs the human', out)
         self.assertNotIn('resume cleanup', out)
         self.assertTrue((self.store / 'scratch' / scratch_id).is_dir())
-        pane = self.state()['verifier']['pane_id']
         self.assertTrue((self.fake / 'panes' / pane).exists())
         # with the pane open --cancel still refuses; once the pane is gone there is no session to stop
         out = self.run_sh('verify', str(self.store), '--cancel', code=5)
@@ -7820,6 +7820,21 @@ esac
         self.assertIn('cancelled:', out)
         self.assertNotIn('verifying', self.state())
         self.assertFalse((self.store / 'scratch' / scratch_id).exists())
+
+    def test_the_prime_start_failed_message_names_cancel_in_both_branches(self):
+        from kitchen_core.verify_launch import prime_recovery
+
+        for recorded, tail in (
+            (True, f'kitchen.sh verify {self.store} --cancel ends the verification'),
+            (
+                False,
+                f'no Prime session was recorded: close the pane p7, then kitchen.sh verify {self.store} --cancel',
+            ),
+        ):
+            with self.subTest(recorded=recorded):
+                msg = prime_recovery(self.store, 'p7', recorded)
+                self.assertTrue(msg.endswith(tail), msg)
+                self.assertEqual('close the pane' in msg, not recorded)
 
     def test_a_prime_verifier_that_reports_no_session_keeps_its_pane_scratch_and_the_record_of_how_it_was_launched(
         self,
