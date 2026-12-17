@@ -58,7 +58,7 @@
 // `reject_keeps_cover`): it cuts every state with a reject (filed or standing) beside a gates or
 // Verify run or `moved_recorded`, which share no state with it, as `one_landing` does for a landing record.
 // Without it `fixed` explores 22.9M states, with it 3.65M. `conformance`, `fix_without_reject` and
-// `no_tree_match` set their own list and so do not carry it. `unbounded` and `unbounded_heads` carry no such
+// `no_tree_match` set their own list and so do not carry it (the two controls keep `one_landing` in theirs). `unbounded` and `unbounded_heads` carry no such
 // constraint and prove the invariants without it. Its other limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
 // landing verdict or a verified fix still covers a rejected unit; a later unit may extend the rule there.
 //
@@ -985,7 +985,7 @@ model conformance {
 model fix_without_reject {
     ..fixed;
     const FIX_ANY = true;
-    constraints = [State::no_other, State::few_generations, State::one_subsystem];
+    constraints = [State::no_other, State::few_generations, State::one_subsystem, State::one_landing];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
@@ -995,7 +995,7 @@ model fix_without_reject {
 model no_tree_match {
     ..fixed;
     const TREE_ANY = true;
-    constraints = [State::no_fix_other, State::few_generations, State::one_subsystem];
+    constraints = [State::no_fix_other, State::few_generations, State::one_subsystem, State::one_landing];
     invariants = [State::no_land_without_cover];
     expect = invariant(State::no_land_without_cover);
 }
