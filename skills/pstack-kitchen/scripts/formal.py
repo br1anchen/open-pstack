@@ -207,7 +207,7 @@ def _expectations(c: _Check, where: str, table: dict) -> None:
         elif refused := sorted(set(codes) & {124, 126, 127}):
             c.add(
                 f'{where}.expect_exit',
-                f'control {table.get("id")}: {", ".join(map(str, refused))} mean the control timed out or did not run, so they never count as a rejection',
+                f'{", ".join(map(str, refused))} {"means" if len(refused) == 1 else "mean"} the control timed out or did not run, so {"it never counts" if len(refused) == 1 else "they never count"} as a rejection',
             )
     if 'expect_output' in table:
         v = table['expect_output']
@@ -488,8 +488,11 @@ def _entry(n: int, e, by_name: dict[str, dict], seen: set[str], bad: list[str]):
         bad.append(
             f'{at}.expect is {expect} but the manifest says {by_name[name].get("expect")}'
         )
-    if 'violated' in e and (not isinstance(e['violated'], str) or outcome != 'fail'):
-        bad.append(f'{at}.violated needs a string and outcome fail')
+    if 'violated' in e:
+        if not isinstance(e['violated'], str):
+            bad.append(f'{at}.violated needs a string')
+        if outcome != 'fail':
+            bad.append(f'{at}.violated needs outcome fail')
     bounds = e.get('bounds')
     if not isinstance(bounds, dict) or not all(_is_count(v) for v in bounds.values()):
         bad.append(f'{at}.bounds is not an object of non-negative integers')

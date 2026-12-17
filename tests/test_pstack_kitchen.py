@@ -16432,22 +16432,22 @@ FORMAL_CASES = [
     (
         'command = "spock check --model before_fix specs/lease.spock"\n',
         'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 124\n',
-        'property[0].negative_control[0].expect_exit: control before-fix: 124 mean the control timed out or did not run, so they never count as a rejection',
+        'property[0].negative_control[0].expect_exit: 124 means the control timed out or did not run, so it never counts as a rejection',
     ),
     (
         'command = "spock check --model before_fix specs/lease.spock"\n',
         'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 126\n',
-        'property[0].negative_control[0].expect_exit: control before-fix: 126 mean the control timed out or did not run, so they never count as a rejection',
+        'property[0].negative_control[0].expect_exit: 126 means the control timed out or did not run, so it never counts as a rejection',
     ),
     (
         'command = "spock check --model before_fix specs/lease.spock"\n',
         'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = 127\n',
-        'property[0].negative_control[0].expect_exit: control before-fix: 127 mean the control timed out or did not run, so they never count as a rejection',
+        'property[0].negative_control[0].expect_exit: 127 means the control timed out or did not run, so it never counts as a rejection',
     ),
     (
         'command = "spock check --model before_fix specs/lease.spock"\n',
         'command = "spock check --model before_fix specs/lease.spock"\nexpect_exit = [12, 127]\n',
-        'property[0].negative_control[0].expect_exit: control before-fix: 127 mean the control timed out or did not run, so they never count as a rejection',
+        'property[0].negative_control[0].expect_exit: 127 means the control timed out or did not run, so it never counts as a rejection',
     ),
     (
         'command = "spock check --model before_fix specs/lease.spock"\n',
@@ -16631,6 +16631,27 @@ class FormalManifestTests(KitchenTests):
                     found,
                 )
 
+    def test_formal_manifest_refused_expect_exit_message_table(self):
+        command = 'command = "spock check --model before_fix specs/lease.spock"\n'
+        block = 'id = "before-fix"\n' + command
+        one = 'the control timed out or did not run, so it never counts as a rejection'
+        many = (
+            'the control timed out or did not run, so they never count as a rejection'
+        )
+        rows = [
+            ('one code', block, 'expect_exit = 124', f'124 means {one}'),
+            ('two codes', block, 'expect_exit = [124, 127]', f'124, 127 mean {many}'),
+            ('one of two', block, 'expect_exit = [12, 127]', f'127 means {one}'),
+            ('missing id', command, 'expect_exit = 124', f'124 means {one}'),
+        ]
+        where = f'{self.MANIFEST}: property[0].negative_control[0].expect_exit: '
+        for label, old, extra, want in rows:
+            with self.subTest(label=label):
+                text = FORMAL_MANIFEST.replace(block, old, 1)
+                self.write(self.MANIFEST, text.replace(old, old + extra + '\n', 1))
+                found = [p for p in self.problems() if 'expect_exit' in p]
+                self.assertEqual(found, [where + want])
+
     def test_formal_manifest_bug_model_without_invariants_has_one_problem(self):
         old = 'invariants = ["no_stale_write"]\nbreaks = "no_stale_write"'
         self.assertIn(old, FORMAL_MANIFEST)
@@ -16797,7 +16818,7 @@ class FormalRunTests(KitchenTests):
                 {'models': [{**good, 'expect': 'bug'}]},
                 'models[0].expect is bug but the manifest says ok',
             ),
-            ({'models': [{**good, 'violated': 'x'}]}, 'violated needs a string'),
+            ({'models': [{**good, 'violated': 'x'}]}, 'violated needs outcome fail'),
             (
                 {'models': [{**good, 'outcome': 'fail', 'violated': 4}]},
                 'violated needs a string',
@@ -16819,6 +16840,27 @@ class FormalRunTests(KitchenTests):
                 self.assertTrue(got.problems)
                 self.assertTrue(all(p.startswith('report: ') for p in got.problems))
                 self.assertIn(text, ' | '.join(got.problems))
+
+    def test_formal_report_violated_message_table(self):
+        rows = [
+            ({'violated': 'x'}, ['violated needs outcome fail']),
+            ({'outcome': 'fail', 'violated': 4}, ['violated needs a string']),
+            (
+                {'outcome': 'pass', 'violated': 4},
+                ['violated needs a string', 'violated needs outcome fail'],
+            ),
+            ({'outcome': 'fail', 'violated': 'x'}, []),
+        ]
+        for extra, want in rows:
+            with self.subTest(extra=extra):
+                got = self.formal.read_report(
+                    {'models': [self.report_entry(**extra)]}, self.REPORT_PROP
+                )
+                at = 'report: models[0].'
+                self.assertEqual(
+                    [p for p in got.problems if 'violated' in p],
+                    [at + w for w in want],
+                )
 
     def test_formal_report_read_keeps_raw_entries_and_ignores_unknown_keys(self):
         bug = {
