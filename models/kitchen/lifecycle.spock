@@ -70,8 +70,9 @@
 // brief names, and what git reports about a rewrite (patch-id for a rebase, tree for a squash).
 // The ghost layer is what happened in the world and the code cannot see: `verified` (the commits
 // a verifier ran on), `builds_on` (a fix drafted from a reject carries the rejected unit's
-// change), `gates_moved` and `verify_moved` (a step happened during the run) and
-// the rewrite kinds. The code's rule over the first layer has three premises: the unit's own
+// change) and the rewrite kinds. `gates_moved` and `verify_moved` (a step happened during the run) are
+// ghost state in the model, but the code does read them, from HEAD's reflog (`REFLOG_WITNESS`).
+// The code's rule over the first layer has three premises: the unit's own
 // clean verdict, a clean landing verdict whose range holds the unit (directly, by patch-id after a
 // rebase, or by tree after a squash), or a fix whose verdict is clean and whose brief names a
 // reject of the unit. Target 1 says that each premise, on an accepted unit, leads to a change
