@@ -561,8 +561,10 @@ an `escalate:` line, and `kitchen.sh dispatch` stamps them into the brief:
   define or one manifest defines twice (the first keeps it). Nothing raises: a wrongly typed value is
   read as absent.
 
-A weakening on the judge's list above is a manifest change, so it escalates as
-`manifest changed`; naming which weakening it is stays with the judge's list.
+Every weakening on the judge's list above changes a manifest, a spec file or a
+covered file, or removes a property, so classify escalates it (`manifest
+changed`, `spec changed`, `covered code changed` or `removed`); naming which
+weakening it is stays with the judge's list.
 The kitchen keeps no second copy of that list.
 
 A hit is new by kind, path and line text, counted against the base tree: a line
