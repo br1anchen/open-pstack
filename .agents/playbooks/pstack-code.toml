@@ -18,4 +18,4 @@ id = "style"
 source = { root = "repo", path = "AGENTS.md" }
 select = "heading:Style"
 owners = ["sidekick"]
-reviewed = "9989a9702ca1"
+reviewed = "c5c24d8937a1"
