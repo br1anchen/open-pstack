@@ -16,6 +16,7 @@
 
 - The entry scripts stay one exec line and `bash -n` clean; Python is stdlib-only, Python 3.11 or later.
 - Python is formatted and linted with the pinned ruff (`uv run --frozen ruff format`, `uv run --frozen ruff check`) and type-checked with `uv check --frozen`, which needs uv 0.12.3 or later. The tools are dev-only, in `pyproject.toml`'s dev group and `uv.lock`; the shipped scripts stay stdlib-only and import nothing from them. The 3.11 floor is held by ruff's `target-version` and ty's `python-version`.
+- `flake.nix` and `flake.lock` are dev-only: they pin spock and z3 for `models/`, and nothing shipped or run by `tests/run.py` uses nix.
 - Skill text: say what holds, in plain sentences; link with relative paths that `check-pstack.py` can resolve.
 - Name commits with Conventional Commits and a scope naming the skill or area (`fix(skills/pstack-kitchen): ...`, `test(tests): ...`). Keep commits atomic.
 
