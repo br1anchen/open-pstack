@@ -46,7 +46,7 @@ the repo's.
   `[escalate].paths`. The pass also drops profile paths that are neither the
   manifest nor named by a property's `covers`, `spec`, `covered` or `replay`
   (`doctor` does not check this direction) and keeps the profile's stages equal to the properties'
-  commands. A repo with a
+  commands, by the tier mapping in [section 4](#4-verification-skill). A repo with a
   `verify-*` skill runs `maintain-verification-skill` here too, so the
   feature map the profiles' `features` name still describes the app.
 - Context: `kitchen.py context inventory` is read-only and may run in any
