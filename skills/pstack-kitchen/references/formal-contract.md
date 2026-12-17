@@ -385,6 +385,10 @@ no property has, `--at` and `--head`. Reads come from two places:
   `trusted_markers` string; its `kind` is its leading identifier when that is
   `assume`, `sorry`, `axiom`, `admit` or `external_body`, else `trusted`
   (`assume(` gives `assume`, `#[verifier::external_body]` gives `trusted`).
+  Verus's `trusted_markers` are `assume(`, `admit(`, `external_body` and
+  `assume_specification`: `assume(` gives `assume`, `admit(` gives `admit` and
+  `assume_specification` gives `trusted`, since `assume_specification` is not
+  one of the known kinds.
 - `runtime_s` is the wall time of `command` alone. `budget_s` is the manifest's,
   `null` when it has none (a property with no target is never over it).
   `over_budget_reason` is the text of `--over-budget-reason` when `runtime_s` is
