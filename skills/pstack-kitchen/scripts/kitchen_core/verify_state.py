@@ -28,6 +28,7 @@ from pstack_core.errors import (
 )
 from pstack_core.exits import end_agent, stop_prime_role
 from pstack_core.numbers import env_int, int_or_none
+from pstack_core.panes import agent_status
 from pstack_core.replies import queued_brief
 from pstack_core.send import submit_typed
 from pstack_core.spawn import load_skill
@@ -167,6 +168,16 @@ def set_member(doc, role, key, value):
     member(doc, role)[key] = value
 
 
+def never_had_session(store, name, pane):
+    """A Prime verifier whose start failed, with no daemon session recorded and its pane gone: there is no session to stop."""
+    return (
+        start_failed(read(store, 'verifying.packet'))
+        and not read(store, 'verifier.session')
+        and not mux.get().pane_exists(pane)
+        and agent_status(name) == 'absent'
+    )
+
+
 def close_verifier(ctx, store, name, kind, pane, verdict):
     """Stops the open verification's verifier, closes its pane and removes its scratch, unless `.verifying` no longer names the verification with
     verdict or another call claimed it. Returns 70 then, else 0; a failure is raised."""
@@ -176,7 +187,9 @@ def close_verifier(ctx, store, name, kind, pane, verdict):
     m = mux.get()
     thread = m.role_thread(name) if m.archives_threads else ''
     if kind == 'prime-agent':
-        if not stop_prime_role(store, 'verifier'):
+        if not never_had_session(store, name, pane) and not stop_prime_role(
+            store, 'verifier'
+        ):
             raise PrimeFailed(
                 'Prime verifier cleanup failed; its pane and scratch stay for inspection'
             )

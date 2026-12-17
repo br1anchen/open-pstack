@@ -7811,13 +7811,14 @@ esac
         self.assertTrue((self.store / 'scratch' / scratch_id).is_dir())
         pane = self.state()['verifier']['pane_id']
         self.assertTrue((self.fake / 'panes' / pane).exists())
-        # the named --cancel does fail with no session recorded, with the pane open or gone
-        self.run_sh('verify', str(self.store), '--cancel', code=5)
-        (self.fake / 'panes' / pane).unlink()
+        # with the pane open --cancel still refuses; once the pane is gone there is no session to stop
         out = self.run_sh('verify', str(self.store), '--cancel', code=5)
         self.assertIn('Prime verifier cleanup failed', out)
         self.assertIn('verifying', self.state())
-        self.run_sh('scratch', str(self.store), scratch_id, '--remove')
+        (self.fake / 'panes' / pane).unlink()
+        out = self.run_sh('verify', str(self.store), '--cancel')
+        self.assertIn('cancelled:', out)
+        self.assertNotIn('verifying', self.state())
         self.assertFalse((self.store / 'scratch' / scratch_id).exists())
 
     def test_a_prime_verifier_that_reports_no_session_keeps_its_pane_scratch_and_the_record_of_how_it_was_launched(
