@@ -7786,10 +7786,9 @@ esac
         (self.fake / 'trust-dialog').touch()
         _, out = self.verify_app_unit('clean', 5)
         self.assertRegex(out, r'Prime verifier start failed in p\d+;')
-        self.assertIn(
-            'its pane and scratch stay for inspection (verify-wait can resume cleanup once its session is reported)',
-            out,
-        )
+        self.assertIn('its pane and scratch stay for inspection;', out)
+        self.assertIn(f'kitchen.sh verify {self.store} --cancel', out)
+        self.assertNotIn('resume cleanup', out)
         self.assertTrue(
             (self.store / 'scratch' / self.state()['verifying']['scratch']).is_dir()
         )

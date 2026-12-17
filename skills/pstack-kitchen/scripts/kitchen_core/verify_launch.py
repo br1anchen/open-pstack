@@ -429,7 +429,7 @@ def record_start(v, pane, started):
             vs.set_outcome(v.packet, 'start-failed')
             record_prime_session(store, 'verifier')
             raise PrimeFailed(
-                f'Prime verifier start failed in {pane}; its pane and scratch stay for inspection (verify-wait can resume cleanup once its session is reported)'
+                f'Prime verifier start failed in {pane}; its pane and scratch stay for inspection; kitchen.sh verify {store} --cancel ends the verification'
             )
         if not record_prime_session(store, 'verifier'):
             raise PrimeFailed(
