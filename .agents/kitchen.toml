@@ -54,8 +54,9 @@ sample = 0.0
 
 # The Spock models of kitchen rules (models/) and the dev flake that pins spock and z3.
 [profile.pstack-formal]
-paths = ["models/**", "flake.nix", "flake.lock", "tests/fixtures/kitchen-conformance/**"]
+paths = [".agents/kitchen.toml", "models/**", "flake.nix", "flake.lock", "tests/fixtures/kitchen-conformance/**"]
 fast = [
+  "python3 skills/pstack-kitchen/scripts/kitchen.py validate",
   "nix develop --command spock check --no-cache --model fixed models/kitchen/lifecycle.spock",
   "for m in fix_without_reject no_tree_match claim_no_cas record_discarded take_keeps_old cover_ignores_head fix_cover_ignores_head end_head_only reject_keeps_cover; do nix develop --command spock check --no-cache --model \"$m\" models/kitchen/lifecycle.spock || exit 1; done",
   "nix develop --command spock prove --no-cache --model unbounded models/kitchen/lifecycle.spock",
