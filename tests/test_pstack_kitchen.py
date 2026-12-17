@@ -7801,17 +7801,24 @@ esac
         (self.fake / 'trust-dialog').touch()
         _, out = self.verify_app_unit('clean', 5)
         self.assertRegex(out, r'Prime verifier start failed in p\d+;')
+        scratch_id = self.state()['verifying']['scratch']
         self.assertIn(
-            f'its pane and scratch stay for inspection; kitchen.sh verify {self.store} --cancel ends the verification',
+            f'its pane and scratch stay for inspection. No Prime session is recorded, so kitchen.sh verify {self.store} --cancel cannot end the verification: '
+            f'close the pane, remove the scratch with kitchen.sh scratch {self.store} {scratch_id} --remove, and the open verification (.verifying in pair.json) needs the human',
             out,
         )
         self.assertNotIn('resume cleanup', out)
-        self.assertTrue(
-            (self.store / 'scratch' / self.state()['verifying']['scratch']).is_dir()
-        )
-        self.assertTrue(
-            (self.fake / 'panes' / self.state()['verifier']['pane_id']).exists()
-        )
+        self.assertTrue((self.store / 'scratch' / scratch_id).is_dir())
+        pane = self.state()['verifier']['pane_id']
+        self.assertTrue((self.fake / 'panes' / pane).exists())
+        # the named --cancel does fail with no session recorded, with the pane open or gone
+        self.run_sh('verify', str(self.store), '--cancel', code=5)
+        (self.fake / 'panes' / pane).unlink()
+        out = self.run_sh('verify', str(self.store), '--cancel', code=5)
+        self.assertIn('Prime verifier cleanup failed', out)
+        self.assertIn('verifying', self.state())
+        self.run_sh('scratch', str(self.store), scratch_id, '--remove')
+        self.assertFalse((self.store / 'scratch' / scratch_id).exists())
 
     def test_a_prime_verifier_that_reports_no_session_keeps_its_pane_scratch_and_the_record_of_how_it_was_launched(
         self,
