@@ -53,9 +53,12 @@
 // verdicts as they happen, as the code does by the append order of the store's verdicts.tsv, and has one
 // reject per unit. `fix_verify` closes `filed` and leaves `rejected`, as the code's
 // close of an unread reject does not void it for `voided_by`. `reject_apart_from_runs` is a constraint of
-// the bounded `fixed` check only: it cuts every state with a reject (filed or standing) beside a gates or
+// `fixed` and of every model that spreads `..fixed` without a `constraints` list of its own (`claim_no_cas`,
+// `record_discarded`, `take_keeps_old`, `cover_ignores_head`, `fix_cover_ignores_head`, `end_head_only`,
+// `reject_keeps_cover`): it cuts every state with a reject (filed or standing) beside a gates or
 // Verify run or `moved_recorded`, which share no state with it, as `one_landing` does for a landing record.
-// Without it `fixed` explores 22.9M states, with it 3.65M. `unbounded` and `unbounded_heads` carry no such
+// Without it `fixed` explores 22.9M states, with it 3.65M. `conformance`, `fix_without_reject` and
+// `no_tree_match` set their own list and so do not carry it. `unbounded` and `unbounded_heads` carry no such
 // constraint and prove the invariants without it. Its other limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
 // landing verdict or a verified fix still covers a rejected unit; a later unit may extend the rule there.
 //
