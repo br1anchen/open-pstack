@@ -12166,8 +12166,9 @@ esac
         (self.fake / 'trust-dialog').touch()
         self.run_sh('verify', str(self.store), '001', code=5)
         self.assertEqual(self.packet_fields()['verifier-outcome'], 'start-failed')
+        self.assertEqual(list((self.store / 'scratch').iterdir()), [])
 
-    def test_a_failed_pane_close_on_start_failure_records_start_failed_and_removes_the_scratch(
+    def test_a_failed_pane_close_on_start_failure_keeps_the_scratch_and_names_the_pane_and_its_removal(
         self,
     ):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
@@ -12185,10 +12186,17 @@ esac
         (shim / 'herdr').chmod(0o755)
         self.env['PATH'] = f'{shim}:{self.env["PATH"]}'
         out = self.run_sh('verify', str(self.store), '001', code=5)
-        # Today the close's result is ignored: the verifier pane p2 outlives the cleanup, the scratch is removed anyway, and the message does not mention the close.
         self.assertIn('asks whether to trust', out)
-        self.assertNotIn('close', out)
+        scratch = list((self.store / 'scratch').iterdir())
+        self.assertEqual(len(scratch), 1)
+        self.assertIn(
+            f'its pane p2 did not close, so it and its scratch {scratch[0].resolve()} stay: close the pane, then run kitchen.sh scratch {self.store} {scratch[0].name} --remove',
+            out,
+        )
         self.assertTrue((self.fake / 'panes' / 'p2').exists())
+        self.assertNotIn('verifying', self.state())
+        self.run_sh('verify', str(self.store), '--cancel', code=5)
+        self.run_sh('scratch', str(self.store), scratch[0].name, '--remove')
         self.assertEqual(list((self.store / 'scratch').iterdir()), [])
         self.assertEqual(self.packet_fields()['verifier-outcome'], 'start-failed')
 

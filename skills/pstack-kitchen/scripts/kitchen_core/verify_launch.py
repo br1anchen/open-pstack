@@ -376,8 +376,13 @@ def launch_verifier(v):
                 f'(open {v.kind} there and accept; every scratch under it is then trusted), or verify with another kind'
             )
             m.pane_key(pane, 'esc')
-        m.pane_close(pane)
-        vs.remove_scratch(v.ctx, store, v.scratch_id)
+        if m.pane_close(pane):
+            vs.remove_scratch(v.ctx, store, v.scratch_id)
+        else:
+            why += (
+                f'; its pane {pane} did not close, so it and its scratch {v.scratch} stay: '
+                f'close the pane, then run kitchen.sh scratch {store} {v.scratch_id} --remove'
+            )
         vs.set_outcome(v.packet, 'start-failed')
         raise VerifierStartFailed(why)
     return pane, started
