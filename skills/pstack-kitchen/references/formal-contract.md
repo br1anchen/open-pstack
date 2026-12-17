@@ -505,17 +505,32 @@ It exits 0 when every result is `pass`, else 2. A second run at the same head re
   review is deterministic.
 - joo diffs each manifest at base and head, and flags any change that removes or
   weakens a guarantee:
-  - a weakened `statement` or spec;
+  - a weakened `statement`, or weakened content of a spec file;
+  - a removed or changed `covers` or `spec` glob (an added glob is no
+    weakening);
   - a reduced bound, or a lowered or removed floor;
   - a changed `breaks`;
   - a model bound below its floor;
+  - a changed property `command`, negative control `command` or replay
+    `command`;
+  - a removed property;
   - a removed negative control, or a control that drops `expect_exit` or
-    `expect_output`, widens its `expect_exit` list or changes its
-    `expect_output` pattern, which weakens it as a dropped id does (a control
-    with neither is `caught` unconfirmed);
+    `expect_output`, names an `expect_exit` code the base does not, or changes
+    its `expect_output` pattern, which weakens it as a dropped id does (a
+    control with neither is `caught` unconfirmed). Removing a code can only
+    turn `caught` into `missed`, and `12` and `[12]` are the same list, so a
+    narrowed list is no weakening. Whether one regular expression accepts less
+    than another cannot be read off a diff, so any `expect_output` change
+    counts;
   - a removed model, model invariant, replay, `covered`
     function or `retained_tests` entry;
+  - a model's changed `expect`;
+  - a changed `kind`;
+  - a demoted `tier` (`fast`, then `behavioral`, `landing`, `scheduled`, each
+    running less often); the reviewer asks for the reason, as with
+    `over_budget_reason`;
   - an added `assumptions` or `trusted_markers` entry;
+  - a removed `trusted_markers` entry;
   - `block` turned from true to false;
   - a new `subsumes_tests` entry.
 
@@ -541,11 +556,9 @@ an `escalate:` line, and `kitchen.sh dispatch` stamps them into the brief:
   define or one manifest defines twice (the first keeps it). Nothing raises: a wrongly typed value is
   read as absent.
 
-A property's weakening (a lower bound or floor, a changed `breaks`, a dropped
-control or expectation, a removed model or replay, an added assumption, a
-lowered `block`, a new `subsumes_tests` entry) is a manifest change, so it
-escalates as `manifest changed`; naming which weakening it is stays with the
-judge's list above. The kitchen keeps no second copy of that list.
+A weakening on the judge's list above is a manifest change, so it escalates as
+`manifest changed`; naming which weakening it is stays with the judge's list.
+The kitchen keeps no second copy of that list.
 
 A hit is new by kind, path and line text, counted against the base tree: a line
 that only moved is no hit, three identical lines against two at the base are
