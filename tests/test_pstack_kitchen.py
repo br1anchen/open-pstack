@@ -10166,11 +10166,24 @@ esac
         self.run_sh('verify', str(self.store), '001', '--every', '0', code=2)
         self.assertEqual(self.ledger_rows(), [('001', 'invalid')])
 
-    def test_verdict_ledger_gets_nothing_from_a_wait_that_loses_the_close(self):
+    def test_verdict_ledger_keeps_only_the_winners_row_when_a_wait_loses_the_close(
+        self,
+    ):
         first = self.open_slow_verification()
         self.written_verdict(first, 'reject', findings='1. x')
-        self.lose_a_wait(lambda: self.finish_close(first, 'reject'))
-        self.assertEqual(self.ledger_rows(), [])
+
+        def winner():
+            verdict_ledger.append(
+                str(self.store),
+                first['verdict'],
+                ['001'],
+                'reject',
+                self.git('rev-parse', 'HEAD'),
+            )
+            self.finish_close(first, 'reject')
+
+        self.lose_a_wait(winner)
+        self.assertEqual(self.ledger_rows(), [('001', 'reject')])
 
     def test_verdict_ledger_records_a_gates_mode_verdict_clean(self):
         b = self.brief('001', 'docs', ['docs/**'])
@@ -10190,9 +10203,25 @@ esac
 
     def test_verdict_ledger_gives_a_covers_fix_a_row_for_each_unit_it_names(self):
         self.three_units()
-        self.run_sh('verify', str(self.store), '003', '--covers', '001,002')
-        units = sorted(unit for unit, _ in self.ledger_rows())
-        self.assertEqual(units, ['001', '002', '003'])
+        self.env.update({'KITCHEN_VERIFY_POLL_S': '0', 'KITCHEN_VERDICT_SETTLE_S': '0'})
+        (self.fake / 'verdict-mode').write_text('slow')
+        self.run_sh(
+            'verify',
+            str(self.store),
+            '003',
+            '--covers',
+            '001,002',
+            '--every',
+            '0',
+            '--timeout',
+            '60',
+            code=4,
+        )
+        open_ = self.state()['verifying']
+        units = open_['units'].split()
+        self.written_verdict(open_, 'clean', units=' '.join(units))
+        self.run_sh('verify', str(self.store), '--wait', '--every', '1')
+        self.assertEqual(sorted(unit for unit, _ in self.ledger_rows()), sorted(units))
         self.assertEqual({status for _, status in self.ledger_rows()}, {'clean'})
         verdicts = {
             line.split('\t')[2]
