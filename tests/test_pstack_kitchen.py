@@ -12138,6 +12138,31 @@ esac
         self.run_sh('verify', str(self.store), '001', code=5)
         self.assertEqual(self.packet_fields()['verifier-outcome'], 'start-failed')
 
+    def test_a_failed_pane_close_on_start_failure_records_start_failed_and_removes_the_scratch(
+        self,
+    ):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 9\n')
+        self.write('tests/test_app.py', 'x = 9\n')
+        self.done(b, self.commit('util'))
+        (self.fake / 'trust-dialog').touch()
+        shim = Path(self.tmp.name) / 'closefail'
+        shim.mkdir()
+        real = shutil.which('herdr', path=self.env['PATH'])
+        (shim / 'herdr').write_text(
+            f'#!/bin/bash\n[ "$1 $2" = "pane close" ] && exit 1\nexec {real} "$@"\n'
+        )
+        (shim / 'herdr').chmod(0o755)
+        self.env['PATH'] = f'{shim}:{self.env["PATH"]}'
+        out = self.run_sh('verify', str(self.store), '001', code=5)
+        # Today the close's result is ignored: the verifier pane p2 outlives the cleanup, the scratch is removed anyway, and the message does not mention the close.
+        self.assertIn('asks whether to trust', out)
+        self.assertNotIn('close', out)
+        self.assertTrue((self.fake / 'panes' / 'p2').exists())
+        self.assertEqual(list((self.store / 'scratch').iterdir()), [])
+        self.assertEqual(self.packet_fields()['verifier-outcome'], 'start-failed')
+
     def test_landing_and_escalated_packets_name_their_class(self):
         self.verify_landing()
         self.assertEqual(
