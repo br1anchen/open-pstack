@@ -18380,6 +18380,21 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn('preflight', got['stderr'])
         self.assertNotIn('agent start', got['calls'])
 
+    def test_failover_refuses_a_sidekick_that_starts_working_during_the_preflights(
+        self,
+    ):
+        good = {'kind': 'claude', 'args': ['--model', 'claude-opus-5-5']}
+        world = self.failover_chain_world([{'kind': 'devin', 'args': []}, good])
+        # the first `agent get` says idle and arms the hook for the next one, which flips s1 to working
+        world['once'] = {
+            'get': 'printf \'#!/bin/sh\\nprintf "working devin\\\\n" >"$FAKE/agents/s1"\\n\' >"$FAKE/once/get"\nchmod +x "$FAKE/once/get"\n'
+        }
+        args = {**world, 'args': ['failover', '{st}']}
+        got = self.script_run('failover-reread', root / 'skills', 'pstack-pair', args)
+        self.assertEqual(got['rc'], 5, got['stderr'])
+        self.assertIn('sidekick s1 is working', got['stderr'])
+        self.assertNotIn('agent start', got['calls'])
+
     def test_rotate_refuses_and_reports_what_a_caller_reads(self):
         self.check_port(
             self.rotate_cases(),
