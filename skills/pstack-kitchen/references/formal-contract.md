@@ -534,7 +534,7 @@ It exits 0 when every result is `pass`, else 2. A second run at the same head re
   - a demoted `tier` (`fast`, then `behavioral`, `landing`, `scheduled`, each
     running less often); the reviewer asks for the reason, as with
     `over_budget_reason`;
-  - an added `assumptions` or `trusted_markers` entry;
+  - an added `assumptions` entry;
   - a removed `trusted_markers` entry;
   - `block` turned from true to false;
   - a new `subsumes_tests` entry.
