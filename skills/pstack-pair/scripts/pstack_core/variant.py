@@ -181,6 +181,10 @@ class Variant:
     def startup(self, ctx, words):
         """Runs once per invocation, after the entry checks and before dispatch, for every command word."""
 
+    def status_lines(self, store):
+        """Lines `status` prints after the snooze lines, each ending in a newline; the pair adds none."""
+        return ''
+
     # Whole commands this variant runs in place of the core's, by name, for the names in cli.OVERRIDABLE. Every variant defines its own table
     # in its own class body: a table inherited from another variant would give a skill commands it never chose (kitchen's spawn is the pair's,
     # not the trio's).

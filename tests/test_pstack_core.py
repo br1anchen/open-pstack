@@ -8700,6 +8700,9 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 1, (text, args))
                 self.assertIn(f'pair.json is damaged: {reason}', r.stderr, (text, args))
 
+    def test_the_base_variant_adds_no_verified_step_status_lines(self):
+        self.assertEqual(Variant().status_lines(str(self.path)), '')
+
     def test_status_without_a_pair_json_says_so_and_exits_2(self):
         st = self.path / 'state/pstack/pair/nope'
         st.mkdir(parents=True)

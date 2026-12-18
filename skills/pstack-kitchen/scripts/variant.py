@@ -286,6 +286,13 @@ class KitchenVariant(TrioVariant):
 
             record_skill_build(ctx, words[1])
 
+    def status_lines(self, store):
+        """`verified-step: NNN since hh:mm` for each unit stepped after a clean verdict that no later verdict has replaced."""
+        load_kitchen_core()
+        from kitchen_core.verdict_ledger import verified_step_lines
+
+        return verified_step_lines(store)
+
     verify_job = staticmethod(
         verify_job
     )  # finish (kitchen_core.step) keeps its Verify run where report_ready looks for it

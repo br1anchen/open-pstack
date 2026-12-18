@@ -6561,6 +6561,29 @@ esac
                     self.assertNotIn('warn:', out)
                     self.assertEqual(events.count('verified-step'), before)
 
+    def test_verified_step_status_line_stays_until_a_newer_ledger_row_replaces_it(self):
+        from kitchen_core import verdict_ledger
+
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        append = lambda name, status: verdict_ledger.append(  # noqa: E731
+            str(self.store),
+            str(self.store / f'verdicts/{name}'),
+            ['001'],
+            status,
+            'abc',
+        )
+        self.assertNotIn('verified-step:', self.run_sh('status', str(self.store)))
+        append('001-util-v1.md', 'clean')
+        self.write('src/util.py', 'X = 21\n')
+        self.write('tests/test_app.py', 'x = 21\n')
+        self.run_sh('step', str(self.store), self.commit('after clean'), 'after')
+        self.assertRegex(
+            self.run_sh('status', str(self.store)),
+            r'(?m)^verified-step: 001 since \d\d:\d\d$',
+        )
+        append('001-util-v2.md', 'clean')
+        self.assertNotIn('verified-step:', self.run_sh('status', str(self.store)))
+
     def test_a_resumed_units_commit_is_checked_against_its_own_diff(self):
         self.write('src/util.py', 'X = 3\n')
         self.write('tests/test_app.py', 'x = 3\n')

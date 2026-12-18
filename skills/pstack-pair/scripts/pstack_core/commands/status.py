@@ -169,6 +169,7 @@ def lines(ctx, store, out):
             )
     out.write(nest.status_line(store))
     out.write(snooze.status_lines(store))
+    out.write(ctx.variant.status_lines(store))
     scratch = [w for line in names(pair, 'scratch') for w in line.split()]
     if scratch:
         out.write(

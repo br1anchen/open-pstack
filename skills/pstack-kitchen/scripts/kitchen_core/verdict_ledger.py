@@ -8,7 +8,7 @@ import time
 from typing import NamedTuple
 
 from pstack_core.errors import PairError
-from pstack_core.store import read_text
+from pstack_core.store import events, read_text
 
 FILE = 'verdicts.tsv'
 HEADER = 'at\tunit\tverdict\tstatus\thead'
@@ -113,3 +113,27 @@ def newest_for(rows, unit):
 def seq_of(unit):
     """The ledger's name for a unit: its sequence number, the part of `NNN-slug` before the first hyphen."""
     return unit.split('-', 1)[0]
+
+
+def verified_step_lines(store):
+    """The `verified-step: NNN since hh:mm` lines of `status`: a unit whose newest `verified-step` event still names the verdict of its newest clean
+    ledger row, so no later verdict has been recorded for it. A ledger that cannot be read lists nothing."""
+    try:
+        rows = load(store)
+    except LedgerError:
+        return ''
+    newest = {}
+    for line in events(store):
+        fields = line.split('\t')
+        if len(fields) >= 6 and fields[3] == 'verified-step':
+            newest[seq_of(fields[4])] = fields
+    out = ''
+    for unit, fields in newest.items():
+        row = newest_for(rows, unit)
+        if row is None or row.status != 'clean':
+            continue
+        if fields[5].split(' ', 1)[-1] != os.path.basename(row.verdict):
+            continue
+        since = time.strftime('%H:%M', time.localtime(int(fields[1])))
+        out += f'verified-step: {unit} since {since}\n'
+    return out
