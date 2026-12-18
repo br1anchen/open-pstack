@@ -614,11 +614,15 @@ def marker_kind(marker: str) -> str:
     return m.group(0) if m and m.group(0) in MARKER_KINDS else 'trusted'
 
 
+def _lines(text: str) -> list[str]:
+    return re.split(r'\r\n|\r|\n', text)
+
+
 def markers(text_by_path: dict[str, str], trusted_markers: list[str]) -> list[dict]:
     """One row for each line of a file and kind of marker the line contains, sorted by path, line and kind."""
     rows = set()
     for path, text in text_by_path.items():
-        for number, line in enumerate(re.split(r'\r\n|\r|\n', text), 1):
+        for number, line in enumerate(_lines(text), 1):
             for marker in trusted_markers:
                 if marker and marker in line:
                     rows.add((path, number, marker_kind(marker)))
@@ -670,7 +674,7 @@ def new_marker_hits(
                 (
                     row['kind'],
                     row['path'],
-                    texts[row['path']].split('\n')[row['line'] - 1],
+                    _lines(texts[row['path']])[row['line'] - 1],
                 ),
             )
             for row in markers(texts, trusted_markers)

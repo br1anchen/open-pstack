@@ -16895,6 +16895,22 @@ class FormalRunTests(KitchenTests):
                 got = self.formal.markers({'f.py': text}, ['trusted:'])
                 self.assertEqual(got, [{'kind': 'trusted', 'path': 'f.py', 'line': 3}])
 
+    def test_formal_new_marker_hits_number_lines_like_markers(self):
+        cases = {
+            'cr': '\r'.join(['a', 'b', 'x  # trusted: why', 'd']),
+            'stray-cr': 'a\rb\nx  # trusted: why\nd',
+        }
+        for name, text in cases.items():
+            with self.subTest(eol=name):
+                hits = self.formal.new_marker_hits(
+                    {'f.py': text}, {'f.py': 'a\nb\nc\nd'}, ['trusted:']
+                )
+                self.assertEqual(hits, [{'kind': 'trusted', 'path': 'f.py', 'line': 3}])
+                same = self.formal.new_marker_hits(
+                    {'f.py': text}, {'f.py': text}, ['trusted:']
+                )
+                self.assertEqual(same, [])
+
     def test_formal_report_violated_message_table(self):
         rows = [
             ({'violated': 'x'}, ['violated needs outcome fail']),
