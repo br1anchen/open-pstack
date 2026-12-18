@@ -10660,6 +10660,22 @@ class CoreTests(unittest.TestCase):
                     'steps/001-x.tsv': '1\t{c2}\t500\t\tbefore the amend\n',
                 },
             ),
+            'a report head that abbreviates an unresolvable range head': world(
+                files={
+                    'verdicts/001-x-v1.md': clean['verdicts/001-x-v1.md'].replace(
+                        '{c1}..{c2}', '{c1}..deadbeef0'
+                    ),
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: deadbee\n',
+                },
+            ),
+            'equal full names that do not resolve': world(
+                files={
+                    'verdicts/001-x-v1.md': clean['verdicts/001-x-v1.md'].replace(
+                        '{c1}..{c2}', '{c1}..deadbeefcafe'
+                    ),
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: deadbeefcafe\n',
+                },
+            ),
             'an orphan step sha before the report': world(
                 files={
                     **clean,
@@ -11004,6 +11020,14 @@ class CoreTests(unittest.TestCase):
             'a step recorded in the same second as the passing finish': (
                 2,
                 'was recorded after it',
+            ),
+            'a report head that abbreviates an unresolvable range head': (
+                2,
+                'its evidence is missing (unit head: ',
+            ),
+            'equal full names that do not resolve': (
+                2,
+                'its evidence is missing (unit head: ',
             ),
             'a step recorded before the report': (0, 'land-check: pass'),
             'an amend after the report recorded as a step': (

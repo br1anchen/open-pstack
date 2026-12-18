@@ -451,8 +451,6 @@ def verdict_cover(store, seq, verdict, indexes=None):
     proved = verdict.refs()[1]
     if not proved:
         return Cover('unknown', cause='no range')
-    if all(heads_match(h, proved) for h in heads):
-        return Cover('holds')
     root = repo_root(store)
     proved_commit = commit_of(root, proved)
     if not proved_commit:
