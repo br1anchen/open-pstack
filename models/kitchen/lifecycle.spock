@@ -662,13 +662,16 @@ impl State {
         exists h: Commit { exists p: Commit { (u, h) in self.head && (u, p) in self.proved && self.own_cover(p, h) } }
     }
 
+    // The landing commit lc holds the head h: the same commit, a rebase or squash of it, or (TREE_ANY) a tree match.
+    fn landing_holds(self, lc: Commit, h: Commit) -> Bool {
+        lc == h || (lc, h) in self.rebased || (lc, h) in self.squashed
+            || (h, lc) in self.squashed || (TREE_ANY && (lc, h) in self.other)
+    }
+
     // A clean landing verdict's range holds the unit's head.
     fn landing_covered(self, u: Unit) -> Bool {
         exists h: Commit {
-            (u, h) in self.head
-                && (exists lc: Commit { lc in self.landing
-                    && (lc == h || (lc, h) in self.rebased || (lc, h) in self.squashed
-                        || (h, lc) in self.squashed || (TREE_ANY && (lc, h) in self.other)) })
+            (u, h) in self.head && (exists lc: Commit { lc in self.landing && self.landing_holds(lc, h) })
         }
     }
 
@@ -749,12 +752,7 @@ impl State {
         && (all u in self.accepted {
             all h: Commit {
                 all lc in self.landing {
-                    ((u, h) in self.head
-                        && (lc == h
-                            || (lc, h) in self.rebased
-                            || (lc, h) in self.squashed
-                            || (h, lc) in self.squashed
-                            || (TREE_ANY && (lc, h) in self.other)))
+                    ((u, h) in self.head && self.landing_holds(lc, h))
                         ==> (lc in self.verified && self.landing_carries(lc, h))
                 }
             }
