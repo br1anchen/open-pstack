@@ -10627,6 +10627,13 @@ class CoreTests(unittest.TestCase):
                 },
                 events=reported(1000),
             ),
+            'a step recorded in the same second as the passing finish': world(
+                files={
+                    **clean,
+                    'steps/001-x.tsv': '1\t{c3}\t1000\t\tsame second\n',
+                },
+                events=reported(1000),
+            ),
             'a step recorded before the report': world(
                 files={
                     **clean,
@@ -10991,6 +10998,10 @@ class CoreTests(unittest.TestCase):
                 'covered: unit 001 by the clean landing verdict',
             ),
             'a step recorded after the report and before the verification': (
+                2,
+                'was recorded after it',
+            ),
+            'a step recorded in the same second as the passing finish': (
                 2,
                 'was recorded after it',
             ),

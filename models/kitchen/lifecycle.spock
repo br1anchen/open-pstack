@@ -94,10 +94,10 @@
 // (`landing_range_covering`), which the landing clause of target 1 models. A fix covers the unit while its
 // verdict's proved commit `cover_carries` the fix's head and the unit's (FIX_COVER_HEAD, landing.py
 // `verified_fix`). Each false is the code before unit 033, which compared no head. A step counts against a
-// unit verdict when it was recorded after the unit's report's first passing finish (units 037/038); the
+// unit verdict when it was recorded at or after the unit's report's first passing finish (units 037/038); the
 // model proves a verdict atomically on the unit's current head. A step recorded before that finish never
 // counts in the code (the report's head replaces it), so model and code agree there. Only the unit's LAST
-// step can join `recorded_heads`, and it joins in three cases: it was recorded after the report's first
+// step can join `recorded_heads`, and it joins in three cases: it was recorded at or after the report's first
 // passing finish, it has no epoch, or the report has no passing finish (`report_time` None).
 // `verdict_cover` then refuses a verdict whose proved head does not carry it, where the model, proving the
 // current head atomically, covers: the model is looser than the code for that step.

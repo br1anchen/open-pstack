@@ -425,7 +425,7 @@ def report_time(store, brief):
 
 def recorded_heads(store, brief):
     """The heads the store recorded for a unit that a verdict has to hold, as named: its report's head:, always (the verifier's range head judges it),
-    and its last step's sha when that step was recorded after the report named its head (`report_time`), whatever its shape. A step recorded before
+    and its last step's sha when that step was recorded at or after the report named its head (`report_time`; a step in the same second counts, since epochs have no finer order), whatever its shape. A step recorded before
     the report never counts: the report's head replaced it. A step with no epoch, or a unit with no passing finish at the report's head, counts."""
     report = expected_report(store, brief)
     named = header_field(report, 'head') if os.path.isfile(report) else ''
@@ -433,7 +433,7 @@ def recorded_heads(store, brief):
     last = StepLog(store, brief).last()
     if last and last.sha and last.sha not in heads:
         reported = report_time(store, brief)
-        if last.epoch is None or reported is None or last.epoch > reported:
+        if last.epoch is None or reported is None or last.epoch >= reported:
             heads.append(last.sha)
     return heads
 
