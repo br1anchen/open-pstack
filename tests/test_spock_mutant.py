@@ -1,5 +1,6 @@
 """scripts/spock-mutant.py reports its own failures as 64, and the Spock model cites real functions."""
 
+import ast
 import re
 import shutil
 import stat
@@ -224,11 +225,23 @@ class ModelCitationTests(unittest.TestCase):
         self.assertGreater(len(cites), 10)
         for path, function in cites:
             with self.subTest(f'{path}:{function}'):
-                source = (ROOT / path).read_text()
+                tree = ast.parse((ROOT / path).read_text())
                 owner, _, name = function.rpartition('.')
+                scope = tree.body
                 if owner:
-                    self.assertRegex(source, rf'(?m)^class {re.escape(owner)}\b')
-                self.assertRegex(source, rf'(?m)^\s*def {re.escape(name)}\(')
+                    classes = [
+                        n
+                        for n in tree.body
+                        if isinstance(n, ast.ClassDef) and n.name == owner
+                    ]
+                    self.assertTrue(classes, f'no class {owner} in {path}')
+                    scope = classes[0].body
+                self.assertTrue(
+                    any(
+                        isinstance(n, ast.FunctionDef) and n.name == name for n in scope
+                    ),
+                    f'{function} is not defined directly in {path}',
+                )
 
 
 if __name__ == '__main__':
