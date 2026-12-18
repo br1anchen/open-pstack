@@ -382,7 +382,9 @@ no property has, `--at` and `--head`. Reads come from two places:
   the manifest has none or when the version command failed.
 - `bounds` is copied from the manifest, `{}` without one.
 - `assumptions` has one row for each line of a `covers` or `spec` file (files
-  that are not UTF-8 are skipped) and kind of marker it contains. A marker is a
+  that are not UTF-8 are skipped) and kind of marker it contains. A file that
+  is not UTF-8 is never scanned for markers, and a change to it still escalates
+  the unit with `formal: <id> covered code changed`. A marker is a
   `trusted_markers` string; its `kind` is its leading identifier when that is
   `assume`, `sorry`, `axiom`, `admit` or `external_body`, else `trusted`
   (`assume(` gives `assume`, `#[verifier::external_body]` gives `trusted`).
