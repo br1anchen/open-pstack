@@ -473,6 +473,19 @@ def record_chain(store, chain, index):
     update(store, mutate)
 
 
+def report_steps(store, chain, steps):
+    """The steps `walk_chain` took: each entry that failed is said on stderr and, when an entry follows it, recorded as a failover to that one."""
+    for failed, reason in steps:
+        sys.stderr.write(f'{chain[failed]["kind"]} failed {reason}\n')
+        if failed + 1 < len(chain):
+            record_failover(
+                store,
+                entry_label(chain[failed]),
+                entry_label(chain[failed + 1]),
+                reason,
+            )
+
+
 def start_chain(ctx, store, request, chain, start):
     """Starts the sidekick on the first entry of chain from `start` whose preflight passes, with a failover event and line for each entry that failed.
     The first entry takes the request's own permission and arguments; a later one starts with its kind's default permission and its own arguments.
@@ -487,15 +500,7 @@ def start_chain(ctx, store, request, chain, start):
             start_preflight,
         )
     )
-    for failed, reason in steps:
-        sys.stderr.write(f'{chain[failed]["kind"]} failed {reason}\n')
-        if failed + 1 < len(chain):
-            record_failover(
-                store,
-                entry_label(chain[failed]),
-                entry_label(chain[failed + 1]),
-                reason,
-            )
+    report_steps(store, chain, steps)
     if index is None:
         if len(chain) == 1:
             raise NoFallback(
