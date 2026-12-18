@@ -26721,7 +26721,10 @@ def landing_after_reject(lines):
     """The known divergences of a trace: where the model says a clean landing verdict covers a unit that a reject, filed after it, rejected, land-check
     refuses the unit or covers it by its verified fix (the landing route honours a standing reject, brief 056; the model keeps no start order for it,
     a limit stated in models/kitchen/lifecycle.spock)."""
-    return dict.fromkeys(lines, 'expected a landing line, got')
+    return dict.fromkeys(
+        lines,
+        r"expected a landing line, got \['(unverified: unit \d+|covered: unit \d+ by its verified fix)",
+    )
 
 
 class KitchenConformanceTests(unittest.TestCase):
@@ -26738,9 +26741,10 @@ class KitchenConformanceTests(unittest.TestCase):
         return ConformanceWorld(host, events)
 
     def replay(self, name, known=None, events=None):
-        """Replays the trace and asserts each observation. `known` maps a line (1-based) that diverges to a substring of its problem text, each
+        """Replays the trace and asserts each observation. `known` maps a line (1-based) that diverges to a regex its problem text must match (`re.search`), each
         named in a comment at its test: the replay asserts that exactly those lines diverge, each with that problem, so a fix of the divergence
-        or a different failure on its line fails the test until its row is changed."""
+        or a different failure on its line fails the test until its row is changed; a known line that no longer diverges is named as gone even
+        when other lines diverge."""
         known = known or {}
         events = events or conformance_trace(name)
         world = self.world(events)
@@ -26763,14 +26767,16 @@ class KitchenConformanceTests(unittest.TestCase):
                     f'{name} line {line}: {event["action"]} {event["args"]}: {problem}\n{output}',
                 )
         self.assertGreater(asserted, 0, f'{name} has no observation')
-        self.assertEqual(
-            sorted(diverged),
-            sorted(known),
-            '\n'.join(d[1] for d in diverged.values())
-            or f'{name}: a known divergence is gone',
-        )
+        gone = sorted(set(known) - set(diverged))
+        extra = sorted(set(diverged) - set(known))
+        messages = []
+        if gone:
+            messages.append(f'{name}: known divergence gone at line(s) {gone}')
+        messages.extend(diverged[line][1] for line in extra)
+        if messages:
+            self.fail('\n'.join(messages))
         for line, expected in known.items():
-            self.assertIn(expected, diverged[line][0], diverged[line][1])
+            self.assertRegex(diverged[line][0], expected, diverged[line][1])
 
     def test_kitchen_conformance_replays_trace_001(self):
         self.replay('trace-001', known=landing_after_reject((13,)))
@@ -26882,15 +26888,53 @@ class KitchenConformanceTests(unittest.TestCase):
 
     def test_kitchen_conformance_a_known_divergence_that_is_gone_fails(self):
         with self.assertRaisesRegex(
-            AssertionError, re.escape('[9, 27] != [9, 24, 27]')
+            AssertionError, r'known divergence gone at line\(s\) \[24\]'
         ):
             self.replay(
                 'trace-002',
                 known={
                     **landing_after_reject((9, 27)),
-                    24: 'expected a landing line, got []',
+                    24: r'expected a landing line, got \[\]',
                 },
             )
+
+    def test_kitchen_conformance_a_gone_line_is_named_beside_an_unknown_divergence(
+        self,
+    ):
+        with self.assertRaises(AssertionError) as caught:
+            self.replay(
+                'by hand',
+                known={2: 'expected an unverified line'},
+                events=self.VOID_DIVERGENCE,
+            )
+        message = str(caught.exception)
+        self.assertIn('by hand: known divergence gone at line(s) [2]', message)
+        self.assertIn('by hand line 7: obs_uncovered', message)
+        self.assertIn('expected an unverified line', message)
+
+    def test_kitchen_conformance_the_landing_pattern_matches_only_the_real_outcomes(
+        self,
+    ):
+        pattern = landing_after_reject((1,))[1]
+        rows = [
+            (
+                "expected a landing line, got ['unverified: unit 3 has no verdict']",
+                True,
+            ),
+            (
+                "expected a landing line, got ['covered: unit 3 by its verified fix, unit 5']",
+                True,
+            ),
+            ('expected a landing line, got []', False),
+            (
+                "expected a landing line, got ['covered: unit 3 by the clean landing verdict abc']",
+                False,
+            ),
+            ("expected silence, got ['unverified: unit 3 has no verdict']", False),
+        ]
+        for problem, matches in rows:
+            with self.subTest(problem=problem):
+                self.assertEqual(bool(re.search(pattern, problem)), matches)
 
     def test_kitchen_conformance_an_action_with_no_row_fails_by_name(self):
         with self.assertRaisesRegex(ConformanceError, 'action frobnicate has no row'):
