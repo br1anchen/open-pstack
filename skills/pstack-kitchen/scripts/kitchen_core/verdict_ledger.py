@@ -7,7 +7,6 @@ import os
 import time
 from typing import NamedTuple
 
-from pstack_core import git
 from pstack_core.errors import PairError
 from pstack_core.store import events, read_text
 
@@ -118,8 +117,8 @@ def seq_of(unit):
 
 def verified_step_lines(store):
     """The `verified-step: NNN since hh:mm` lines of `status`: a unit whose newest ledger row is clean and has a `verified-step` event whose commit
-    that row's head does not contain. `since` is the earliest such event. A commit that no longer resolves is not open (land-check owns a rewritten
-    unit). A ledger or store that cannot be read lists nothing."""
+    that row's head does not contain. `since` is the earliest such event. A step is open only while its commit is reachable from the checkout's
+    HEAD: one rewritten (squashed, rebased) or gone, or that does not resolve, is not open (land-check owns a rewritten unit). A ledger or store that cannot be read lists nothing."""
     from . import units
 
     try:
@@ -139,9 +138,9 @@ def verified_step_lines(store):
             continue
         for fields in found:
             commit = fields[5].split(' ', 1)[0]
-            if git.ok(
-                root, 'rev-parse', '--verify', '-q', f'{commit}^{{commit}}'
-            ) and not (units.is_ancestor(root, commit, row.head)):
+            if units.is_ancestor(root, commit, 'HEAD') and not units.is_ancestor(
+                root, commit, row.head
+            ):
                 since = time.strftime('%H:%M', time.localtime(int(fields[1])))
                 out += f'verified-step: {unit} since {since}\n'
                 break

@@ -6571,40 +6571,65 @@ esac
         self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
         base = self.git('rev-parse', 'HEAD')
         t1, t2 = 1797600000, 1797603600
-        # (label, ledger rows as (name, status, head index), step commit indexes, line expected)
+        # (label, ledger rows as (name, status, head index), step commit indexes, line expected, how the step is lost: '' kept,
+        # 'reset' (HEAD moved back off it, still in the object store) or 'missing' (the event names a commit that does not resolve))
         table = [
             (
                 'verdict head predates the step',
                 [('v1', 'clean', 0), ('v2', 'clean', 0)],
                 [1],
                 True,
+                '',
             ),
             (
                 'verdict head contains the step',
                 [('v1', 'clean', 0), ('v2', 'clean', 1)],
                 [1],
                 False,
+                '',
             ),
-            ('since is the earliest open step', [('v1', 'clean', 0)], [1, 2], True),
+            ('since is the earliest open step', [('v1', 'clean', 0)], [1, 2], True, ''),
             (
                 'newest row rejects',
                 [('v1', 'clean', 0), ('v2', 'reject', 0)],
                 [1],
                 False,
+                '',
+            ),
+            (
+                'step squashed away (not on HEAD history)',
+                [('v1', 'clean', 0)],
+                [1],
+                False,
+                'reset',
+            ),
+            (
+                'step commit does not resolve',
+                [('v1', 'clean', 0)],
+                [1],
+                False,
+                'missing',
             ),
         ]
-        for n, (label, rows, steps, shown) in enumerate(table):
+        for n, (label, rows, steps, shown, lost) in enumerate(table):
             with self.subTest(label):
                 self.git('reset', '-q', '--hard', base)
                 commits = [base]
                 for k in steps:
                     self.write('src/util.py', f'X = {n}{k}\n')
                     commits.append(self.commit(f'case {n} step {k}'))
+                stepped = list(commits)
+                if lost == 'reset':
+                    self.git('reset', '-q', '--hard', base)
+                elif lost == 'missing':
+                    stepped = [base] + ['0123456789abcdef' * 2 + '01234567'] * len(
+                        steps
+                    )
                 (self.store / 'verdicts.tsv').unlink(missing_ok=True)
                 with open(self.store / 'events.tsv', 'a') as f:
                     for k, at in zip(steps, (t1, t2), strict=False):
                         f.write(
-                            f'x\t{at}\tsidekick\tverified-step\t001-util\t{commits[k][:9]} 001-util-v1.md\n'
+                            f'x\t{at}\tsidekick\tverified-step\t001-util\t{stepped[k][:9]} 001-util-v1.md\n'
                         )
                 for name, status, h in rows:
                     verdict_ledger.append(
