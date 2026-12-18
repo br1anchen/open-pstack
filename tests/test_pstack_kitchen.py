@@ -6561,28 +6561,70 @@ esac
                     self.assertNotIn('warn:', out)
                     self.assertEqual(events.count('verified-step'), before)
 
-    def test_verified_step_status_line_stays_until_a_newer_ledger_row_replaces_it(self):
+    def test_verified_step_status_line_stays_until_a_clean_verdict_head_contains_the_step(
+        self,
+    ):
+        import time
+
         from kitchen_core import verdict_ledger
 
         self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
-        append = lambda name, status: verdict_ledger.append(  # noqa: E731
-            str(self.store),
-            str(self.store / f'verdicts/{name}'),
-            ['001'],
-            status,
-            'abc',
-        )
-        self.assertNotIn('verified-step:', self.run_sh('status', str(self.store)))
-        append('001-util-v1.md', 'clean')
-        self.write('src/util.py', 'X = 21\n')
-        self.write('tests/test_app.py', 'x = 21\n')
-        self.run_sh('step', str(self.store), self.commit('after clean'), 'after')
-        self.assertRegex(
-            self.run_sh('status', str(self.store)),
-            r'(?m)^verified-step: 001 since \d\d:\d\d$',
-        )
-        append('001-util-v2.md', 'clean')
-        self.assertNotIn('verified-step:', self.run_sh('status', str(self.store)))
+        base = self.git('rev-parse', 'HEAD')
+        t1, t2 = 1797600000, 1797603600
+        # (label, ledger rows as (name, status, head index), step commit indexes, line expected)
+        table = [
+            (
+                'verdict head predates the step',
+                [('v1', 'clean', 0), ('v2', 'clean', 0)],
+                [1],
+                True,
+            ),
+            (
+                'verdict head contains the step',
+                [('v1', 'clean', 0), ('v2', 'clean', 1)],
+                [1],
+                False,
+            ),
+            ('since is the earliest open step', [('v1', 'clean', 0)], [1, 2], True),
+            (
+                'newest row rejects',
+                [('v1', 'clean', 0), ('v2', 'reject', 0)],
+                [1],
+                False,
+            ),
+        ]
+        for n, (label, rows, steps, shown) in enumerate(table):
+            with self.subTest(label):
+                self.git('reset', '-q', '--hard', base)
+                commits = [base]
+                for k in steps:
+                    self.write('src/util.py', f'X = {n}{k}\n')
+                    commits.append(self.commit(f'case {n} step {k}'))
+                (self.store / 'verdicts.tsv').unlink(missing_ok=True)
+                with open(self.store / 'events.tsv', 'a') as f:
+                    for k, at in zip(steps, (t1, t2)):
+                        f.write(
+                            f'x\t{at}\tsidekick\tverified-step\t001-util\t{commits[k][:9]} 001-util-v1.md\n'
+                        )
+                for name, status, h in rows:
+                    verdict_ledger.append(
+                        str(self.store),
+                        str(self.store / f'verdicts/001-util-{name}.md'),
+                        ['001'],
+                        status,
+                        commits[h],
+                    )
+                out = self.run_sh('status', str(self.store))
+                if shown:
+                    self.assertIn(
+                        f'verified-step: 001 since {time.strftime("%H:%M", time.localtime(t1))}\n',
+                        out,
+                    )
+                else:
+                    self.assertNotIn('verified-step:', out)
+                with open(self.store / 'events.tsv') as f:
+                    kept = [r for r in f if '\tverified-step\t' not in r]
+                (self.store / 'events.tsv').write_text(''.join(kept))
 
     def test_a_resumed_units_commit_is_checked_against_its_own_diff(self):
         self.write('src/util.py', 'X = 3\n')

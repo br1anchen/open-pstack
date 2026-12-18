@@ -7,6 +7,7 @@ import os
 import time
 from typing import NamedTuple
 
+from pstack_core import git
 from pstack_core.errors import PairError
 from pstack_core.store import events, read_text
 
@@ -116,24 +117,32 @@ def seq_of(unit):
 
 
 def verified_step_lines(store):
-    """The `verified-step: NNN since hh:mm` lines of `status`: a unit whose newest `verified-step` event still names the verdict of its newest clean
-    ledger row, so no later verdict has been recorded for it. A ledger that cannot be read lists nothing."""
+    """The `verified-step: NNN since hh:mm` lines of `status`: a unit whose newest ledger row is clean and has a `verified-step` event whose commit
+    that row's head does not contain. `since` is the earliest such event. A commit that no longer resolves is not open (land-check owns a rewritten
+    unit). A ledger or store that cannot be read lists nothing."""
+    from . import units
+
     try:
         rows = load(store)
-    except LedgerError:
+        root = units.repo_root(store)
+    except (LedgerError, PairError):
         return ''
-    newest = {}
+    stepped = {}
     for line in events(store):
         fields = line.split('\t')
         if len(fields) >= 6 and fields[3] == 'verified-step':
-            newest[seq_of(fields[4])] = fields
+            stepped.setdefault(seq_of(fields[4]), []).append(fields)
     out = ''
-    for unit, fields in newest.items():
+    for unit, found in stepped.items():
         row = newest_for(rows, unit)
         if row is None or row.status != 'clean':
             continue
-        if fields[5].split(' ', 1)[-1] != os.path.basename(row.verdict):
-            continue
-        since = time.strftime('%H:%M', time.localtime(int(fields[1])))
-        out += f'verified-step: {unit} since {since}\n'
+        for fields in found:
+            commit = fields[5].split(' ', 1)[0]
+            if git.ok(
+                root, 'rev-parse', '--verify', '-q', f'{commit}^{{commit}}'
+            ) and not (units.is_ancestor(root, commit, row.head)):
+                since = time.strftime('%H:%M', time.localtime(int(fields[1])))
+                out += f'verified-step: {unit} since {since}\n'
+                break
     return out
