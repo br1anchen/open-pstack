@@ -10,7 +10,7 @@ import re
 import tomllib
 from collections import Counter
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TypedDict
 
 KEBAB = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
@@ -532,7 +532,9 @@ def read_report(data, prop: dict) -> Report:
             models = [k for k in kept if k is not None]
     trace = data.get('counterexample')
     if 'counterexample' in data and (
-        not _is_str(trace) or trace.startswith('/') or '..' in Path(trace).parts
+        not _is_str(trace)
+        or PurePosixPath(trace).is_absolute()
+        or '..' in Path(trace).parts
     ):
         bad.append('report: counterexample is not a non-empty relative path without ..')
         trace = None
@@ -616,7 +618,7 @@ def markers(text_by_path: dict[str, str], trusted_markers: list[str]) -> list[di
     """One row for each line of a file and kind of marker the line contains, sorted by path, line and kind."""
     rows = set()
     for path, text in text_by_path.items():
-        for number, line in enumerate(text.split('\n'), 1):
+        for number, line in enumerate(re.split(r'\r\n|\r|\n', text), 1):
             for marker in trusted_markers:
                 if marker and marker in line:
                     rows.add((path, number, marker_kind(marker)))

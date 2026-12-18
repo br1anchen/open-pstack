@@ -16887,6 +16887,13 @@ class FormalRunTests(KitchenTests):
                 self.assertTrue(all(p.startswith('report: ') for p in got.problems))
                 self.assertIn(text, ' | '.join(got.problems))
 
+    def test_formal_markers_number_lines_of_lf_crlf_and_cr_text(self):
+        for name, eol in (('lf', '\n'), ('crlf', '\r\n'), ('cr', '\r')):
+            with self.subTest(eol=name):
+                text = eol.join(['a', 'b', 'x  # trusted: why', 'd'])
+                got = self.formal.markers({'f.py': text}, ['trusted:'])
+                self.assertEqual(got, [{'kind': 'trusted', 'path': 'f.py', 'line': 3}])
+
     def test_formal_report_violated_message_table(self):
         rows = [
             ({'violated': 'x'}, ['violated needs outcome fail']),
