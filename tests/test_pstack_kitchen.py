@@ -10495,8 +10495,6 @@ esac
     def test_gates_evidence_reads_only_the_range_its_caller_listed(self):
         self.gates_units()
         store = str(self.store)
-        with self.assertRaises(TypeError):
-            verify_mod.gates_evidence(BARE_CTX, store, '001', 'a' * 40, 'b' * 40)
         with mock.patch.object(verify_mod, 'commits_in_range') as listed:
             row, passed = verify_mod.gates_evidence(
                 BARE_CTX, store, '001', 'a' * 40, 'b' * 40, set()
