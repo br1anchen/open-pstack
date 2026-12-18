@@ -18343,7 +18343,10 @@ class CoreTests(unittest.TestCase):
         args = {**world, 'args': ['failover', '{st}']}
         got = self.script_run('failover-nopass', root / 'skills', 'pstack-pair', args)
         self.assertEqual(got['rc'], 5, got['stderr'])
-        self.assertIn('no entry after devin passes its preflight', got['stderr'])
+        self.assertIn(
+            'no entry after devin passes its preflight (preflight: claude takes a Claude model id',
+            got['stderr'],
+        )
         self.assertNotIn('agent start', got['calls'])
         self.assertNotIn('failover', ''.join(got['events']))
         pair = json.loads(got['files']['pair.json'])['sidekick']
