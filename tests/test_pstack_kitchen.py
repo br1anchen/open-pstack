@@ -6520,6 +6520,47 @@ esac
         self.assertEqual(row[3:], ['pass', 'app', 'waived:test-touch'])
         self.assertIn('\ttest-touch-waived\t', (self.store / 'events.tsv').read_text())
 
+    def test_verified_step_warns_only_when_the_newest_ledger_row_is_clean(self):
+        from kitchen_core import verdict_ledger
+
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        table = [
+            ('no ledger', None, False),
+            ('newest row clean', ['reject', 'clean'], True),
+            ('newest row reject', ['clean', 'reject'], False),
+        ]
+        for n, (label, statuses, warns) in enumerate(table):
+            with self.subTest(label):
+                for k, status in enumerate(statuses or []):
+                    verdict_ledger.append(
+                        str(self.store),
+                        str(self.store / f'verdicts/001-util-v{n}{k}.md'),
+                        ['001'],
+                        status,
+                        'abc1234',
+                    )
+                self.write('src/util.py', f'X = {n + 10}\n')
+                self.write('tests/test_app.py', f'x = {n + 10}\n')
+                before = (self.store / 'events.tsv').read_text().count('verified-step')
+                out = self.run_sh(
+                    'step', str(self.store), self.commit(f'step {n}'), label
+                )
+                self.assertIn('gates: pass (app)', out)
+                events = (self.store / 'events.tsv').read_text()
+                if warns:
+                    self.assertIn(
+                        f'warn: unit 001 was verified clean (001-util-v{n}1.md); this step needs verify again or verify --landing',
+                        out,
+                    )
+                    self.assertEqual(events.count('verified-step'), before + 1)
+                    self.assertRegex(
+                        events,
+                        rf'\tverified-step\t001-util\t[0-9a-f]{{9}} 001-util-v{n}1\.md\n',
+                    )
+                else:
+                    self.assertNotIn('warn:', out)
+                    self.assertEqual(events.count('verified-step'), before)
+
     def test_a_resumed_units_commit_is_checked_against_its_own_diff(self):
         self.write('src/util.py', 'X = 3\n')
         self.write('tests/test_app.py', 'x = 3\n')

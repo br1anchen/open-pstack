@@ -51,7 +51,7 @@ from pstack_core.store import (
 )
 from pstack_core.wait import default_signals
 
-from . import kpy
+from . import kpy, verdict_ledger
 from .classify import brief_kitchen
 from .master import rotate_notice
 from .units import follow_jj, recorded_head
@@ -414,6 +414,23 @@ def report_passed_gates(store, brief, job, run):
         event(store, 'sidekick', 'gate-flaky', brief, flaky)
 
 
+def warn_verified_step(store, unit, brief, full):
+    """A step recorded on a unit whose newest verdict is clean: the verdict does not cover it. A warning and an event, never a refusal."""
+    try:
+        row = verdict_ledger.newest_for(
+            verdict_ledger.load(store), verdict_ledger.seq_of(unit)
+        )
+    except verdict_ledger.LedgerError:
+        return
+    if row is None or row.status != 'clean':
+        return
+    name = os.path.basename(row.verdict)
+    sys.stdout.write(
+        f'warn: unit {verdict_ledger.seq_of(unit)} was verified clean ({name}); this step needs verify again or verify --landing\n'
+    )
+    event(store, 'sidekick', 'verified-step', brief, f'{full[:9]} {name}')
+
+
 def step(ctx, args):
     default_signals()
     if len(args) < 3:
@@ -464,7 +481,10 @@ def step(ctx, args):
         report_failed_gates(store, unit, brief, full, job, summary)
     report_passed_gates(store, brief, job, run)
     git.pin(root, read(store, 'slug'), full)
-    return core_step.step(ctx, args)
+    status = core_step.step(ctx, args)
+    if status == 0:
+        warn_verified_step(store, unit, brief, full)
+    return status
 
 
 def verify_running(store, report, head, job):
