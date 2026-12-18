@@ -96,10 +96,11 @@
 // `verified_fix`). Each false is the code before unit 033, which compared no head. A step counts against a
 // unit verdict when it was recorded after the unit's report's first passing finish (units 037/038); the
 // model proves a verdict atomically on the unit's current head. A step recorded before that finish never
-// counts in the code (the report's head replaces it), so model and code agree there. A step recorded after
-// it, or any step when the report has no passing finish (`report_time` None), joins `recorded_heads`, and
+// counts in the code (the report's head replaces it), so model and code agree there. Only the unit's LAST
+// step can join `recorded_heads`, and it joins in three cases: it was recorded after the report's first
+// passing finish, it has no epoch, or the report has no passing finish (`report_time` None).
 // `verdict_cover` then refuses a verdict whose proved head does not carry it, where the model, proving the
-// current head atomically, covers: the model is looser than the code for those steps.
+// current head atomically, covers: the model is looser than the code for that step.
 //
 // REFLOG_WITNESS is a premise of the code (variant.py `checkout_moved`), not a guard the model proves: a
 // run of the gates or of the Verify commands counts as moved when any step happened during it
