@@ -18772,7 +18772,7 @@ class FormalRunCommandTests(KitchenTests):
         )
 
     def test_formal_run_covered_gitlink_is_hashed_and_the_run_writes_a_result(self):
-        # A scan that read the gitlink would find the commit sha its index entry holds.
+        # The sha is the trusted marker, so a scan that read the gitlink as text would hit it and list vendor/sub under assumptions.
         gitlink_sha = self.git('rev-parse', 'HEAD')
         self.write(
             self.MANIFEST,
