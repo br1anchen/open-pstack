@@ -5900,12 +5900,12 @@ class CoreTests(unittest.TestCase):
         commits.write_text('commit: yes\n')
         commitless.write_text('commit: no\n')
         with mock.patch.dict(os.environ, env):
-            report.write_text('head: nonesuch\n')
+            report.write_text('head: deadbeef\n')
             with self.assertRaises(StepRefused) as refused:
                 step.require_head_checked_out(str(repo), str(report), str(commits))
             self.assertEqual(
                 refused.exception.message,
-                "r.md: head: nonesuch is not a commit; name the unit's last commit and finish again",
+                "r.md: head: deadbeef is not a commit; name the unit's last commit and finish again",
             )
             report.write_text(f'head: {first}\n')
             with self.assertRaises(StepRefused) as refused:

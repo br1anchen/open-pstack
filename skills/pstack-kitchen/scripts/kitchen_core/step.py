@@ -479,17 +479,23 @@ def verify_running(store, report, head, job):
 
 def require_head_checked_out(root, report, brief):
     """The full sha of the report's `head:`, once the checkout is at it with nothing uncommitted: the kitchen reruns the brief's Verify commands at the
-    unit's tip, so a head that is no commit, another HEAD or a dirty tree is refused with what to do."""
+    unit's tip, so a head that is not written as a lowercase hex commit id (7 to 64 characters; a name such as `HEAD` or a branch moves), no commit,
+    another HEAD or a dirty tree is refused with what to do."""
+    named = header_field(report, 'head')
+    if not re.fullmatch(r'[0-9a-f]{7,64}', named):
+        raise StepRefused(
+            f"{os.path.basename(report)}: head: {named} is not a commit id; write the unit's last commit as hex (git rev-parse HEAD) and finish again"
+        )
     found = git.run(
         root,
         'rev-parse',
         '--verify',
         '--quiet',
-        f'{header_field(report, "head")}^{{commit}}',
+        f'{named}^{{commit}}',
     )
     if found.returncode != 0:
         raise StepRefused(
-            f"{os.path.basename(report)}: head: {header_field(report, 'head')} is not a commit; name the unit's last commit and finish again"
+            f"{os.path.basename(report)}: head: {named} is not a commit; name the unit's last commit and finish again"
         )
     head = found.stdout.rstrip('\n')
     current = git.run(root, 'rev-parse', 'HEAD')

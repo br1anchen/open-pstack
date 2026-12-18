@@ -10500,6 +10500,30 @@ esac
         self.assertEqual((row, passed), (None, False))
         listed.assert_not_called()
 
+    def test_finish_takes_only_a_lowercase_hex_head(self):
+        from kitchen_core import step, units
+        from pstack_core.errors import StepRefused
+
+        heads = self.three_units()
+        root = units.repo_root(str(self.store))
+        brief = str(self.store / 'briefs/003-u3.md')
+        report = self.store / 'reports/003-u3.md'
+        for named in ('HEAD', 'main', heads[2].upper(), heads[2][:6]):
+            with self.subTest(named):
+                report.write_text(f'# Report\n\nstatus: done\nhead: {named}\n')
+                with self.assertRaises(StepRefused) as refused:
+                    step.require_head_checked_out(root, str(report), brief)
+                self.assertEqual(
+                    refused.exception.message,
+                    f"003-u3.md: head: {named} is not a commit id; write the unit's last commit as hex (git rev-parse HEAD) and finish again",
+                )
+        for named in (heads[2][:7], heads[2]):
+            with self.subTest(named):
+                report.write_text(f'# Report\n\nstatus: done\nhead: {named}\n')
+                self.assertEqual(
+                    step.require_head_checked_out(root, str(report), brief), heads[2]
+                )
+
     def test_unit_head_ignores_a_symbolic_report_head(self):
         from kitchen_core import units
 
