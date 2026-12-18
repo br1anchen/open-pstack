@@ -10496,9 +10496,7 @@ esac
         self.gates_units()
         store = str(self.store)
         with mock.patch.object(verify_mod, 'commits_in_range') as listed:
-            row, passed = verify_mod.gates_evidence(
-                BARE_CTX, store, '001', 'a' * 40, 'b' * 40, set()
-            )
+            row, passed = verify_mod.gates_evidence(BARE_CTX, store, '001', set())
         self.assertEqual((row, passed), (None, False))
         listed.assert_not_called()
 

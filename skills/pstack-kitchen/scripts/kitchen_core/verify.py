@@ -185,7 +185,7 @@ def gates_rows(store):
     return [f for f in (line.split('\t') for line in text.split('\n')) if len(f) >= 4]
 
 
-def gates_evidence(ctx, store, unit, base, head, in_range):
+def gates_evidence(ctx, store, unit, in_range):
     """(the unit's newest gates.tsv row whose commit is in `in_range`, the 9-character prefixes of base..head the caller listed, or None; whether it
     passed at the unit's report head). Passing means the row is `pass` or `none` and its commit is the unit's head, on the 9-character prefix gates.tsv uses."""
     wanted = gates_unit_name(ctx, store, unit)
@@ -208,7 +208,7 @@ def missing_gates_evidence(ctx, store, units, base, head):
     for unit in units:
         at = unit_head(store, brief_or_nothing(ctx, store, unit))
         h9 = at[:9] or 'unknown'
-        row, passed = gates_evidence(ctx, store, unit, base, head, in_range or set())
+        row, passed = gates_evidence(ctx, store, unit, in_range or set())
         if passed:
             continue
         if in_range is None:
@@ -535,7 +535,7 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
     )
     in_range = commits_in_range(repo_root(store), base, head) or set()
     for u in allunits:
-        row, passed = gates_evidence(ctx, store, u, base, head, in_range)
+        row, passed = gates_evidence(ctx, store, u, in_range)
         if passed:
             text += '\t'.join(row) + '\n'
     text += '```\n'
