@@ -596,7 +596,7 @@ def control_outcome(
     expect_exit: list[int] | None,
     expect_output: str | None,
 ) -> str:
-    """`caught` when the control was rejected for the reason it names. An exit of 0, 124 (timeout), 126, 127 (not run) or a negative one (killed by a signal) is `missed` whatever the expectations say. With `expect_exit` set the exit must be in it; without it, an exit in `KILLED_UNDER_SHELL` (a tool killed by a signal under `bash -c`) is `missed`. With `expect_output` set the regular expression must be found in the output. Expectations only narrow what counts."""
+    """`caught` when the control was rejected for the reason it names. An exit of 0, 124 (timeout), 126, 127 (not run) or a negative one (killed by a signal) is `missed` whatever the expectations say. With `expect_exit` set the exit must be in it; without it, an exit in `KILLED_UNDER_SHELL` (a tool killed by a signal under `bash -c`) is `missed`. With `expect_output` set the regular expression must be found in the output. An expectation narrows what counts as `caught`, except that an exit named in `expect_exit` counts even when it is in `KILLED_UNDER_SHELL`."""
     if exit < 0 or exit in NOT_A_REJECTION:
         return 'missed'
     if expect_exit is not None:
