@@ -60,7 +60,10 @@ def flip(text: str, model: str, name: str) -> str:
     """The text with the marked `= false;` of the model set to `= true;`."""
     start, end = model_block(text, model)
     marker = re.compile(rf'//\s*flip:\s*{re.escape(name)}\s*$', re.M)
-    marks = [m for m in marker.finditer(text) if start <= m.start() < end]
+    blocks = re.sub(
+        r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text, flags=re.S
+    )
+    marks = [m for m in marker.finditer(blocks) if start <= m.start() < end]
     if len(marks) != 1:
         raise MutantError(
             f'spock-mutant: flip {name} is marked {len(marks)} times in model {model}, not once'

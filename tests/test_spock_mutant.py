@@ -1,6 +1,7 @@
 """scripts/spock-mutant.py reports its own failures as 64, and the Spock model cites real functions."""
 
 import ast
+import importlib.util
 import re
 import shutil
 import stat
@@ -201,6 +202,30 @@ class OwnFailureTests(unittest.TestCase):
         self.assertIn('const BUG = true; // flip: ONE', spec)
         self.assertIn('const OTHER = false; // flip: TWO', spec)
         self.assertIn('const BUG = false; // flip: ONE', spec.split('model two')[1])
+
+
+class BlockCommentTests(unittest.TestCase):
+    def load(self):
+        spec = importlib.util.spec_from_file_location('spock_mutant', SCRIPT)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_marker_inside_a_block_comment_does_not_count(self):
+        mutant = self.load()
+        both = (
+            'model m {\n'
+            '    /*\n    const X = false; // flip: ONE\n    */\n'
+            '    const Y = false; // flip: ONE\n'
+            '}\n'
+        )
+        flipped = mutant.flip(both, 'm', 'ONE')
+        self.assertIn('const Y = true; // flip: ONE', flipped)
+        self.assertIn('const X = false; // flip: ONE', flipped)
+        only = 'model m {\n    /*\n    const X = false; // flip: ONE\n    */\n}\n'
+        with self.assertRaisesRegex(mutant.MutantError, 'marked 0 times'):
+            mutant.flip(only, 'm', 'ONE')
 
 
 class TimeoutTests(unittest.TestCase):
