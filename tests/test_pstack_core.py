@@ -18369,6 +18369,17 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(pair['chain'], world['pair']['sidekick']['chain'])
         self.assertNotIn('failovers', pair)
 
+    def test_failover_refuses_a_working_sidekick_before_any_preflight(self):
+        bad = {'kind': 'claude', 'args': ['--model', 'openai/x']}
+        world = self.failover_chain_world([{'kind': 'devin', 'args': []}, bad])
+        world['agents'] = {'s1': 'working devin'}
+        args = {**world, 'args': ['failover', '{st}']}
+        got = self.script_run('failover-working', root / 'skills', 'pstack-pair', args)
+        self.assertEqual(got['rc'], 5, got['stderr'])
+        self.assertIn('sidekick s1 is working', got['stderr'])
+        self.assertNotIn('preflight', got['stderr'])
+        self.assertNotIn('agent start', got['calls'])
+
     def test_rotate_refuses_and_reports_what_a_caller_reads(self):
         self.check_port(
             self.rotate_cases(),

@@ -533,20 +533,20 @@ def failover(ctx, args):
         raise Die('no fallback recorded; spawn the sidekick with --fallback KIND', 5)
     if index + 1 >= len(chain):
         raise Die(f'the sidekick runs the last of its chain ({running_label})', 5)
+    name = field(store, 'sidekick', 'name')
+    status = agent_status(name)
+    if status == 'working' and not force:
+        raise Die(
+            f'{who("sidekick", name)} is working; pair.sh stop {store} first, or pass --force to interrupt it',
+            5,
+        )
     found, steps = walk_chain(chain, index + 1, start_preflight)
     if found is None:
         why = '; '.join(reason for _, reason in steps)
         raise Die(f'no entry after {running_label} passes its preflight ({why})', 5)
     target = chain[found]
     fallback, target_label = target['kind'], entry_label(target)
-    name = field(store, 'sidekick', 'name')
-    status = agent_status(name)
     if status == 'working':
-        if not force:
-            raise Die(
-                f'{who("sidekick", name)} is working; pair.sh stop {store} first, or pass --force to interrupt it',
-                5,
-            )
         mux.get().key(name, 'esc')
         time.sleep(env_float('PAIR_ESC_WAIT_S', 2))
     if kind == 'prime-agent':
