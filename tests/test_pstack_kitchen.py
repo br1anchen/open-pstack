@@ -10517,6 +10517,9 @@ esac
                 self.assertEqual(units.unit_head(str(self.store), brief), heads[0])
         report.write_text(f'# Report\n\nstatus: done\nhead: {heads[1][:9]}\n')
         self.assertEqual(units.unit_head(str(self.store), brief), heads[1])
+        report.write_text(f'# Report\n\nstatus: done\nhead: {"ab" * 32}\n')
+        with mock.patch.object(units, 'commit_of', lambda root, named: named):
+            self.assertEqual(units.unit_head(str(self.store), brief), 'ab' * 32)
 
     def hold_close_claim(self):
         """A live process (this test) holds the close claim of the open verification, so a call that reaches the close loses it."""
