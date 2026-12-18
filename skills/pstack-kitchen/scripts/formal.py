@@ -534,7 +534,7 @@ def read_report(data, prop: dict) -> Report:
     if 'counterexample' in data and (
         not _is_str(trace)
         or PurePosixPath(trace).is_absolute()
-        or '..' in Path(trace).parts
+        or '..' in PurePosixPath(trace).parts
     ):
         bad.append('report: counterexample is not a non-empty relative path without ..')
         trace = None

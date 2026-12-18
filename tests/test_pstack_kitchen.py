@@ -16888,6 +16888,11 @@ class FormalRunTests(KitchenTests):
                 self.assertTrue(all(p.startswith('report: ') for p in got.problems))
                 self.assertIn(text, ' | '.join(got.problems))
 
+    def test_formal_counterexample_path_is_read_as_posix(self):
+        name = 'a\\..\\b'
+        got = self.formal.read_report({'counterexample': name}, self.REPORT_PROP)
+        self.assertEqual((got.counterexample, got.problems), (name, []))
+
     def test_formal_markers_number_lines_of_lf_crlf_and_cr_text(self):
         for name, eol in (('lf', '\n'), ('crlf', '\r\n'), ('cr', '\r')):
             with self.subTest(eol=name):
