@@ -6602,7 +6602,7 @@ esac
                     commits.append(self.commit(f'case {n} step {k}'))
                 (self.store / 'verdicts.tsv').unlink(missing_ok=True)
                 with open(self.store / 'events.tsv', 'a') as f:
-                    for k, at in zip(steps, (t1, t2)):
+                    for k, at in zip(steps, (t1, t2), strict=False):
                         f.write(
                             f'x\t{at}\tsidekick\tverified-step\t001-util\t{commits[k][:9]} 001-util-v1.md\n'
                         )
