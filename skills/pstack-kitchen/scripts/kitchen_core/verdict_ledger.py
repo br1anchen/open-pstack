@@ -3,14 +3,17 @@
 `verify` appends; nothing else does. The file's append order is the order of verdicts, so no reader infers it. This module imports nothing from
 landing, verify or verify_wait."""
 
+import calendar
 import os
 import time
 from typing import NamedTuple
 
+from pstack_core.commands.metrics import parse_event
 from pstack_core.errors import PairError
 from pstack_core.store import events, read_text
 
 FILE = 'verdicts.tsv'
+AT_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 HEADER = 'at\tunit\tverdict\tstatus\thead'
 FIELDS = len(HEADER.split('\t'))
 VOIDING = ('reject', 'invalid')
@@ -49,7 +52,7 @@ def full(store, verdict):
 
 def append(store, verdict, units, status, head):
     """One row per unit for the verdict, in one O_APPEND write; the header goes first when the file is new."""
-    at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    at = time.strftime(AT_FORMAT, time.gmtime())
     rows = ''.join(
         '\t'.join((at, unit, rel(store, verdict), status, head)) + '\n'
         for unit in units
@@ -115,33 +118,37 @@ def seq_of(unit):
     return unit.split('-', 1)[0]
 
 
-def verified_step_lines(store):
-    """The `verified-step: NNN since hh:mm` lines of `status`: a unit whose newest ledger row is clean and has a `verified-step` event whose commit
-    that row's head does not contain. `since` is the earliest such event. A step is open only while its commit is reachable from the checkout's
-    HEAD: one rewritten (squashed, rebased) or gone, or that does not resolve, is not open (land-check owns a rewritten unit). A ledger or store that cannot be read lists nothing."""
-    from . import units
+def _recorded_at(at):
+    """The epoch of a ledger `at` (UTC, whole seconds), None when it does not parse."""
+    try:
+        return calendar.timegm(time.strptime(at, AT_FORMAT))
+    except (ValueError, OverflowError):
+        return None
 
+
+def verified_step_lines(store):
+    """The `verified-step: NNN since hh:mm` lines of `status`: a unit whose newest ledger row is clean and has a `verified-step` event at or after
+    that row's `at` (a tie, or an `at` that does not parse, reads open). `since` is the earliest open event; an event with no whole-number time is
+    skipped. A reminder from recorded order only, no git: a verdict whose verifier started before the step closes the line though it never saw the
+    step, and under Amp a step logs no event while the sidekick's ledger copy lacks the clean row; land-check decides. A ledger that cannot be read
+    lists nothing."""
     try:
         rows = load(store)
-        root = units.repo_root(store)
-    except (LedgerError, PairError):
+    except LedgerError:
         return ''
     stepped = {}
     for line in events(store):
-        fields = line.split('\t')
-        if len(fields) >= 6 and fields[3] == 'verified-step':
-            stepped.setdefault(seq_of(fields[4]), []).append(fields)
+        event = parse_event(line)
+        if event and event.kind == 'verified-step' and event.time is not None:
+            stepped.setdefault(seq_of(event.unit), []).append(event.time)
     out = ''
-    for unit, found in stepped.items():
+    for unit, times in stepped.items():
         row = newest_for(rows, unit)
         if row is None or row.status != 'clean':
             continue
-        for fields in found:
-            commit = fields[5].split(' ', 1)[0]
-            if units.is_ancestor(root, commit, 'HEAD') and not units.is_ancestor(
-                root, commit, row.head
-            ):
-                since = time.strftime('%H:%M', time.localtime(int(fields[1])))
-                out += f'verified-step: {unit} since {since}\n'
-                break
+        recorded = _recorded_at(row.at)
+        open_ = [t for t in times if recorded is None or t >= recorded]
+        if open_:
+            since = time.strftime('%H:%M', time.localtime(min(open_)))
+            out += f'verified-step: {unit} since {since}\n'
     return out

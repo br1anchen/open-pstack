@@ -6561,7 +6561,7 @@ esac
                     self.assertNotIn('warn:', out)
                     self.assertEqual(events.count('verified-step'), before)
 
-    def test_verified_step_status_line_stays_until_a_clean_verdict_head_contains_the_step(
+    def test_verified_step_status_line_follows_the_recorded_order_of_step_and_clean_verdict(
         self,
     ):
         import time
@@ -6569,87 +6569,95 @@ esac
         from kitchen_core import verdict_ledger
 
         self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
-        base = self.git('rev-parse', 'HEAD')
-        t1, t2 = 1797600000, 1797603600
-        # (label, ledger rows as (name, status, head index), step commit indexes, line expected, how the step is lost: '' kept,
-        # 'reset' (HEAD moved back off it, still in the object store) or 'missing' (the event names a commit that does not resolve))
+        baseline = (self.store / 'events.tsv').read_text()
+        t0 = 1797600000
+
+        def iso(t):
+            return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+
+        # The rule reads only events.tsv and verdicts.tsv, never git: the commit an event names may resolve nowhere (row d), which pins the
+        # squashed-step and Amp HEAD-lag findings of the old ancestry rule. A ledger `at` is the verdict's recording time in UTC; a tie with the
+        # step's epoch, or an `at` that does not parse, reads open. Each row restores its inputs, so a failing row leaves nothing for the next.
+        # (label, ledger rows (at, status), step event times (epoch or raw text), commit, expected `since` offset from t0 or None)
         table = [
+            ('a: step after clean', [(iso(t0), 'clean')], [t0 + 1], 'abc123def', 1),
+            ('b: clean after step', [(iso(t0 + 1), 'clean')], [t0], 'abc123def', None),
             (
-                'verdict head predates the step',
-                [('v1', 'clean', 0), ('v2', 'clean', 0)],
-                [1],
-                True,
-                '',
+                'c: reject after step',
+                [(iso(t0), 'clean'), (iso(t0 + 2), 'reject')],
+                [t0 + 1],
+                'abc123def',
+                None,
             ),
             (
-                'verdict head contains the step',
-                [('v1', 'clean', 0), ('v2', 'clean', 1)],
-                [1],
-                False,
-                '',
+                'd: commit resolves nowhere',
+                [(iso(t0), 'clean')],
+                [t0 + 1],
+                '0123456789abcdef' * 2 + '01234567',
+                1,
             ),
-            ('since is the earliest open step', [('v1', 'clean', 0)], [1, 2], True, ''),
+            ('e: same second', [(iso(t0), 'clean')], [t0], 'abc123def', 0),
             (
-                'newest row rejects',
-                [('v1', 'clean', 0), ('v2', 'reject', 0)],
-                [1],
-                False,
-                '',
-            ),
-            (
-                'step squashed away (not on HEAD history)',
-                [('v1', 'clean', 0)],
-                [1],
-                False,
-                'reset',
+                'h: earliest of two open steps',
+                [(iso(t0), 'clean')],
+                [t0 + 5, t0 + 1],
+                'abc123def',
+                1,
             ),
             (
-                'step commit does not resolve',
-                [('v1', 'clean', 0)],
-                [1],
-                False,
-                'missing',
+                'i: one step before the row, one after',
+                [(iso(t0 + 3), 'clean')],
+                [t0 + 1, t0 + 5],
+                'abc123def',
+                5,
+            ),
+            (
+                'j: at does not parse',
+                [('not-a-time', 'clean')],
+                [t0 + 1],
+                'abc123def',
+                1,
+            ),
+            (
+                'g: malformed event time cannot pin since',
+                [(iso(t0), 'clean')],
+                ['soon', t0 + 2],
+                'abc123def',
+                2,
+            ),
+            (
+                'g2: only a malformed event time',
+                [(iso(t0), 'clean')],
+                ['soon'],
+                'abc123def',
+                None,
             ),
         ]
-        for n, (label, rows, steps, shown, lost) in enumerate(table):
+        for label, rows, steps, commit, since in table:
             with self.subTest(label):
-                self.git('reset', '-q', '--hard', base)
-                commits = [base]
-                for k in steps:
-                    self.write('src/util.py', f'X = {n}{k}\n')
-                    commits.append(self.commit(f'case {n} step {k}'))
-                stepped = list(commits)
-                if lost == 'reset':
-                    self.git('reset', '-q', '--hard', base)
-                elif lost == 'missing':
-                    stepped = [base] + ['0123456789abcdef' * 2 + '01234567'] * len(
-                        steps
+                (self.store / 'events.tsv').write_text(
+                    baseline
+                    + ''.join(
+                        f'x\t{at}\tsidekick\tverified-step\t001-util\t{commit[:9]} 001-util-v1.md\n'
+                        for at in steps
                     )
-                (self.store / 'verdicts.tsv').unlink(missing_ok=True)
-                with open(self.store / 'events.tsv', 'a') as f:
-                    for k, at in zip(steps, (t1, t2), strict=False):
-                        f.write(
-                            f'x\t{at}\tsidekick\tverified-step\t001-util\t{stepped[k][:9]} 001-util-v1.md\n'
-                        )
-                for name, status, h in rows:
-                    verdict_ledger.append(
-                        str(self.store),
-                        str(self.store / f'verdicts/001-util-{name}.md'),
-                        ['001'],
-                        status,
-                        commits[h],
+                )
+                (self.store / 'verdicts.tsv').write_text(
+                    verdict_ledger.HEADER
+                    + '\n'
+                    + ''.join(
+                        f'{at}\t001\tverdicts/001-util-v{k}.md\t{status}\tabc1234\n'
+                        for k, (at, status) in enumerate(rows)
                     )
+                )
                 out = self.run_sh('status', str(self.store))
-                if shown:
+                if since is None:
+                    self.assertNotIn('verified-step:', out)
+                else:
                     self.assertIn(
-                        f'verified-step: 001 since {time.strftime("%H:%M", time.localtime(t1))}\n',
+                        f'verified-step: 001 since {time.strftime("%H:%M", time.localtime(t0 + since))}\n',
                         out,
                     )
-                else:
-                    self.assertNotIn('verified-step:', out)
-                with open(self.store / 'events.tsv') as f:
-                    kept = [r for r in f if '\tverified-step\t' not in r]
-                (self.store / 'events.tsv').write_text(''.join(kept))
 
     def test_a_resumed_units_commit_is_checked_against_its_own_diff(self):
         self.write('src/util.py', 'X = 3\n')
