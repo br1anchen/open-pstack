@@ -155,12 +155,15 @@ def dispatch_head(store, brief):
 
 
 def unit_head(store, brief):
-    """A unit's head: its report's head:, else its last recorded step; '' when neither names a commit."""
+    """A unit's head: its report's head: when that is a commit id written as hex (a symbolic value such as `HEAD` or a branch name moves, so it
+    counts as absent), else its last recorded step; '' when neither names a commit."""
     root = repo_root(store)
     report = expected_report(store, brief)
     head = ''
     if os.path.isfile(report):
-        head = commit_of(root, header_field(report, 'head')) or ''
+        named = header_field(report, 'head')
+        if re.fullmatch(r'[0-9a-f]{7,40}', named):
+            head = commit_of(root, named) or ''
     if not head:
         last = StepLog(store, brief).last()
         if last:

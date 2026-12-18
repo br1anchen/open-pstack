@@ -10502,6 +10502,22 @@ esac
         self.assertEqual((row, passed), (None, False))
         listed.assert_not_called()
 
+    def test_unit_head_ignores_a_symbolic_report_head(self):
+        from kitchen_core import units
+
+        heads = self.three_units()
+        brief = str(self.store / 'briefs/001-u1.md')
+        steps = self.store / 'steps/001-u1.tsv'
+        steps.parent.mkdir(exist_ok=True)
+        steps.write_text(f'1\t{heads[0]}\t1\t\tone\n')
+        report = self.store / 'reports/001-u1.md'
+        for named in ('HEAD', 'main', heads[0].upper()):
+            with self.subTest(named):
+                report.write_text(f'# Report\n\nstatus: done\nhead: {named}\n')
+                self.assertEqual(units.unit_head(str(self.store), brief), heads[0])
+        report.write_text(f'# Report\n\nstatus: done\nhead: {heads[1][:9]}\n')
+        self.assertEqual(units.unit_head(str(self.store), brief), heads[1])
+
     def hold_close_claim(self):
         """A live process (this test) holds the close claim of the open verification, so a call that reaches the close loses it."""
         self.env.update({'HOSTNAME': 'claimhost', 'KITCHEN_VERIFY_POLL_S': '0'})
