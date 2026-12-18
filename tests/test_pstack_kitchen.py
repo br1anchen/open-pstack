@@ -19343,6 +19343,45 @@ class SubagentKitchenTests(KitchenScriptTests):
         )
         self.assertEqual(registry['agents'][old['name']]['pane'], new['pane_id'])
 
+    def test_two_take_master_runs_on_one_hand_over_leave_the_first_taker_master(
+        self,
+    ):
+        self.filled_handoff()
+        old = self.state()['master']
+        self.run_sh('rotate-master', str(self.store))
+        argv = [
+            sys.executable,
+            '-c',
+            'import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))',
+            str(self.script),
+            'take-master',
+            str(self.store),
+        ]
+
+        def take():
+            return subprocess.run(
+                argv,
+                cwd=self.repo,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+
+        first = take()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        owner = self.state()['master']
+        self.assertNotEqual(owner['pane_id'], old['pane_id'])
+        # A second session, another pane on the same hand-over, finds none open and changes nothing.
+        second = take()
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(
+            second.stdout,
+            f'no hand-over open; {owner["name"]} is the master in {owner["pane_id"]}\n',
+        )
+        self.assertEqual(self.state()['master'], owner)
+
     def test_verify_hands_the_packet_to_a_verifier_subagent_then_reads_its_verdict(
         self,
     ):
