@@ -94,7 +94,7 @@ pausing, approval dialogs, Devin sessions, waits, and recovery.
    `kitchen.sh nest <store> --done <thread>...` only for threads whose
    `update_thread` returned without an error and showed the expected parent:
    `--done` cannot check it, and a sweep keeps a thread (`kept: nest pending`)
-   until it is done. A `snooze-due: N role threads` line in `kitchen.sh status` means role threads
+   until it is done. A `verified-step: NNN since hh:mm` line in `kitchen.sh status` means a step landed on unit NNN after its clean verdict: run `verify` again or `verify --landing` before land-check. A `snooze-due: N role threads` line in `kitchen.sh status` means role threads
    have no open work: after a review note, an answered consult or a verdict,
    run `kitchen.sh snooze <store>`, call `update_thread` for each thread it
    lists (`{thread, snooze: "indefinite"}`), then `kitchen.sh snooze <store>
