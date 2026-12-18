@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass
 
 from pstack_core import git
+from pstack_core.commands.metrics import parse_event
 from pstack_core.errors import (
     BadLandingBase,
     BadRevision,
@@ -410,17 +411,15 @@ def report_time(store, brief):
     if not named:
         return None
     found = None
-    for line in events(store):
-        cols = line.split('\t')
+    for event in filter(None, map(parse_event, events(store))):
         if (
-            len(cols) >= 6
-            and cols[3] == 'finish-verify-pass'
-            and cols[4] == name
-            and cols[5]
-            and heads_match(named, cols[5])
-            and cols[1].isdigit()
+            event.kind == 'finish-verify-pass'
+            and event.unit == name
+            and event.time is not None
+            and event.detail
+            and heads_match(named, event.detail)
         ):
-            found = int(cols[1]) if found is None else min(found, int(cols[1]))
+            found = event.time if found is None else min(found, event.time)
     return found
 
 
