@@ -4509,7 +4509,9 @@ def formal_scope(
 
     if rev:
         sha = _commit_of(root, rev)
-        listed = git(root, 'ls-tree', '-r', '--name-only', '-z', sha)
+        listed = git(
+            root, 'ls-tree', '-r', '--name-only', '-z', sha, '--', '.agents/skills'
+        )
         manifests = [
             m for m in listed.split('\0') if m and formal.MANIFEST_PATH.match(m)
         ]
@@ -4612,7 +4614,8 @@ def classify_change(
         head_rev = head or 'HEAD'
         assert base is not None  # changes() refused a range with no base
         forked = git(root, 'merge-base', base, head_rev, check=False).strip()
-        assert forked  # changes() refused a range with no merge base
+        if not forked:
+            raise KitchenError(f'no merge base between {base} and {head_rev}')
         ranged = formal_range(root, forked, head_rev)
         formal['touched'], formal['new_markers'] = (
             ranged['touched'],

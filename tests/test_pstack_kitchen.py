@@ -3038,6 +3038,26 @@ class LibraryTests(KitchenTests):
             ('give --base REV [--head REV], --working-tree, or --paths GLOB...', 1),
         )
 
+    def test_classify_a_range_with_no_merge_base_is_a_kitchen_error_not_an_assert(
+        self,
+    ):
+        head = self.change({'src/app.py': 'def main():\n    return 2\n'})
+        inv = self.library()
+        real = kitchen.git
+
+        def no_merge_base(root, *args, **kwargs):
+            if args[:1] == ('merge-base',):
+                return ''
+            return real(root, *args, **kwargs)
+
+        with mock.patch.object(kitchen, 'git', no_merge_base):
+            with self.assertRaises(kitchen.KitchenError) as caught:
+                kitchen.classify_change(inv, base=self.base, head=head)
+        self.assertEqual(
+            (str(caught.exception), caught.exception.code),
+            (f'no merge base between {self.base} and {head}', 1),
+        )
+
     def test_validate_returns_the_facts_and_a_bad_kitchen_raises_what_the_command_prints(
         self,
     ):
