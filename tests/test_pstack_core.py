@@ -6761,21 +6761,33 @@ class CoreTests(unittest.TestCase):
 
         chain = [
             {'kind': 'claude', 'args': ['--model', 'openai/x']},
-            {'kind': 'claude', 'args': ['--model', 'anthropic/claude-opus-5-5']},
+            {'kind': 'claude', 'args': ['--model', 'claude-opus-5-5']},
         ]
-        with mock.patch.object(spawn.mux, 'get', return_value=Herdr()):
-            index, steps = spawn.walk_chain(
-                chain,
-                0,
-                lambda k, a: (
-                    (0, '')
-                    if k != 'claude' or a[1] != 'openai/x'
-                    else spawn.start_preflight(k, a)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = f'{tmp}/st'
+            os.mkdir(store)
+            with open(f'{store}/pair.json', 'w') as f:
+                json.dump({'sidekick': {'name': 's1'}}, f)
+            started = []
+            request = spawn.SpawnRequest('claude', args=tuple(chain[0]['args']))
+            with (
+                mock.patch.object(spawn.mux, 'get', return_value=Herdr()),
+                mock.patch.object(spawn, 'agent_status', return_value='absent'),
+                mock.patch.object(
+                    spawn,
+                    'spawn_role',
+                    lambda ctx, st, role, req: started.append(req) or 0,
                 ),
-            )
-        self.assertEqual(index, 1)
-        self.assertEqual(len(steps), 1)
-        self.assertIn('claude takes a Claude model id', steps[0][1])
+                contextlib.redirect_stderr(io.StringIO()) as err,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                rc = spawn.start_chain(None, store, request, chain, 0)
+            log = Path(f'{store}/events.tsv')
+            events = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual(rc, 0)
+        self.assertEqual([r.args for r in started], [('--model', 'claude-opus-5-5')])
+        self.assertIn('claude takes a Claude model id', err.getvalue())
+        self.assertEqual(sum('\tfailover\t' in e for e in events), 1)
 
     def test_a_claude_label_is_one_form_with_or_without_the_anthropic_prefix(self):
         from pstack_core import agents, spawn
