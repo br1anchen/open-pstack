@@ -796,7 +796,8 @@ impl State {
     // Target 1b: whatever lands through a clean fix is carried by a commit a verifier ran, on the
     // fix's head and the unit's head as `land_fix` found them. It reads the ghost `landed_fix`, not the
     // cover rule: `fix_cover` is a guard of `land_fix`, so only a model whose guard drops a head
-    // (FIX_COVER_HEAD false, `verified_fix` before unit 033) lands what this refuses.
+    // (FIX_COVER_HEAD false, `verified_fix` before unit 033) lands what this refuses. It restates the
+    // cover rule (`fix_cover`) on the recorded landing and proves nothing beyond it.
     fn fix_on_current_head(self) -> Bool {
         all r in self.landed_fix {
             r.2 in self.verified && self.cover_carries(r.2, r.3) && self.cover_carries(r.2, r.4)
@@ -846,19 +847,26 @@ impl State {
     // Target 3: whatever lands through the unit's own clean verdict is carried by a commit a verifier
     // ran, on the head `land_own` found. It reads the ghost `landed`, not the cover rule: only a model
     // whose guard drops the head (COVER_HEAD false, `verdict_cover` before unit 033) lands what this refuses.
+    // It restates the cover rule (`own_cover`) on the recorded landing and proves nothing beyond it.
     fn stale_never_approves(self) -> Bool {
         all r in self.landed { r.2 in self.verified && self.cover_carries(r.2, r.1) }
     }
 
     // Target 2: no gate row and no Verify result is recorded from a run whose checkout moved.
     // `moved_recorded` is a ghost: the code has no such field, only the comparison at the end of
-    // the run that DISCARD_MOVED stands for.
+    // the run that DISCARD_MOVED stands for. It only grows on the `!DISCARD_MOVED` branch of
+    // `gates_end` and `verify_end`, so with the flag true this holds by construction; the content is
+    // the interleaving (a step during a run) that sets the ghost when the flag is false. It is not
+    // linked to Target 1: `verify_end` does not feed `verified`.
     fn discarded_never_evidence(self) -> Bool {
         self.moved_recorded == {}
     }
 
     // Target 5: with no hand-over open there is one master, and during one there are two, the old
-    // one and the next.
+    // one and the next. `masters` is 1 plus the open hand-overs, since `rotate_master`,
+    // `abort_rotate` and `take_master` are its only writers, so this holds by construction. It
+    // models neither the pane adoption in `take_master` nor two `take-master` runs on one
+    // hand-over; a named test pins the second.
     fn one_master(self) -> Bool {
         self.masters == (if self.handover_open { 2 } else { 1 })
     }
