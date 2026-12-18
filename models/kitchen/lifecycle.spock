@@ -59,8 +59,10 @@
 // Verify run or `moved_recorded`, which share no state with it, as `one_landing` does for a landing record.
 // Without it `fixed` explores 22.9M states, with it 3.65M. `conformance`, `fix_without_reject` and
 // `no_tree_match` set their own list and so do not carry it (the two controls keep `one_landing` in theirs). `unbounded` and `unbounded_heads` carry no such
-// constraint and prove the invariants without it. Its other limits: the landing route (`landing_range_covering`) and `fix_covers` are not voided by a reject, so a
-// landing verdict or a verified fix still covers a rejected unit; a later unit may extend the rule there.
+// constraint and prove the invariants without it. Its other limits: the model does not void the landing route (`landing_range_covering`) or `fix_covers` on a
+// reject, so a landing verdict or a verified fix still covers a rejected unit in the model; the code's
+// landing route does honour a standing reject (see the landing-route paragraph above), and a later unit
+// may extend the model there.
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
@@ -92,10 +94,9 @@
 // (`landing_range_covering`), which the landing clause of target 1 models. A fix covers the unit while its
 // verdict's proved commit `cover_carries` the fix's head and the unit's (FIX_COVER_HEAD, landing.py
 // `verified_fix`). Each false is the code before unit 033, which compared no head. A step counts against a
-// verdict only when it was recorded after the verification started (unit 035); the model proves a
-// verdict atomically, so a step before it is already in the head the verdict carries, and the model
-// stays looser than the code in one place: it never refuses a cover the code refuses for a step recorded
-// before the verification started.
+// unit verdict when it was recorded after the unit's report's first passing finish (units 037/038); the
+// model proves a verdict atomically on the unit's current head, which the code approximates by the
+// report's head, so the model stays looser than the code only for a step recorded before that finish.
 //
 // REFLOG_WITNESS is a premise of the code (variant.py `checkout_moved`), not a guard the model proves: a
 // run of the gates or of the Verify commands counts as moved when any step happened during it
