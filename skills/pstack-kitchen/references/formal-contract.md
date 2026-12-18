@@ -384,7 +384,8 @@ no property has, `--at` and `--head`. Reads come from two places:
 - `assumptions` has one row for each line of a `covers` or `spec` file (files
   that are not UTF-8 are skipped) and kind of marker it contains. A file that
   is not UTF-8 is never scanned for markers, and a change to it still escalates
-  the unit with `formal: <id> covered code changed`. A marker is a
+  the unit: with `formal: <id> covered code changed` for a file under `covers`,
+  with `formal: <id> spec changed` for one under `spec`. A marker is a
   `trusted_markers` string; its `kind` is its leading identifier when that is
   `assume`, `sorry`, `axiom`, `admit` or `external_body`, else `trusted`
   (`assume(` gives `assume`, `#[verifier::external_body]` gives `trusted`).
