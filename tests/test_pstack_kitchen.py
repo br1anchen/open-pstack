@@ -17078,6 +17078,11 @@ class FormalRunTests(KitchenTests):
             with self.subTest(args=args):
                 self.assertEqual(self.formal.control_outcome(*args), want)
 
+    def test_formal_control_outcome_says_expectations_can_widen_the_kill_set(self):
+        doc = self.formal.control_outcome.__doc__
+        self.assertNotIn('only narrow', doc)
+        self.assertIn('expect_exit', doc.split('An expectation narrows')[1])
+
     def test_formal_run_control_outcome_kill_set(self):
         killed = self.formal.KILLED_UNDER_SHELL
         self.assertEqual(killed, frozenset(range(129, 144)) | {152, 153})
