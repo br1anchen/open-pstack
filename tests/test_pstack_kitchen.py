@@ -6579,6 +6579,7 @@ esac
         # squashed-step and Amp HEAD-lag findings of the old ancestry rule. A ledger `at` is the verdict's recording time in UTC; a tie with the
         # step's epoch, or an `at` that does not parse, reads open. Each row restores its inputs, so a failing row leaves nothing for the next.
         # (label, ledger rows (at, status), step event times (epoch or raw text), commit, expected `since` offset from t0 or None)
+        # Rows h, i and g space their times by whole minutes, so each expected `since` renders as a distinct hh:mm that a min/max/earliest mutant cannot match.
         table = [
             ('a: step after clean', [(iso(t0), 'clean')], [t0 + 1], 'abc123def', 1),
             ('b: clean after step', [(iso(t0 + 1), 'clean')], [t0], 'abc123def', None),
@@ -6600,16 +6601,16 @@ esac
             (
                 'h: earliest of two open steps',
                 [(iso(t0), 'clean')],
-                [t0 + 5, t0 + 1],
+                [t0 + 240, t0 + 120],
                 'abc123def',
-                1,
+                120,
             ),
             (
                 'i: one step before the row, one after',
-                [(iso(t0 + 3), 'clean')],
-                [t0 + 1, t0 + 5],
+                [(iso(t0 + 120), 'clean')],
+                [t0 + 60, t0 + 240],
                 'abc123def',
-                5,
+                240,
             ),
             (
                 'j: at does not parse',
@@ -6621,9 +6622,9 @@ esac
             (
                 'g: malformed event time cannot pin since',
                 [(iso(t0), 'clean')],
-                ['soon', t0 + 2],
+                ['soon', t0 + 120],
                 'abc123def',
-                2,
+                120,
             ),
             (
                 'g2: only a malformed event time',
