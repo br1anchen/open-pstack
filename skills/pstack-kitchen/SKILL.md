@@ -668,7 +668,7 @@ its children may do beyond these shared rules.
    store recorded for it (the report's head, and the last step when it was
    recorded after that report, counted from its first passing `finish` at the report's head: a repeat `notify` or re-sent report does not move it) are inside the head it
    proved; a unit stepped after its verdict needs `verify` again or `verify
-   --landing`; a passing step on a unit whose newest verdict is clean warns and logs a `verified-step` event, refusing nothing, and `status` lists the unit as `verified-step: NNN since hh:mm` until a clean verdict whose head contains the step is recorded, and a commit made with no step and no report rewrite is not
+   --landing`; a passing step on a unit whose newest verdict is clean warns and logs a `verified-step` event, refusing nothing, and `status` lists the unit as `verified-step: NNN since hh:mm` while a step event is at or after (same second included) the newest clean ledger row's recording time. The line is a reminder from recorded order, read with no git: a verdict whose verifier started before the step closes it, and under Amp a step logs no event while the sidekick's ledger copy lacks the clean row. land-check decides. A commit made with no step and no report rewrite is not
    seen. land-check covers a unit rebased into the stack by
    patch-id, or rewritten (a squash) when a clean landing verdict's head has
    the unit head's tree; it says how many commits behind HEAD an older landing
