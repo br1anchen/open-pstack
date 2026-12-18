@@ -23,12 +23,14 @@ from ..send import store_relative
 from ..spawn import (
     SpawnRequest,
     entry_label,
-    native_args,
     record_chain,
     record_failover,
+    report_steps,
     sidekick_chain,
     spawn_role,
     start_chain,
+    start_preflight,
+    walk_chain,
 )
 from ..store import (
     clear_rotation,
@@ -531,9 +533,12 @@ def failover(ctx, args):
         raise Die('no fallback recorded; spawn the sidekick with --fallback KIND', 5)
     if index + 1 >= len(chain):
         raise Die(f'the sidekick runs the last of its chain ({running_label})', 5)
-    target = chain[index + 1]
+    found, steps = walk_chain(chain, index + 1, start_preflight)
+    if found is None:
+        why = '; '.join(reason for _, reason in steps)
+        raise Die(f'no entry after {running_label} passes its preflight ({why})', 5)
+    target = chain[found]
     fallback, target_label = target['kind'], entry_label(target)
-    native_args(fallback, list(target['args']))
     name = field(store, 'sidekick', 'name')
     status = agent_status(name)
     if status == 'working':
@@ -553,8 +558,9 @@ def failover(ctx, args):
                 f'{kind} sidekick has not exited; close it by hand, then rerun failover',
                 5,
             )
+    report_steps(store, chain, steps)
     record_failover(store, running_label, target_label, reason)
-    record_chain(store, chain, index + 1)
+    record_chain(store, chain, found)
     rc = spawn_role(
         ctx,
         store,

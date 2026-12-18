@@ -18300,6 +18300,57 @@ class CoreTests(unittest.TestCase):
             },
         )
 
+    def failover_chain_world(self, chain):
+        plain = self.failover_cases()['an idle sidekick']
+        sidekick = {**plain['pair']['sidekick'], 'kind': 'devin', 'chain': chain}
+        sidekick.update(chain_index=0, fallback=chain[1])
+        return {
+            **plain,
+            'agents': {'s1': 'idle devin'},
+            'pair': {**plain['pair'], 'sidekick': sidekick},
+        }
+
+    def test_failover_steps_down_past_a_claude_entry_with_a_bad_model_id(self):
+        bad = {'kind': 'claude', 'args': ['--model', 'openai/x']}
+        good = {'kind': 'claude', 'args': ['--model', 'claude-opus-5-5']}
+        running = {'kind': 'devin', 'args': []}
+        world = self.failover_chain_world([running, bad, good])
+        got = self.script_run(
+            'failover-stepdown',
+            root / 'skills',
+            'pstack-pair',
+            {**world, 'args': ['failover', '{st}']},
+        )
+        self.assertEqual(got['rc'], 0, got['stderr'])
+        self.assertIn(
+            'claude failed preflight: claude takes a Claude model id', got['stderr']
+        )
+        self.assertIn('agent start s1 --kind claude --pane p1', got['calls'])
+        pair = json.loads(got['files']['pair.json'])['sidekick']
+        self.assertEqual(pair['chain_index'], 2)
+        failovers = [e for e in got['events'] if e.startswith('master\tfailover')]
+        self.assertEqual(
+            failovers,
+            [
+                'master\tfailover\t-\tclaude openai/x:claude claude-opus-5-5',
+                'master\tfailover\t-\tdevin:claude claude-opus-5-5',
+            ],
+        )
+
+    def test_failover_with_no_entry_that_passes_its_preflight_changes_nothing(self):
+        bad = {'kind': 'claude', 'args': ['--model', 'openai/x']}
+        world = self.failover_chain_world([{'kind': 'devin', 'args': []}, bad])
+        args = {**world, 'args': ['failover', '{st}']}
+        got = self.script_run('failover-nopass', root / 'skills', 'pstack-pair', args)
+        self.assertEqual(got['rc'], 5, got['stderr'])
+        self.assertIn('no entry after devin passes its preflight', got['stderr'])
+        self.assertNotIn('agent start', got['calls'])
+        self.assertNotIn('failover', ''.join(got['events']))
+        pair = json.loads(got['files']['pair.json'])['sidekick']
+        self.assertEqual(pair['chain_index'], 0)
+        self.assertEqual(pair['chain'], world['pair']['sidekick']['chain'])
+        self.assertNotIn('failovers', pair)
+
     def test_rotate_refuses_and_reports_what_a_caller_reads(self):
         self.check_port(
             self.rotate_cases(),
