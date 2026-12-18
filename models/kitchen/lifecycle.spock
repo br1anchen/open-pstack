@@ -855,18 +855,22 @@ impl State {
     // Target 2: no gate row and no Verify result is recorded from a run whose checkout moved.
     // `moved_recorded` is a ghost: the code has no such field, only the comparison at the end of
     // the run that DISCARD_MOVED stands for. It only grows on the `!DISCARD_MOVED` branch of
-    // `gates_end` and `verify_end`, so with the flag true this holds by construction; the content is
-    // the interleaving (a step during a run) that sets the ghost when the flag is false. It is not
-    // linked to Target 1: `verify_end` does not feed `verified`.
+    // `gates_end` and `verify_end`, or on a run the end reads as unmoved while the checkout moved
+    // (REFLOG_WITNESS false and an A -> B -> A step, mutant `end_head_only`). It holds by
+    // construction only with DISCARD_MOVED and REFLOG_WITNESS both true; the content is the
+    // interleaving (a step during a run) that sets the ghost otherwise. It is not linked to
+    // Target 1: `verify_end` does not feed `verified`.
     fn discarded_never_evidence(self) -> Bool {
         self.moved_recorded == {}
     }
 
     // Target 5: with no hand-over open there is one master, and during one there are two, the old
     // one and the next. `masters` is 1 plus the open hand-overs, since `rotate_master`,
-    // `abort_rotate` and `take_master` are its only writers, so this holds by construction. It
-    // models neither the pane adoption in `take_master` nor two `take-master` runs on one
-    // hand-over; a named test pins the second.
+    // `abort_rotate` and `take_master` are its only writers; this holds by construction only with
+    // TAKE_CLOSES true (mutant `take_keeps_old`). It models neither the pane adoption in
+    // `take_master` nor two `take-master` runs on one hand-over; a named test pins two runs one
+    // after the other (the later finds no hand-over open). A concurrent race on one open
+    // hand-over is neither modelled nor tested.
     fn one_master(self) -> Bool {
         self.masters == (if self.handover_open { 2 } else { 1 })
     }
