@@ -534,19 +534,21 @@ def failover(ctx, args):
     if index + 1 >= len(chain):
         raise Die(f'the sidekick runs the last of its chain ({running_label})', 5)
     name = field(store, 'sidekick', 'name')
-    working = (
-        f'{who("sidekick", name)} is working; pair.sh stop {store} first, or pass --force to interrupt it',
-        5,
-    )
     if agent_status(name) == 'working' and not force:
-        raise Die(*working)
+        raise Die(
+            f'{who("sidekick", name)} is working; pair.sh stop {store} first, or pass --force to interrupt it',
+            5,
+        )
     found, steps = walk_chain(chain, index + 1, start_preflight)
     if found is None:
         why = '; '.join(reason for _, reason in steps)
         raise Die(f'no entry after {running_label} passes its preflight ({why})', 5)
     status = agent_status(name)
     if status == 'working' and not force:
-        raise Die(*working)
+        raise Die(
+            f'{who("sidekick", name)} is working; pair.sh stop {store} first, or pass --force to interrupt it',
+            5,
+        )
     target = chain[found]
     fallback, target_label = target['kind'], entry_label(target)
     if status == 'working':
