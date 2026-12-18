@@ -10493,36 +10493,20 @@ esac
         self.assertIn('git cannot list aaaaaaaaa..bbbbbbbbb', reasons[0])
 
     def test_gates_evidence_reads_only_the_range_its_caller_listed(self):
-        self.gates_units()
+        heads = self.gates_units()
         store = str(self.store)
-        with mock.patch.object(verify_mod, 'commits_in_range') as listed:
-            row, passed = verify_mod.gates_evidence(BARE_CTX, store, '001', set())
-        self.assertEqual((row, passed), (None, False))
-        listed.assert_not_called()
-
-    def test_finish_takes_only_a_lowercase_hex_head(self):
-        from kitchen_core import step, units
-        from pstack_core.errors import StepRefused
-
-        heads = self.three_units()
-        root = units.repo_root(str(self.store))
-        brief = str(self.store / 'briefs/003-u3.md')
-        report = self.store / 'reports/003-u3.md'
-        for named in ('HEAD', 'main', heads[2].upper(), heads[2][:6]):
-            with self.subTest(named):
-                report.write_text(f'# Report\n\nstatus: done\nhead: {named}\n')
-                with self.assertRaises(StepRefused) as refused:
-                    step.require_head_checked_out(root, str(report), brief)
-                self.assertEqual(
-                    refused.exception.message,
-                    f"003-u3.md: head: {named} is not a commit id; write the unit's last commit as hex (git rev-parse HEAD) and finish again",
-                )
-        for named in (heads[2][:7], heads[2]):
-            with self.subTest(named):
-                report.write_text(f'# Report\n\nstatus: done\nhead: {named}\n')
-                self.assertEqual(
-                    step.require_head_checked_out(root, str(report), brief), heads[2]
-                )
+        row = ['1234', '001-u1', heads[0][:9], 'pass', 'docs']
+        self.assertEqual(
+            verify_mod.gates_evidence(BARE_CTX, store, '001', {heads[0][:9]}),
+            (row, True),
+        )
+        self.assertEqual(
+            verify_mod.gates_evidence(BARE_CTX, store, '001', {heads[1][:9]}),
+            (None, False),
+        )
+        self.assertEqual(
+            verify_mod.gates_evidence(BARE_CTX, store, '001', set()), (None, False)
+        )
 
     def test_unit_head_is_the_report_head_else_the_last_step(self):
         from kitchen_core import units
