@@ -358,7 +358,7 @@ def not_in_ledger_notes(store, seq, rows):
 
 
 def standing_clean(store, seq, rows=None):
-    """(clean, standing): the well-formed clean, non-packet verdicts that name the unit, and those of them no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`), newest first."""
+    """(clean, standing, rows): `clean` is the well-formed clean, non-packet verdicts that name the unit, in glob order; `standing` is those of them no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`), newest first; `rows` is the loaded verdict ledger (`[]` when torn), which callers pass to the recursive calls."""
     if rows is None:
         # A torn ledger refuses land-check, not the packet or the fix that only asks whether a unit is covered.
         try:
