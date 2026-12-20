@@ -10649,6 +10649,14 @@ class CoreTests(unittest.TestCase):
                 },
                 events=reported(1000),
             ),
+            'an amend recorded as a step in the same second as the passing finish': world(
+                gitops=amend,
+                files={
+                    **clean,
+                    'steps/001-x.tsv': '1\t{amended}\t1000\t\tamended\n',
+                },
+                events=reported(1000),
+            ),
             'an amend before the report that the report head names': world(
                 gitops=amend,
                 events=reported(1000, head='{amended}'),
@@ -11031,6 +11039,10 @@ class CoreTests(unittest.TestCase):
             ),
             'a step recorded before the report': (0, 'land-check: pass'),
             'an amend after the report recorded as a step': (
+                2,
+                'was recorded after it',
+            ),
+            'an amend recorded as a step in the same second as the passing finish': (
                 2,
                 'was recorded after it',
             ),
