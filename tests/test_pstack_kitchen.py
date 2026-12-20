@@ -19347,7 +19347,7 @@ class SubagentKitchenTests(KitchenScriptTests):
     def test_two_take_master_runs_on_one_hand_over_leave_the_first_taker_master(
         self,
     ):
-        """Sequential runs only. Each run's wrapper is its own host session (master_pane keys on that pid), so the two takers have distinct panes."""
+        """Sequential runs only. Once the first take-master consumes the hand-over, a later one is a no-op: it exits 0, reports the current master and its pane, and changes nothing."""
         self.filled_handoff()
         old = self.state()['master']
         self.run_sh('rotate-master', str(self.store))
@@ -19375,7 +19375,7 @@ class SubagentKitchenTests(KitchenScriptTests):
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         owner = self.state()['master']
         self.assertNotEqual(owner['pane_id'], old['pane_id'])
-        # A second taker, in a pane of its own, finds no hand-over open and changes nothing.
+        # A second take-master finds no hand-over open and changes nothing.
         second = take()
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertEqual(
