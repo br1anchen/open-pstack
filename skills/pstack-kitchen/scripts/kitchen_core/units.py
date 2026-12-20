@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass
 
 from pstack_core import git
-from pstack_core.commands.metrics import parse_event
+from pstack_core.commands.metrics import parse_rows
 from pstack_core.errors import (
     BadLandingBase,
     BadRevision,
@@ -411,12 +411,11 @@ def report_time(store, brief):
     if not named:
         return None
     found = None
-    for event in filter(None, map(parse_event, events(store))):
+    for event in parse_rows(events(store)):
         if (
             event.kind == 'finish-verify-pass'
             and event.unit == name
             and event.time is not None
-            and event.detail
             and heads_match(named, event.detail)
         ):
             found = event.time if found is None else min(found, event.time)
