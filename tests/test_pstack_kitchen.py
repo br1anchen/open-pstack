@@ -19347,7 +19347,7 @@ class SubagentKitchenTests(KitchenScriptTests):
     def test_two_take_master_runs_on_one_hand_over_leave_the_first_taker_master(
         self,
     ):
-        """Two runs one after the other; a concurrent race on one open hand-over is not covered."""
+        """Sequential runs only. Each run's wrapper is its own host session (master_pane keys on that pid), so the two takers have distinct panes."""
         self.filled_handoff()
         old = self.state()['master']
         self.run_sh('rotate-master', str(self.store))
@@ -19360,25 +19360,23 @@ class SubagentKitchenTests(KitchenScriptTests):
             str(self.store),
         ]
 
-        def take(pane):
+        def take():
             return subprocess.run(
                 argv,
                 cwd=self.repo,
-                env={**self.env, 'HERDR_PANE_ID': pane},
+                env=self.env,
                 capture_output=True,
                 text=True,
                 check=False,
                 timeout=120,
             )
 
-        first_pane, second_pane = 'p-first', 'p-second'
-        first = take(first_pane)
+        first = take()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         owner = self.state()['master']
         self.assertNotEqual(owner['pane_id'], old['pane_id'])
-        # A second session, another pane on the same hand-over, finds none open and changes nothing.
-        second = take(second_pane)
-        self.assertNotEqual(owner['pane_id'], second_pane)
+        # A second taker, in a pane of its own, finds no hand-over open and changes nothing.
+        second = take()
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertEqual(
             second.stdout,
