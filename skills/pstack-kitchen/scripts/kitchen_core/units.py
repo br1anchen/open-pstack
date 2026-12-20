@@ -426,7 +426,7 @@ def recorded_heads(store, brief):
     """The heads the store recorded for a unit that a verdict has to hold, as named: its report's head:, always (the verifier's range head judges it),
     and its last step's sha when that step was recorded at or after the report named its head (`report_time`; a step in the same second counts, since epochs have no finer order), whatever its shape. A step recorded in an earlier
     second than the report's first passing finish never counts: the report's head replaced it. One in the same second counts, even if the report's head replaced it (an amend
-    inside one second): `verdict_cover` then refuses when the amend changed the patch, and covers it by patch-id (`rebased_in`, via `heads_in`) when only the message changed. A step with no epoch, or a unit with no passing finish at the report's head, counts."""
+    inside one second): `verdict_cover` then refuses when the amend changed the patch, and covers it by patch-id (`verdict_cover` -> `carried` -> `rebased_in`) when only the message changed. A step with no epoch, or a unit with no passing finish at the report's head, counts."""
     report = expected_report(store, brief)
     named = header_field(report, 'head') if os.path.isfile(report) else ''
     heads = [named] if named else []
