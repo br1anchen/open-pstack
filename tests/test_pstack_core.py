@@ -5667,14 +5667,15 @@ class CoreTests(unittest.TestCase):
         from kitchen_core import landing
 
         covers = {'001': ['002'], '002': ['003', '005'], '003': ['001', '004']}
-        clean = lambda store, seq, indexes=None, rows=None: (
-            '/st/verdicts/x.md' if seq in {'004', '005'} else ''
+        clean = lambda store, seq, rows=None: (
+            [],
+            ['/st/verdicts/x.md'] if seq in {'004', '005'} else [],
+            rows,
         )
         holds = lambda *args: landing.Cover('holds')
         with (
-            mock.patch.object(landing, 'clean_verdict_for', clean),
+            mock.patch.object(landing, 'standing_clean', clean),
             mock.patch.object(landing, 'verdict_cover', holds),
-            mock.patch.object(landing.Verdict, 'parse', lambda path: path),
         ):
             self.assertEqual(landing.verified_fix('/st', '001', covers), '004')
         # A unit on the way to the fix that its verdict no longer covers breaks the chain: 002 moved after the verdict that covers it.
@@ -5682,9 +5683,8 @@ class CoreTests(unittest.TestCase):
             'stale' if seq == '002' else 'holds'
         )
         with (
-            mock.patch.object(landing, 'clean_verdict_for', clean),
+            mock.patch.object(landing, 'standing_clean', clean),
             mock.patch.object(landing, 'verdict_cover', stale),
-            mock.patch.object(landing.Verdict, 'parse', lambda path: path),
         ):
             self.assertEqual(landing.verified_fix('/st', '001', covers), '')
 
@@ -10780,6 +10780,15 @@ class CoreTests(unittest.TestCase):
                     'reports/001-x.md': '# R\n\nstatus: done\nhead: {c2}\n',
                 },
             ),
+            'a fix with an older clean verdict that holds the chain and a newer one that does not': world(
+                gitops=later,
+                files={
+                    **fix_files,
+                    'verdicts/002-fix-v1.md': '# V\n\nstatus: clean\nunits: 002\nrange: {c1}..{later}\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'verdicts/002-fix-v2.md': '# V\n\nstatus: clean\nunits: 002\nrange: {c1}..{c3}\n\n## Evidence\n\n```\n$ true\n```\n',
+                    'reports/001-x.md': '# R\n\nstatus: done\nhead: {later}\n',
+                },
+            ),
             'a unit stepped after its fix was verified': world(
                 gitops=later,
                 files={
@@ -11088,6 +11097,10 @@ class CoreTests(unittest.TestCase):
                 'verdict range head: deadbeef0',
             ),
             'a fix verified over the unit at its head': (
+                0,
+                'covered: unit 001 by its verified fix, unit 002',
+            ),
+            'a fix with an older clean verdict that holds the chain and a newer one that does not': (
                 0,
                 'covered: unit 001 by its verified fix, unit 002',
             ),

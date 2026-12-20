@@ -357,11 +357,8 @@ def not_in_ledger_notes(store, seq, rows):
     return notes
 
 
-def clean_cover(store, seq, indexes=None, rows=None):
-    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
-    verdicts no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`); with none that holds, the newest clean one and its
-    stale or unknown Cover; with clean verdicts that a later row voided all, ('', Cover('rejected', reject=<the newest voiding row's verdict>)); ('',
-    Cover('none')) when no clean verdict names the unit."""
+def standing_clean(store, seq, rows=None):
+    """(clean, standing): the well-formed clean, non-packet verdicts that name the unit, and those of them no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`), newest first."""
     if rows is None:
         # A torn ledger refuses land-check, not the packet or the fix that only asks whether a unit is covered.
         try:
@@ -372,8 +369,17 @@ def clean_cover(store, seq, indexes=None, rows=None):
     standing = [
         p for p in clean if not verdict_ledger.voided_by(rows, store, seq, p.path)
     ]
+    return clean, standing[::-1], rows
+
+
+def clean_cover(store, seq, indexes=None, rows=None):
+    """(path, Cover) of the newest well-formed clean, non-packet verdict whose units: line names the unit and whose cover holds, among the clean
+    verdicts no reject or invalid ledger row of the unit follows (`verdict_ledger.voided_by`); with none that holds, the newest clean one and its
+    stale or unknown Cover; with clean verdicts that a later row voided all, ('', Cover('rejected', reject=<the newest voiding row's verdict>)); ('',
+    Cover('none')) when no clean verdict names the unit."""
+    clean, standing, rows = standing_clean(store, seq, rows)
     newest = ('', Cover('none'))
-    for parsed in reversed(standing):
+    for parsed in standing:
         cover = verdict_cover(store, seq, parsed, indexes)
         if cover.holds:
             return parsed.path, cover
@@ -454,16 +460,19 @@ def fix_covers(store):
 
 def verified_fix(store, seq, covers, links=1, seen=(), indexes=None, rows=None):
     """The seq of the fix with the clean verdict that covers unit seq, directly or through fixes of fixes within FIX_LINKS links. The verdict must
-    still cover the fix, and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A cycle, a chain
+    still cover the fix (any standing clean verdict of the fix, newest first, that holds for the whole chain will do), and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A cycle, a chain
     longer than that and a last fix with no such verdict give ''."""
     seen = (*seen, seq)
     for fix in covers.get(seq, ()):
         if fix in seen:
             continue
-        path = clean_verdict_for(store, fix, indexes, rows)
-        if path and all(
-            verdict_cover(store, unit, Verdict.parse(path), indexes).holds
-            for unit in seen
+        _, standing, rows = standing_clean(store, fix, rows)
+        if any(
+            all(
+                verdict_cover(store, unit, verdict, indexes).holds
+                for unit in (fix, *seen)
+            )
+            for verdict in standing
         ):
             return fix
         if links < FIX_LINKS:
