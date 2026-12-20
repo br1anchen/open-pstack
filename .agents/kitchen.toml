@@ -11,7 +11,9 @@ paths = [
   "plugins/**",
   "sources.json",
   "scripts/**",
-  "tests/**",
+  "tests/*.py",
+  "tests/fixtures/**",
+  "tests/pstack-pair/**",
   "pyproject.toml",
   "uv.lock",
   ".git-blame-ignore-revs",
@@ -27,14 +29,15 @@ fast = [
   "python3 tests/run.py",
 ]
 behavioral = ["python3 tests/run.py"]
-tests = ["tests/**"]
+tests = ["tests/*.py", "tests/fixtures/**", "tests/pstack-pair/**"]
 require_tests = true
 verify = "batch"
 sample = 0.2
 retry_under_load = false
 
 # The skill text and references: links and inventory, the template-status contract test, and tests/SPEC.md,
-# whose lines cite skill documents by line number; no other tests needed.
+# whose lines cite skill documents by line number; no other tests needed. It also owns the
+# generated tests/SPEC.md and the prose tests/PARITY.md.
 [profile.pstack-docs]
 paths = [
   "skills/**",
@@ -43,6 +46,8 @@ paths = [
   "AGENTS.md",
   "LICENSE",
   ".agents/LESSONS.md",
+  "tests/SPEC.md",
+  "tests/PARITY.md",
 ]
 fast = [
   "python3 scripts/check-pstack.py",
