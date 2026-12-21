@@ -59,10 +59,11 @@
 // Verify run or `moved_recorded`, which share no state with it, as `one_landing` does for a landing record.
 // Without it `fixed` explores 22.9M states, with it 3.65M. `conformance`, `fix_without_reject` and
 // `no_tree_match` set their own list and so do not carry it (the two controls keep `one_landing` in theirs). `unbounded` and `unbounded_heads` carry no such
-// constraint and prove the invariants without it. Its other limits: the model does not void the landing route (`landing_range_covering`) or `fix_covers` on a
-// reject, so a landing verdict or a verified fix still covers a rejected unit in the model; the code's
-// landing route does honour a standing reject (see the landing-route paragraph above), and a later unit
-// may extend the model there.
+// constraint and prove the invariants without it. Its other limits: the model does not void the landing route (`landing_range_covering`) on a
+// reject, so a landing verdict still covers a rejected unit in the model; the code's landing route does
+// honour a standing reject (see the landing-route paragraph above), and a later unit may extend the model
+// there. The code's fix route voids a fix's cover when a reject of any chain unit follows the fix's clean
+// verdict in verdicts.tsv (`verified_fix`); the model does not carry that (no new state; standing order 28).
 //
 // Each action says which Python function it models in a `// models <path>:<function>` line;
 // tests/test_spock_mutant.py checks that the file defines the function.
