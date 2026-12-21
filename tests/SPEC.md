@@ -1,7 +1,7 @@
 # Behaviour spec
 
 What an agent, a skill doc or a script depends on in pair.sh (pair, guided, trio) and kitchen.sh. Plan 043's contract: the golden
-transcripts plus this file; a behaviour no line names may change. Generated at 909b10fd by the commands below; regenerate with `python3 tests/spec_gen.py`.
+transcripts plus this file; a behaviour no line names may change. Generated at e15c797c by the commands below; regenerate with `python3 tests/spec_gen.py`.
 
 Line format: `- <behaviour> — <source file:line> — <test id | decided, U<n> | not a caller contract: reason>`.
 - A test id counts only when the test asserts the behaviour: the literal appears in an assert expression or in a string the test holds next to an assert, or the item is a command that a golden transcript runs (`$ pair.sh <command>`). `(+n)` says how many other tests also do.
@@ -31,12 +31,12 @@ Exit codes callers branch on: 0 ok; 1 usage or precondition; 2 herdr or gate fai
 | section | tested | A/B only | missing | decided | not a contract |
 | --- | --- | --- | --- | --- | --- |
 | Commands | 160 | 0 | 0 | 0 | 0 |
-| Exit codes | 155 | 0 | 0 | 0 | 5 |
+| Exit codes | 156 | 0 | 0 | 0 | 5 |
 | Messages | 31 | 0 | 0 | 0 | 0 |
 | Store files | 33 | 0 | 0 | 0 | 0 |
 | pair.json fields | 54 | 0 | 0 | 0 | 0 |
 | Decided | 10 | 0 | 0 | 3 | 0 |
-| total | 443 | 0 | 0 | 3 | 5 |
+| total | 444 | 0 | 0 | 3 | 5 |
 
 ## Commands
 
@@ -285,7 +285,8 @@ Exit codes callers branch on: 0 ok; 1 usage or precondition; 2 herdr or gate fai
 - exit 5 (wrong state): rotate-master: the roster … holds a credential-shaped line (…); nothing was snapshotted — skills/pstack-kitchen/scripts/kitchen_core/master.py:563 — test_pstack_kitchen.AmpKitchenTests.test_rotate_master_refuses_a_roster_it_cannot_snapshot
 - exit 5 (wrong state): rotate-master: the roster … does not parse: … — skills/pstack-kitchen/scripts/kitchen_core/master.py:569 — test_pstack_kitchen.AmpKitchenTests.test_rotate_master_refuses_a_roster_it_cannot_snapshot
 - exit 5 (wrong state): a hand-over is open: generation … has not taken over yet; its thread runs kitchen.sh take — skills/pstack-kitchen/scripts/kitchen_core/master.py:720 — test_pstack_kitchen.AmpKitchenTests.test_rotate_master_starts_the_next_master_as_a_thread_and_a_stale_reply_is_forwarded
-- exit 5 (wrong state): take-master runs from the new master's pane …, not … — skills/pstack-kitchen/scripts/kitchen_core/master.py:927 — test_pstack_core.CoreTests.test_take_master_behaviour (+3)
+- exit 5 (wrong state): no hand-over open; … is the master in …, not … — skills/pstack-kitchen/scripts/kitchen_core/master.py:920 — test_pstack_core.CoreTests.test_take_master_behaviour (+2)
+- exit 5 (wrong state): take-master runs from the new master's pane …, not … — skills/pstack-kitchen/scripts/kitchen_core/master.py:931 — test_pstack_core.CoreTests.test_take_master_behaviour (+3)
 - exit 5 (wrong state): no verification is open; start one with kitchen.sh verify … <NNN> — skills/pstack-kitchen/scripts/kitchen_core/verify.py:464 — test_pstack_core.CoreTests.test_verify_wait_behaviour_for_the_wait_itself (+1)
 - exit 5 (wrong state): …; kitchen.sh verify … --cancel — skills/pstack-kitchen/scripts/kitchen_core/verify.py:470 — test_pstack_core.CoreTests.test_a_unit_with_no_clean_verdict_gets_the_no_clean_verdict_line_from_its_none_cover (+20)
 - exit 5 (wrong state): a verification is open (…) and its start failed; kitchen.sh verify … --cancel — skills/pstack-kitchen/scripts/kitchen_core/verify.py:480 — test_pstack_kitchen.StartFailedVerificationTests.test_verify_of_a_unit_names_cancel_when_the_open_verification_start_failed

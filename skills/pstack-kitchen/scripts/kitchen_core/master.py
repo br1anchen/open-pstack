@@ -914,10 +914,14 @@ def take_master(ctx, args):
     name = field(store, 'master', 'name')
     pane = field(store, 'master', 'pane_id')
     prev = read(store, 'master.previous.name')
+    here = own_master_pane()
     if not prev:
+        if here and here != pane:
+            raise Die(
+                f'no hand-over open; {name} is the master in {pane}, not {here}', 5
+            )
         sys.stdout.write(f'no hand-over open; {name} is the master in {pane}\n')
         return 0
-    here = own_master_pane()
     pane, adopted = adopt_thread_pane(store, pane, here)
     moved = new_session_takes_run(store, here, pane)
     if moved:

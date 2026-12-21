@@ -19413,35 +19413,39 @@ class SubagentKitchenTests(KitchenScriptTests):
         self.filled_handoff()
         old = self.state()['master']
         self.run_sh('rotate-master', str(self.store))
-        argv = [
-            sys.executable,
-            '-c',
-            'import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))',
-            str(self.script),
-            'take-master',
-            str(self.store),
-        ]
-
-        def take():
-            return subprocess.run(
-                argv,
-                cwd=self.repo,
-                env=self.env,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=120,
-            )
-
-        first = take()
-        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        # One process between the test and both commands stands for the new session, so the second run is in the pane the first took.
+        runner = (
+            'import json, subprocess, sys\n'
+            'runs = [subprocess.run(sys.argv[1:], capture_output=True, text=True, check=False) for _ in range(2)]\n'
+            'print(json.dumps([[r.returncode, r.stdout, r.stderr] for r in runs]))\n'
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-c',
+                runner,
+                str(self.script),
+                'take-master',
+                str(self.store),
+            ],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=240,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (first_code, first_out, first_err), (second_code, second_out, second_err) = (
+            json.loads(result.stdout)
+        )
+        self.assertEqual(first_code, 0, first_out + first_err)
         owner = self.state()['master']
         self.assertNotEqual(owner['pane_id'], old['pane_id'])
         # A second take-master finds no hand-over open and changes nothing.
-        second = take()
-        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(second_code, 0, second_out + second_err)
         self.assertEqual(
-            second.stdout,
+            second_out,
             f'no hand-over open; {owner["name"]} is the master in {owner["pane_id"]}\n',
         )
         self.assertEqual(self.state()['master'], owner)

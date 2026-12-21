@@ -7149,6 +7149,13 @@ class CoreTests(unittest.TestCase):
                     'master': {'name': 'demo-master', 'pane_id': 'p5', 'generation': 2},
                 }
             ),
+            'no hand-over open, another pane': world(
+                pair={
+                    'slug': 'demo',
+                    'master': {'name': 'demo-master', 'pane_id': 'p5', 'generation': 2},
+                },
+                env={'HERDR_PANE_ID': 'p9', 'KITCHEN_ROTATE_POLL_S': '0'},
+            ),
             'run from another pane': world(
                 env={'HERDR_PANE_ID': 'p9', 'KITCHEN_ROTATE_POLL_S': '0'}
             ),
@@ -7242,6 +7249,10 @@ class CoreTests(unittest.TestCase):
                 'no hand-over open': (
                     0,
                     'no hand-over open; demo-master is the master in p5',
+                ),
+                'no hand-over open, another pane': (
+                    5,
+                    'pair.sh: no hand-over open; demo-master is the master in p5, not p9',
                 ),
                 'run from another pane': (
                     5,
