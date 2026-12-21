@@ -460,7 +460,7 @@ def fix_covers(store):
 
 def verified_fix(store, seq, covers, links=1, seen=(), indexes=None, rows=None):
     """The seq of the fix with the clean verdict that covers unit seq, directly or through fixes of fixes within FIX_LINKS links. The verdict must
-    still cover the fix (any standing clean verdict of the fix, newest first, that holds for the whole chain will do), and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A reject or invalid ledger row of any of those units recorded after the verdict's own row voids it for this route. A cycle, a chain
+    still cover the fix (any standing clean verdict of the fix, newest first, that holds for the whole chain will do), and every unit on the way to it (the rejected unit and each fix between) must be in the head it proved. A reject or invalid ledger row of the rejected unit or a fix between, recorded after the verdict's own row voids it for this route. A cycle, a chain
     longer than that and a last fix with no such verdict give ''."""
     seen = (*seen, seq)
     for fix in covers.get(seq, ()):
@@ -470,11 +470,14 @@ def verified_fix(store, seq, covers, links=1, seen=(), indexes=None, rows=None):
         if any(
             all(
                 verdict_cover(store, unit, verdict, indexes).holds
-                and not (
-                    verdict_ledger.has_rows(rows, store, verdict.path)
-                    and verdict_ledger.voided_by(rows, store, unit, verdict.path)
-                )
                 for unit in (fix, *seen)
+            )
+            and not (
+                verdict_ledger.has_rows(rows, store, verdict.path)
+                and any(
+                    verdict_ledger.voided_by(rows, store, unit, verdict.path)
+                    for unit in seen
+                )
             )
             for verdict in standing
         ):

@@ -14131,7 +14131,7 @@ esac
             ('no ledger', None, True),
             ('no row for the fix verdict', [r1], True),
             (
-                'reject of the fix itself',
+                'reject of the fix itself (standing_clean void, not the chain check)',
                 [r1, c2, ('002', '002-util-fix-v2', 'reject')],
                 False,
             ),

@@ -1,7 +1,7 @@
 # Behaviour spec
 
 What an agent, a skill doc or a script depends on in pair.sh (pair, guided, trio) and kitchen.sh. Plan 043's contract: the golden
-transcripts plus this file; a behaviour no line names may change. Generated at 333a2da0 by the commands below; regenerate with `python3 tests/spec_gen.py`.
+transcripts plus this file; a behaviour no line names may change. Generated at 30687f96 by the commands below; regenerate with `python3 tests/spec_gen.py`.
 
 Line format: `- <behaviour> — <source file:line> — <test id | decided, U<n> | not a caller contract: reason>`.
 - A test id counts only when the test asserts the behaviour: the literal appears in an assert expression or in a string the test holds next to an assert, or the item is a command that a golden transcript runs (`$ pair.sh <command>`). `(+n)` says how many other tests also do.
@@ -387,7 +387,7 @@ Resolve each as a fixup commit, record it w — skills/pstack-pair/scripts/pstac
 - `closed:` (read by skills/pstack-kitchen/references/master-landing.md:78) — skills/pstack-kitchen/scripts/kitchen_core/feedback.py:266 — test_pstack_core.CoreTests.test_verify_behaviour (+8)
 - `cancelled:` (read by skills/pstack-kitchen/references/master-verify.md:43) — skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:428 — test_pstack_core.CoreTests.test_verify_cancel_behaviour (+6)
 - `audit:` (read by skills/pstack-kitchen/SKILL.md:662) — skills/pstack-kitchen/scripts/kitchen_core/verify_wait.py:602 — test_pstack_core.CoreTests.test_verify_wait_behaviour_for_verdicts (+3)
-- `covered:` (read by skills/pstack-kitchen/SKILL.md:346) — skills/pstack-kitchen/scripts/kitchen_core/landing.py:525 — test_pstack_core.CoreTests.test_land_check_behaviour (+31)
+- `covered:` (read by skills/pstack-kitchen/SKILL.md:346) — skills/pstack-kitchen/scripts/kitchen_core/landing.py:528 — test_pstack_core.CoreTests.test_land_check_behaviour (+31)
 - `warning: unreviewed:` (read by skills/pstack-kitchen/references/master-verify.md:13) — skills/pstack-kitchen/scripts/kitchen_core/verify_wait.py:665 — test_pstack_core.CoreTests.test_take_master_behaviour (+3)
 - `redelivered:` (read by skills/pstack-kitchen/references/master-verify.md:116) — skills/pstack-kitchen/scripts/kitchen_core/verify_state.py:336 — test_pstack_core.CoreTests.test_verify_wait_behaviour_for_the_wait_itself (+4)
 - `deadline` (read by skills/pstack-kitchen/SKILL.md:330) — skills/pstack-kitchen/scripts/kitchen.py:1124 — test_pstack_core.CoreTests.test_the_verify_wait_hides_the_minute_count_it_prints (+10)
