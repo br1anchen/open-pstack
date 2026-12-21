@@ -87,6 +87,7 @@ def load(store):
 
 
 def has_rows(rows, store, verdict):
+    """True when a ledger row names the verdict."""
     name = rel(store, verdict)
     return any(r.verdict == name for r in rows)
 

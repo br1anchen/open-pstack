@@ -470,7 +470,10 @@ def verified_fix(store, seq, covers, links=1, seen=(), indexes=None, rows=None):
         if any(
             all(
                 verdict_cover(store, unit, verdict, indexes).holds
-                and not verdict_ledger.voided_by(rows, store, unit, verdict.path)
+                and not (
+                    verdict_ledger.has_rows(rows, store, verdict.path)
+                    and verdict_ledger.voided_by(rows, store, unit, verdict.path)
+                )
                 for unit in (fix, *seen)
             )
             for verdict in standing

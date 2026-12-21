@@ -14129,6 +14129,7 @@ esac
                 True,
             ),
             ('no ledger', None, True),
+            ('no row for the fix verdict', [r1], True),
             (
                 'reject of the fix itself',
                 [r1, c2, ('002', '002-util-fix-v2', 'reject')],
@@ -14154,7 +14155,11 @@ esac
                 for file, (status, unit) in files.items():
                     if rows is None and file != '002-util-fix-v1':
                         continue
-                    if rows is not None and not any(r[1] == file for r in rows):
+                    if (
+                        rows is not None
+                        and file != '002-util-fix-v1'
+                        and not any(r[1] == file for r in rows)
+                    ):
                         continue
                     self.verdict_file(file, status, unit)
                 if rows is not None:
