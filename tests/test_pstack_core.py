@@ -23,6 +23,7 @@ import tempfile
 import textwrap
 import threading
 import time
+import types
 import unittest
 import zlib
 from pathlib import Path
