@@ -14113,6 +14113,68 @@ esac
         self.assertIn('covered: unit 001 by its verified fix, unit 002\n', out)
         self.assertIn('land-check: pass', out)
 
+    def test_a_reject_of_a_chain_unit_after_the_fix_verdict_voids_the_fix_cover(self):
+        # Each case lists the ledger rows in append order: (unit, verdict file, status).
+        r1 = ('001', '001-util-v1', 'reject')
+        c2 = ('002', '002-util-fix-v1', 'clean')
+        cases = (
+            (
+                'reject after the fix verdict',
+                [r1, c2, ('001', '001-util-v2', 'reject')],
+                False,
+            ),
+            (
+                'reject before the fix verdict',
+                [r1, ('001', '001-util-v2', 'reject'), c2],
+                True,
+            ),
+            ('no ledger', None, True),
+            (
+                'reject of the fix itself',
+                [r1, c2, ('002', '002-util-fix-v2', 'reject')],
+                False,
+            ),
+        )
+        for name, rows, covered in cases:
+            with self.subTest(name):
+                for stale in (
+                    *(self.store / 'verdicts').glob('*.md'),
+                    *(self.store / 'briefs').glob('002-*.md'),
+                    self.store / 'verdicts.tsv',
+                ):
+                    stale.unlink(missing_ok=True)
+                self.fix_world()
+                _, fix = self.reject_and_fix('001')
+                self.assertEqual(fix.name[:3], '002')
+                files = {
+                    '001-util-v2': ('reject', '001'),
+                    '002-util-fix-v1': ('clean', '002'),
+                    '002-util-fix-v2': ('reject', '002'),
+                }
+                for file, (status, unit) in files.items():
+                    if rows is None and file != '002-util-fix-v1':
+                        continue
+                    if rows is not None and not any(r[1] == file for r in rows):
+                        continue
+                    self.verdict_file(file, status, unit)
+                if rows is not None:
+                    (self.store / 'verdicts.tsv').write_text(
+                        verdict_ledger.HEADER
+                        + '\n'
+                        + ''.join(
+                            f'2026-12-21T10:00:{k:02d}Z\t{unit}\tverdicts/{file}.md\t{status}\tabc1234\n'
+                            for k, (unit, file, status) in enumerate(rows)
+                        )
+                    )
+                if covered:
+                    out = self.run_sh('land-check', str(self.store))
+                    self.assertIn(
+                        'covered: unit 001 by its verified fix, unit 002\n', out
+                    )
+                else:
+                    out = self.run_sh('land-check', str(self.store), code=2)
+                    self.assertIn('unverified: unit 001', out)
+
     def malformed_verdict(self, name, status, units):
         path = self.store / f'verdicts/{name}.md'
         path.write_text(f'# Verdict\n\nstatus: {status}\nunits: {units}\n')
