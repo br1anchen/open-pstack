@@ -39,6 +39,7 @@ sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
 from kitchen_core import classify, master, verdict_ledger  # noqa: E402
 from kitchen_core import verify as verify_mod  # noqa: E402
+from kitchen_core import verify_launch  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -199,6 +200,64 @@ class KitchenTests(unittest.TestCase):
     def classify(self, files):
         head = self.change(files)
         return self.data('classify', '--base', self.base, '--head', head)
+
+
+class OrbFloorTests(unittest.TestCase):
+    """orb_floor raises an Amp verifier's --orb-size to what the touched profiles need, and changes nothing else."""
+
+    WEB = {'size': 'a1.large', 'profiles': ['web']}
+
+    def test_a_smaller_orb_size_is_raised_in_either_form_and_says_why(self):
+        want_line = "orb: the verifier's --orb-size a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large"
+        for args, raised in (
+            (
+                ['--model', 'a/one', '--orb-size', 'a1.small'],
+                ['--model', 'a/one', '--orb-size', 'a1.large'],
+            ),
+            (
+                ['--orb-size=a1.tiny', '--model', 'a/one'],
+                ['--orb-size=a1.large', '--model', 'a/one'],
+            ),
+        ):
+            with self.subTest(args=args):
+                got, line = verify_launch.orb_floor('amp', args, self.WEB)
+                self.assertEqual(got, raised)
+                self.assertEqual(
+                    line,
+                    want_line.replace(
+                        'a1.small', args and verify_launch.orb_size_of(args)
+                    ),
+                )
+
+    def test_no_orb_size_gets_the_needed_one_appended_and_several_profiles_are_named(
+        self,
+    ):
+        got, line = verify_launch.orb_floor('amp', ['--model', 'a/one'], self.WEB)
+        self.assertEqual(got, ['--model', 'a/one', '--orb-size', 'a1.large'])
+        self.assertEqual(
+            line,
+            'orb: the verifier names no --orb-size; profile web needs a1.large, so it starts at a1.large',
+        )
+        need = {'size': 'a1.medium', 'profiles': ['cargo', 'web']}
+        _, line = verify_launch.orb_floor('amp', ['--orb-size', 'a1.small'], need)
+        self.assertEqual(
+            line,
+            "orb: the verifier's --orb-size a1.small is under a1.medium, which profiles cargo, web need (min_orb_size); it starts at a1.medium",
+        )
+
+    def test_an_orb_size_at_or_above_the_need_an_unknown_one_another_kind_or_no_need_change_nothing(
+        self,
+    ):
+        for kind, args, need in (
+            ('amp', ['--orb-size', 'a1.large'], self.WEB),
+            ('amp', ['--orb-size=a1.3xlarge'], self.WEB),
+            ('amp', ['--orb-size', 'a1.bigger'], self.WEB),
+            ('claude', ['--model', 'm', '--orb-size', 'a1.small'], self.WEB),
+            ('claude', ['--model', 'm'], self.WEB),
+            ('amp', ['--orb-size', 'a1.small'], None),
+        ):
+            with self.subTest(kind=kind, args=args, need=need):
+                self.assertEqual(verify_launch.orb_floor(kind, args, need), (args, ''))
 
 
 class GlobTests(unittest.TestCase):
@@ -21031,6 +21090,64 @@ class AmpKitchenTests(KitchenScriptTests):
             packet,
             r"disk: 5\.0 GiB free at \S+, under the 20 GiB floor \(\[resources\]\.min_free_gib\) \(measured on the master's machine\)\n\n",
         )
+
+    def orb_roster(self, size):
+        roster = Path(self.tmp.name) / 'orb-roster.toml'
+        words = '"--model", "a/one"' + (f', "--orb-size", "{size}"' if size else '')
+        roster.write_text(
+            f'[sidekick]\nkind = "amp"\nargs = ["--model", "s/one"]\n[verifier]\nkind = "amp"\nargs = [{words}]\n'
+        )
+        self.env['PSTACK_KITCHEN_ROSTER'] = str(roster)
+
+    def verifier_start_line(self):
+        started = [
+            line
+            for line in (self.fake / 'amp.log').read_text().splitlines()
+            if '--title demo-verifier' in line and ' -ox ' in line
+        ]
+        self.assertEqual(len(started), 1, started)
+        return started[0]
+
+    def test_an_amp_verifier_starts_at_the_orb_size_the_profile_needs_and_says_why(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.large"'
+            )
+        )
+        self.commit('app needs a large orb')
+        self.orb_roster('a1.small')
+        out = self.verify_started('001')
+        self.assertIn(
+            "orb: the verifier's --orb-size a1.small is under a1.large, which profile app needs (min_orb_size); it starts at a1.large\n",
+            out,
+        )
+        line = self.verifier_start_line()
+        self.assertIn('--orb-size a1.large', line)
+        self.assertNotIn('a1.small', line)
+        self.assertIn(
+            '\torb-size\t',
+            (self.store / 'events.tsv').read_text(),
+        )
+        self.assertIn('a1.small->a1.large', (self.store / 'events.tsv').read_text())
+
+    def test_an_amp_verifier_already_at_the_needed_orb_size_is_left_alone_in_silence(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.large"'
+            )
+        )
+        self.commit('app needs a large orb')
+        self.orb_roster('a1.xxlarge')
+        out = self.verify_started('001')
+        self.assertNotIn('orb:', out)
+        self.assertIn('--orb-size a1.xxlarge', self.verifier_start_line())
+        self.assertNotIn('orb-size', (self.store / 'events.tsv').read_text())
 
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')

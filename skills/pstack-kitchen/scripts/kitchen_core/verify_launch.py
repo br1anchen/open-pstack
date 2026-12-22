@@ -252,6 +252,44 @@ def verifier_args(kind, entry, directory):
     return [*lines, *native_args(kind, args)]
 
 
+def orb_size_of(args):
+    """The `--orb-size` value in an agent's arguments (`--orb-size X` or `--orb-size=X`), or '' when it names none."""
+    for i, word in enumerate(args):
+        if word == '--orb-size':
+            return args[i + 1] if i + 1 < len(args) else ''
+        if word.startswith('--orb-size='):
+            return word.split('=', 1)[1]
+    return ''
+
+
+def orb_floor(kind, args_list, need):
+    """(arguments, line) of an Amp verifier whose `--orb-size` is under the size the touched profiles need (`need` is classify's `min_orb_size`:
+    {'size', 'profiles'}): the arguments with that size raised to the need, or appended when they name none, and the line that says why. Never
+    lowers a size. Any other kind, no need, a size at or above the need, or one this build does not know, comes back unchanged with no line."""
+    if kind != 'amp' or not need:
+        return args_list, ''
+    sizes = kpy.kitchen_py.ORB_SIZES
+    wanted, have = need['size'], orb_size_of(args_list)
+    if have and (have not in sizes or sizes.index(have) >= sizes.index(wanted)):
+        return args_list, ''
+    names = need['profiles']
+    who = f'profile{"s" if len(names) > 1 else ""} {", ".join(names)}'
+    needs = 'need' if len(names) > 1 else 'needs'
+    if not have:
+        line = f'orb: the verifier names no --orb-size; {who} {needs} {wanted}, so it starts at {wanted}'
+        return [*args_list, '--orb-size', wanted], line
+    line = f"orb: the verifier's --orb-size {have} is under {wanted}, which {who} {needs} (min_orb_size); it starts at {wanted}"
+    raised = []
+    for i, word in enumerate(args_list):
+        previous = args_list[i - 1] if i else ''
+        if word.startswith('--orb-size='):
+            word = f'--orb-size={wanted}'
+        elif previous == '--orb-size':
+            word = wanted
+        raised.append(word)
+    return raised, line
+
+
 def record_verifier_session(store, name):
     """The agent's own session log, so a verifier that died on its provider or never got its packet can still say why after its pane is gone. Herdr
     gives pi's as a path and Claude's as an id, whose transcript Claude keeps under ~/.claude/projects/ in a directory named for the working directory."""

@@ -66,6 +66,8 @@ from .verify_launch import (
     choose_verifier,
     deliver_packet,
     launch_verifier,
+    orb_floor,
+    orb_size_of,
     pin_evidence,
     record_start,
     verifier_identity,
@@ -378,6 +380,19 @@ def refuse_under_disk_floor(c):
         )
 
 
+def chosen_verifier(store, root, c, brief, o):
+    """(entry, kind, arguments) of the verifier (choose_verifier), its Amp `--orb-size` raised to what the touched profiles need (orb_floor), the
+    reason printed and logged. A provider-stop retry calls `verify` again and so comes through here too: the roster's fallback entries get the same
+    floor."""
+    entry, kind, args_list = choose_verifier(store, root, c.cls, o)
+    raised, line = orb_floor(kind, args_list, c.data.get('min_orb_size'))
+    if line:
+        out(f'{line}\n')
+        change = f'{orb_size_of(args_list) or "none"}->{orb_size_of(raised)}'
+        event(store, 'master', 'orb-size', brief, change)
+    return entry, kind, raised
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
@@ -397,7 +412,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         return 0
     # The verifier is chosen first, so a bad entry (a model id its agent refuses) exits with the earlier verifier untouched; that one, if still running, is then stopped or this call refuses.
     refuse_under_disk_floor(c)
-    entry, kind, args_list = choose_verifier(store, root, c.cls, o)
+    entry, kind, args_list = chosen_verifier(store, root, c, brief, o)
     vs.stop_old_verifiers(ctx, store)
     timeout_m = deadline_minutes(store, root, c.data, o)
     scratch_id = '000-landing-verify' if o.landing else f'{last}-{slug}-verify'
