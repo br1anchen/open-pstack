@@ -5,6 +5,7 @@ import hashlib
 import os
 from typing import NamedTuple
 
+from pstack_core import gitstore, secrets
 from pstack_core.store import read
 
 PER_FILE = 4 << 20
@@ -97,8 +98,24 @@ def skipped(source, size, why):
     return Row(source, '-', size, '-', f'skipped: {why}', None)
 
 
+def binary(data):
+    """Whether data looks like a binary file (a NUL byte in its first 8 KiB): the credential scan reads text only."""
+    return b'\0' in data[:8192]
+
+
+def credential(source, data):
+    """The first credential-shaped finding in a text file's lines as `(line, kind)`, or None."""
+    if binary(data):
+        return None
+    text = data.decode('utf-8', errors='replace')
+    found = secrets.scan([(source, text)])
+    return (found[0].line, found[0].kind) if found else None
+
+
 def rows_for(found, prefix):
-    """A Row for every file seen, in order, within the per-file and total limits; `prefix` is the store-relative evidence directory."""
+    """A Row for every file seen, in order, within the per-file and total limits; `prefix` is the store-relative evidence directory. A file the
+    git store keeps on one machine (a .pid, .tmp, .lock or .tgz name) or one with a credential-shaped line is listed as skipped, never copied:
+    publishing either would fail the verdict's notify."""
     rows, taken, total = [], set(), 0
     for item in found:
         try:
@@ -114,6 +131,12 @@ def rows_for(found, prefix):
             rows.append(skipped(item.source, info.st_size, 'dotfile'))
         elif not os.path.isfile(item.source):
             continue
+        elif (rule := gitstore.classify(f'{prefix}/{item.dest}')) and (
+            rule.kind == gitstore.LOCAL
+        ):
+            rows.append(
+                skipped(item.source, info.st_size, f'stays home ({rule.label})')
+            )
         elif info.st_size > PER_FILE:
             rows.append(skipped(item.source, info.st_size, 'over 4 MiB'))
         elif total + info.st_size > TOTAL:
@@ -125,6 +148,15 @@ def rows_for(found, prefix):
             except OSError as e:
                 rows.append(skipped(item.source, info.st_size, e.strerror))
                 continue
+            if hit := credential(item.source, data):
+                rows.append(
+                    skipped(
+                        item.source,
+                        info.st_size,
+                        f'credential-shaped line {hit[0]} ({hit[1]})',
+                    )
+                )
+                continue
             total += len(data)
             dest = numbered(item.dest, taken)
             taken.add(dest)
@@ -133,15 +165,6 @@ def rows_for(found, prefix):
                 Row(item.source, f'{prefix}/{dest}', len(data), digest, 'kept', data)
             )
     return rows
-
-
-def digest_of(path):
-    """The sha256 of a file, or '' when it is not there."""
-    try:
-        with open(path, 'rb') as f:
-            return hashlib.sha256(f.read()).hexdigest()
-    except OSError:
-        return ''
 
 
 def write_atomically(path, data):
@@ -155,7 +178,7 @@ def write_atomically(path, data):
 
 def keep(store, verdict):
     """Copies the verification's evidence beside `verdict` and writes its index. Returns the store-relative paths it wrote (the index included),
-    `[]` when there was nothing to copy or nothing differed from what an earlier call kept. A packet has no evidence of its own."""
+    `[]` when there was nothing to copy or every file already has its copy. A packet has no evidence of its own."""
     if os.path.basename(verdict).endswith('-packet.md'):
         return []
     prefix = os.path.relpath(evidence_dir(store, verdict), store)
@@ -164,7 +187,9 @@ def keep(store, verdict):
         return []
     written = []
     for row in rows:
-        if row.data is not None and digest_of(f'{store}/{row.kept}') != row.digest:
+        # The store's copy wins: a file already there stays as it is, even when its source changed, so a copy the verifier redacted in the store is
+        # never overwritten by the next notify.
+        if row.data is not None and not os.path.exists(f'{store}/{row.kept}'):
             write_atomically(f'{store}/{row.kept}', row.data)
             written.append(row.kept)
     lines = [HEADER] + [

@@ -380,17 +380,41 @@ class EvidenceKeepTests(unittest.TestCase):
             (self.store / 'verdicts/001-u-v1-evidence/verifier/link').exists()
         )
 
-    def test_a_second_call_writes_nothing_and_a_changed_file_is_copied_again(self):
+    def test_a_second_call_writes_nothing_and_a_store_copy_is_never_overwritten(self):
         shot = self.put(self.scratch, '.verifier/shot.png', b'one')
         first = evidence.keep(str(self.store), self.verdict)
         self.assertEqual(len(first), 2)
         self.assertEqual(evidence.keep(str(self.store), self.verdict), [])
+        kept = self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png'
+        kept.write_bytes(b'redacted')
         shot.write_bytes(b'two')
-        again = evidence.keep(str(self.store), self.verdict)
-        self.assertEqual(len(again), 2)
+        evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(kept.read_bytes(), b'redacted')
+
+    def test_a_file_the_git_store_keeps_home_and_a_credential_line_are_listed_and_not_copied(
+        self,
+    ):
+        self.put(self.scratch, '.verifier/server.pid', b'123\n')
+        self.put(self.scratch, '.verifier/trace.tgz', b'tar')
+        token = 'gh' + 'p_' + 'a1' * 18
+        self.put(self.scratch, '.verifier/run.log', f'ok\nnote {token}\n'.encode())
+        self.put(self.scratch, '.verifier/blob.bin', b'\0' + token.encode())
+        self.put(self.scratch, '.verifier/clean.log', b'all green\n')
+        evidence.keep(str(self.store), self.verdict)
+        notes = {Path(r[0]).name: r[4] for r in self.rows()}
         self.assertEqual(
-            (self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png').read_bytes(),
-            b'two',
+            notes['server.pid'], 'skipped: stays home (pid, tmp, lock and bundle files)'
+        )
+        self.assertEqual(
+            notes['trace.tgz'], 'skipped: stays home (pid, tmp, lock and bundle files)'
+        )
+        self.assertEqual(
+            notes['run.log'], 'skipped: credential-shaped line 2 (github-token)'
+        )
+        self.assertEqual((notes['blob.bin'], notes['clean.log']), ('kept', 'kept'))
+        kept = self.store / 'verdicts/001-u-v1-evidence/verifier'
+        self.assertEqual(
+            sorted(p.name for p in kept.iterdir()), ['blob.bin', 'clean.log']
         )
 
     def test_a_packet_and_a_run_with_no_evidence_keep_nothing(self):
@@ -8342,7 +8366,14 @@ esac
         self.assertIn(
             'keep screenshots, logs and other evidence under `.verifier/`', packet
         )
-        self.assertIn('cite those files in the verdict by that path', packet)
+        self.assertIn(
+            'a file you kept as `.verifier/x.png` is `<evidence dir>/verifier/x.png`, a screenshot you saved as `.amp/in/artifacts/y.png` is `<evidence dir>/artifacts/y.png`',
+            packet,
+        )
+        self.assertIn(
+            'A file the git store keeps on one machine (`.pid`, `.tmp`, `.lock`, `.tgz`) and a file with a credential-shaped line are not kept.',
+            packet,
+        )
         self.assertFalse((self.store / 'verdicts/001-util-v1-evidence').exists())
 
     def test_a_verifier_trust_dialog_names_the_scratch_root_to_trust(self):
@@ -27246,6 +27277,7 @@ class AmpGitKitchenTests(AmpKitchenTests):
         shot = Path(orb_store) / 'scratch' / state['verifying']['scratch']
         (shot / '.verifier').mkdir(parents=True)
         (shot / '.verifier/shot.png').write_bytes(b'x' * (2 << 20))
+        (shot / '.verifier/server.pid').write_text('77\n')
         verdict = Path(orb_store) / 'verdicts/001-util-v1.md'
         verdict.parent.mkdir(exist_ok=True)
         verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
@@ -27259,6 +27291,12 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self.assertIn('verdicts/001-util-v1.md', tree)
         self.assertIn('verdicts/001-util-v1-evidence/verifier/shot.png', tree)
         self.assertIn('verdicts/001-util-v1-evidence/index.tsv', tree)
+        self.assertNotIn('verdicts/001-util-v1-evidence/verifier/server.pid', tree)
+        index = self.remote_git(
+            'show', 'kitchen/demo:verdicts/001-util-v1-evidence/index.tsv'
+        )
+        pid_row = next(l for l in index.splitlines() if '/server.pid\t' in l)
+        self.assertIn('\tskipped: stays home (', pid_row)
 
     def test_rotate_master_take_master_and_a_dispatch_say_when_freshness_is_unknown(
         self,

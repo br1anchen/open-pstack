@@ -353,7 +353,9 @@ PACKET_RULE = (
     'Write rule: you write only your verdict file and the scratch worktree you were given; work only in that worktree and write nothing else but the verdict.\n\n'
     'Evidence rule: keep screenshots, logs and other evidence under `.verifier/` in your scratch worktree. When the verdict is sent or the verification closes, '
     'kitchen.sh copies it, and the screenshots you saved under `.amp/in/artifacts/` during this verification, into the `evidence:` directory above; '
-    'cite those files in the verdict by that path.'
+    'cite them by their path in that directory: a file you kept as `.verifier/x.png` is `<evidence dir>/verifier/x.png`, a screenshot you saved as '
+    '`.amp/in/artifacts/y.png` is `<evidence dir>/artifacts/y.png`. A file the git store keeps on one machine (`.pid`, `.tmp`, `.lock`, `.tgz`) and a file '
+    'with a credential-shaped line are not kept.'
 )
 
 
