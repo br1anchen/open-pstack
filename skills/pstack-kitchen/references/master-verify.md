@@ -113,7 +113,10 @@ The detail behind step 6 of [master.md](master.md).
      the floor; `verify` prints the parts (`deadline 97m: 3 x 20m gates + 10m
      setup, x1.38 for load 22 on 16 cores`; when the floor decides, `deadline
      90m (floor 90m: 45m + 15m x 3 more profiles): 3 x 0m gates (none
-     measured), ...` for four profiles) and `--timeout MIN` overrides it. When it passes
+     measured), ...` for four profiles) and `--timeout MIN` overrides it. `verify` refuses (exit 5) before it records or
+     starts anything when `[resources].min_free_gib` is set and this machine's free disk is under it and the verifier runs here
+     (under Amp threads the verifier's own orb checks it, with the packet's first command); every packet records the free disk on its
+     `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. When it passes
      with no verdict, a live verifier is asked once to write an `inconclusive`
      one with what it proved, and given `KITCHEN_VERIFY_GRACE_S` (600 s) to do
      it; `verify` then returns exit 4 with the grace left, and

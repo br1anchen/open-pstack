@@ -54,8 +54,13 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    A standing order about the verifier, or about running the repo's commands and
    tests, binds you; one about the sidekick's scope, steps, commits or reports
    does not.
-2. Prepare the scratch the repo's way. When the packet's Prove block starts
-   with a `kitchen.py ... setup` line, run it before anything else: it is the
+2. Check the disk, then prepare the scratch the repo's way. The Prove block
+   opens with a `kitchen.py ... disk` line: run it first. When it exits 1 the
+   disk is under the repo's floor (`[resources].min_free_gib`): stop, write an
+   `inconclusive` verdict whose Findings name the disk and whose Evidence
+   quotes the `disk:` line it printed, and end. Gates run under the floor fail
+   for want of space, not for the code. When the Prove block then has
+   a `kitchen.py ... setup` line, run it before anything else: it is the
    repo's declared preparation, such as its dependency install, and a bare
    worktree has none. Without that line, install what the commands need
    yourself. You share the machine with the sidekick, and other kitchens may
