@@ -482,6 +482,59 @@ class ClassifyTests(KitchenTests):
         self.run_kitchen('--repo', str(wt), 'statedir')
         self.assertTrue(Path(main, 'ledger.tsv').exists())
 
+    def test_state_sync_carries_the_ledger_and_timings_between_machines_through_origin(
+        self,
+    ):
+        t = Path(self.tmp.name)
+        origin = t / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        head = 'ts\trun\tkind\tclass\tdetail\tunit\tarea\tfinding\tmatch\n'
+
+        def machine(name, ledger, timings):
+            state = t / f'state-{name}'
+            self.env['XDG_STATE_HOME'] = str(state)
+            d = Path(self.run_kitchen('statedir').strip())
+            (d / 'ledger.tsv').write_text(head + ledger)
+            (d / 'timings.tsv').write_text(timings)
+            return d
+
+        a = machine('a', '1\tone\treject\tverify\tx\n', '30\tweb\tbehavioral\n')
+        self.assertRegex(
+            self.run_kitchen('state-sync'),
+            r'^state: origin kitchen-state merged \(ledger.tsv 1 rows, timings.tsv 1 rows\); pushed [0-9a-f]{9}\n$',
+        )
+        # Another machine with a stale copy of run one and a run of its own: its rows win for its runs, the other runs come from origin.
+        b = machine(
+            'b',
+            '1\tone\tstale\tverify\tx\n2\ttwo\tgate-fail\tweb\ty\n',
+            '10\tweb\tfast\n',
+        )
+        self.run_kitchen('state-sync')
+        self.assertEqual(
+            (b / 'ledger.tsv').read_text(),
+            head + '1\tone\tstale\tverify\tx\n2\ttwo\tgate-fail\tweb\ty\n',
+        )
+        self.assertEqual(
+            (b / 'timings.tsv').read_text(), '10\tweb\tfast\n30\tweb\tbehavioral\n'
+        )
+        self.env['XDG_STATE_HOME'] = str(t / 'state-a')
+        self.assertIn(' rows)\n', self.run_kitchen('state-sync', '--no-push'))
+        self.assertEqual(
+            (a / 'ledger.tsv').read_text(),
+            head + '2\ttwo\tgate-fail\tweb\ty\n1\tone\treject\tverify\tx\n',
+        )
+        # The run's own machine republishes its rows for that run; once origin agrees there is nothing to push.
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        self.assertNotIn('pushed', self.run_kitchen('state-sync'))
+        self.env['PSTACK_KITCHEN_STATE_BRANCH'] = 'none'
+        self.assertIn(
+            'not synced (PSTACK_KITCHEN_STATE_BRANCH=none)',
+            self.run_kitchen('state-sync'),
+        )
+
     def test_each_bare_repository_gets_its_own_statedir_and_keeps_the_shared_history(
         self,
     ):

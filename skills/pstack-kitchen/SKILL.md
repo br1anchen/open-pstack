@@ -802,6 +802,15 @@ Beside the runs, on the host: `pstack/feedback/inbox/<date>-<repo>-<run>[-k].md`
 `feedback/done/` (closed ones, with a Closed block) and `feedback/maintainer.json` (the registered
 maintainer), all written by `kitchen.sh feedback` and `maintainer`.
 
+The repo's ledger and timings travel between machines on the branch `kitchen-state` of the work
+repository's origin (`$PSTACK_KITCHEN_STATE_BRANCH`; `none` keeps them on the machine).
+`kitchen.py state-sync [--no-push]` merges the branch's copies into this machine's and pushes the
+merge: the ledger keeps this machine's rows for each run it holds and the branch's rows for every
+other run, and timings are the union of the rows by time. `init` pulls, `retro` pulls before it
+counts and pushes after, and `close` pushes, so a run on a fresh orb starts from every run before it.
+A repo with no origin syncs nothing and says nothing. The branch holds run names, units, areas and
+findings: anyone who can read the repository can read them.
+
 The repo's ledger, across runs, is `ledger.tsv` in `kitchen.py statedir`; `timings.tsv` beside it
 records each gate's run time (column 6), its slot waits and its wall seconds (columns 7 to 9; rows from older builds stop at 7), which `kitchen.py timing` reads.
 Each ledger row names the unit, its area (the directories its brief may write, tests and docs aside), the finding and its match.

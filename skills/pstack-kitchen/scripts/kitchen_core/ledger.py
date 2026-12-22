@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,6 +40,17 @@ def state_ledger(store, abort=False):
             raise ToolFailed(e.code) from None
         state = ''
     return state + '/ledger.tsv'
+
+
+def sync_state(store, push):
+    """Merges the repo's ledger and timings with origin's state branch (kitchen.py state-sync), and returns the line that says how it went ('' for
+    a repo with no origin, which has nowhere to sync to). A failure leaves the files on this machine and never fails the command."""
+    k = kpy.kitchen_py
+    try:
+        r = k.state_sync(k.Invocation(read(store, 'git_root')), push=push)
+    except (k.KitchenError, subprocess.SubprocessError, OSError) as e:
+        r = {'synced': False, 'why': str(e).strip().split(chr(10))[-1]}
+    return '' if r.get('why') == 'no origin remote' else k.state_sync_text(r)
 
 
 MAINTAIN = "maintenance (this run's steps touched the code these cover; ask the human once, then each pass is a brief scoped to the skill's directory):\n"
@@ -165,6 +177,7 @@ def retro(ctx, args):
     pair_file(store)
     ledger = state_ledger(store, abort=True)
     run = slug_of(store)
+    sync_state(store, push=False)
     kpy.call(kpy.kitchen_py.ledger_retro, Path(store), Path(ledger), run, now())
     c = counters(store)
     out = sys.stdout
@@ -205,4 +218,6 @@ def retro(ctx, args):
         out.write(MAINTAIN)
         for skill, maintainer in due:
             out.write(f'  {skill}: {maintainer}\n')
+    if synced := sync_state(store, push=True):
+        out.write(synced + '\n')
     return 0

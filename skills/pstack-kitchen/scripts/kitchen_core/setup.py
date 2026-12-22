@@ -35,6 +35,7 @@ from pstack_core.store import (
 from pstack_core.wait import end_with_parent
 
 from . import kpy
+from .ledger import sync_state
 from .units import has_pair, repo_root
 
 
@@ -129,6 +130,8 @@ def init(ctx, args):
             'kitchen: none valid in this repo; run pstack-kitchen-setup before dispatching\n'
         )
         return 0
+    if synced := sync_state(store, push=False):
+        sys.stdout.write(synced + '\n')
     text = read_text(orders)
     if 'kitchen.toml review.self' not in text and found.review_self:
         with open(orders, 'a') as f:

@@ -66,7 +66,7 @@ from pstack_core.variant import load_skill_variant
 from . import kpy
 from .feedback import feedback_given
 from .landing import playbooks
-from .ledger import counters, retro_line
+from .ledger import counters, retro_line, sync_state
 from .verify_wait import warn_unreviewed
 
 
@@ -244,6 +244,8 @@ def close(ctx, args):
         ),
     )
     sys.stdout.write(f'retro: {retro_line(store, counters(store))}\n')
+    if synced := sync_state(store, push=True):
+        sys.stdout.write(synced + '\n')
     failed = False
     for role in ('verifier', 'consultant', 'sidekick'):
         if not close_role(store, role):

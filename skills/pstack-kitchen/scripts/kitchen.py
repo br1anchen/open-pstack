@@ -4695,6 +4695,157 @@ def statedir(inv: Invocation) -> str:
     return str(state_dir(repo_root(inv.root)))
 
 
+STATE_FILES = ('ledger.tsv', TIMINGS)
+STATE_TRIES = 3
+
+
+def state_branch() -> str:
+    """The origin branch the repo's ledger and timings live on between machines: $PSTACK_KITCHEN_STATE_BRANCH, else kitchen-state; '' when
+    that is `none`."""
+    name = os.environ.get('PSTACK_KITCHEN_STATE_BRANCH', 'kitchen-state').strip()
+    return '' if name in ('', 'none') else name
+
+
+def merge_state(name: str, remote: str, local: str) -> str:
+    """One state file from the branch's copy and this machine's. The ledger keeps this machine's rows for every run it holds (a rerun of retro
+    replaces a run's rows) and the branch's rows for the other runs; timings are the union of the rows, oldest first."""
+    if not remote.strip():
+        return local
+    if not local.strip():
+        return remote
+    if name == 'ledger.tsv':
+        mine = [ln for ln in local.splitlines()[1:] if ln]
+        runs = {(ln.split('\t') + [''])[1] for ln in mine}
+        theirs = [
+            ln
+            for ln in remote.splitlines()[1:]
+            if ln and (ln.split('\t') + [''])[1] not in runs
+        ]
+        return (
+            '\t'.join(LEDGER_HEAD) + '\n' + ''.join(f'{ln}\n' for ln in theirs + mine)
+        )
+    seen: set[str] = set()
+    rows = []
+    for ln in remote.splitlines() + local.splitlines():
+        if ln and ln not in seen:
+            seen.add(ln)
+            rows.append(ln)
+    rows.sort(key=lambda ln: int(f) if (f := ln.split('\t')[0]).isdigit() else 0)
+    return ''.join(f'{ln}\n' for ln in rows)
+
+
+def state_sync(inv: Invocation, push: bool = True) -> dict:
+    """Merges the repo's ledger and timings with the copies on origin's state branch, and with push publishes the merge, so the next run on
+    another machine (an orb) starts from every run before it. Without an origin, or with the branch set to none, the files stay on this
+    machine. A push that loses a race fetches and merges again."""
+    root = repo_root(inv.root)
+    branch = state_branch()
+    d = state_dir(root)
+    if not branch:
+        return {'synced': False, 'why': 'PSTACK_KITCHEN_STATE_BRANCH=none'}
+    if subprocess.run(
+        ['git', '-C', str(root), 'remote', 'get-url', 'origin'],
+        capture_output=True,
+        check=False,
+    ).returncode:
+        return {'synced': False, 'why': 'no origin remote'}
+    ref = f'refs/pstack/state/{branch}'
+    for _ in range(STATE_TRIES):
+        listed = subprocess.run(
+            ['git', '-C', str(root), 'ls-remote', '--heads', 'origin', branch],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if listed.returncode:
+            return {
+                'synced': False,
+                'why': f'origin unreachable: {listed.stderr.strip()}',
+            }
+        tip = listed.stdout.split('\t')[0] if listed.stdout.strip() else ''
+        if tip:
+            git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/{branch}:{ref}')
+        merged, changed = {}, False
+        for name in STATE_FILES:
+            remote = git(root, 'show', f'{ref}:{name}', check=False) if tip else ''
+            path = d / name
+            with ledger_lock(path):
+                local = path.read_text() if path.exists() else ''
+                merged[name] = merge_state(name, remote, local)
+                if merged[name] != local:
+                    tmp = path.with_name(path.name + '.tmp')
+                    tmp.write_text(merged[name])
+                    tmp.replace(path)
+            changed = changed or merged[name] != remote
+        rows = {
+            n: max(len(t.splitlines()) - (n == 'ledger.tsv'), 0)
+            for n, t in merged.items()
+        }
+        if not push or not changed:
+            return {'synced': True, 'branch': branch, 'pushed': '', 'rows': rows}
+        entries = []
+        for name, text in merged.items():
+            if text:
+                blob = subprocess.run(
+                    ['git', '-C', str(root), 'hash-object', '-w', '--stdin'],
+                    input=text,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                entries.append(f'100644 blob {blob}\t{name}\n')
+        tree = subprocess.run(
+            ['git', '-C', str(root), 'mktree'],
+            input=''.join(entries),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        commit = git(
+            root,
+            '-c',
+            'user.name=pstack-kitchen',
+            '-c',
+            'user.email=pstack-kitchen@localhost',
+            'commit-tree',
+            tree,
+            *(('-p', tip) if tip else ()),
+            '-m',
+            f'kitchen state: {root.name} at {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}',
+        ).strip()
+        pushed = subprocess.run(
+            [
+                'git',
+                '-C',
+                str(root),
+                'push',
+                '--quiet',
+                '--no-verify',
+                'origin',
+                f'{commit}:refs/heads/{branch}',
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if pushed.returncode == 0:
+            return {'synced': True, 'branch': branch, 'pushed': commit, 'rows': rows}
+    return {
+        'synced': False,
+        'why': f'push to {branch} lost {STATE_TRIES} races: {pushed.stderr.strip()}',
+    }
+
+
+def state_sync_text(r: dict) -> str:
+    if not r['synced']:
+        return f'state: not synced ({r["why"]}); the ledger and timings stay on this machine'
+    counts = ', '.join(f'{n} {r["rows"][n]} rows' for n in STATE_FILES)
+    tail = f'; pushed {r["pushed"][:9]}' if r['pushed'] else ''
+    return f'state: origin {r["branch"]} merged ({counts}){tail}'
+
+
 MAINTAINERS = (
     ('verify-*', 'maintain-verification-skill'),
     ('formal-*', 'maintain-formal-verification-skill'),
@@ -6111,6 +6262,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lp.add_argument('briefs', type=Path, nargs='+')
     sub.add_parser('statedir', help="this repo's kitchen state directory")
+    ss = sub.add_parser(
+        'state-sync',
+        help="merge the repo's ledger and timings with origin's state branch, and push the merge",
+    )
+    ss.add_argument('--no-push', action='store_true')
     pbs = sub.add_parser(
         'playbooks', help='the map of pstack playbook parts to kitchen roles'
     )
@@ -6299,6 +6455,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == 'statedir':
             print(statedir(inv))
+            return 0
+        if args.cmd == 'state-sync':
+            print(state_sync_text(state_sync(inv, push=not args.no_push)))
             return 0
         root = repo_root(args.repo)
         if args.cmd == 'timing' and args.deadline:
