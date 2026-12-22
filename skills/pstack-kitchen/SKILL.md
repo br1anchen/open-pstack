@@ -215,6 +215,12 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   `heavy`) lifts the `--orb-size` an Amp-threads verifier entry names to the largest size the touched profiles need, and `verify` prints `orb: the verifier's --orb-size
   a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large`. A size is raised, never lowered or added: an entry that names none gets a warning
   and its arguments back.
+- A role's gates run on its own orb, so the timings they record stay on that orb. When a role finishes or notifies, it pushes those timings to origin's
+  `kitchen-state` branch (the line `state: origin kitchen-state merged (timings.tsv N rows); pushed <sha>` or `state: not synced (<why>)`), and
+  `verify` pulls the branch before it sizes a verifier, so the deadline and the packet's gate medians read measured times. A role pushes timings only,
+  never the ledger, which the master owns. A push that fails or loses its three races prints a `state:` line and never fails the command; a
+  verifier orb ends with its verification, so the rows of a push that lost are gone. Under Herdr, Rex and subagents the roles share the master's
+  state directory and nothing is pushed.
 - A connected Claude subscription serves `anthropic/*` models and a ChatGPT
   subscription serves `openai/*`; every other provider bills Amp credits.
   Order each chain Claude subscription, ChatGPT subscription, then an
@@ -837,6 +843,7 @@ repository's origin (`$PSTACK_KITCHEN_STATE_BRANCH`; `none` keeps them on the ma
 merge: the ledger keeps this machine's rows for each run it holds and the branch's rows for every
 other run, and timings are the union of the rows by time. `init` pulls, `retro` pulls before it
 counts and pushes after, and `close` pushes, so a run on a fresh orb starts from every run before it.
+Under Amp threads a role pushes only `timings.tsv` (`state-sync` with the one file named): the branch's other files are carried through unchanged.
 A repo with no origin syncs nothing and says nothing. The branch holds run names, units, areas and
 findings: anyone who can read the repository can read them.
 
