@@ -19877,6 +19877,15 @@ class RexMuxTests(unittest.TestCase):
         pane = self.rex.split('block:me', 'right', '/w')
         return pane, self.rex.start('s1', kind, pane, list(args))
 
+    def test_start_of_an_amp_role_types_the_newest_listed_model_in_rex(self):
+        amp_options(self.fake, 'anthropic/claude-opus-5-6')
+        fresh_newest(self)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.started('amp', ('--model', 'anthropic/opus'))
+        typed = '\n'.join(self.calls())
+        self.assertIn('amp --model anthropic/claude-opus-5-6', typed)
+        self.assertNotIn('anthropic/opus', typed)
+
     def test_choose_takes_pstack_mux_then_herdr_env_then_rex_block_and_herdr_otherwise(
         self,
     ):
@@ -23425,6 +23434,31 @@ class AmpNewestTests(unittest.TestCase):
                 self.assertEqual(newest.newest_args(args), args)
                 self.assertEqual(newest.newest_args(args), args)
                 self.assertEqual(out.getvalue(), said)
+
+    def test_newest_model_is_what_the_amp_preflight_asks(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                agents.preflight_kind('amp', ['--model', 'anthropic/opus']), 0
+            )
+        self.assertIn(
+            '--model anthropic/claude-opus-5-6 -x ', (self.fake / 'amp.log').read_text()
+        )
+
+    def test_newest_model_is_what_herdr_starts_an_amp_agent_on(self):
+        from pstack_core.mux import herdr
+
+        done = subprocess.CompletedProcess([], 0, '', '')
+        for kind, want in (
+            ('amp', 'anthropic/claude-opus-5-6'),
+            ('claude', 'anthropic/opus'),
+        ):
+            with (
+                self.subTest(kind),
+                mock.patch.object(herdr, 'run', return_value=done) as run,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                herdr.Herdr().start('n', kind, 'p1', ['--model', 'anthropic/opus'])
+                self.assertEqual(run.call_args.args[0][-2:], ['--model', want])
 
 
 class AmpContextTests(unittest.TestCase):

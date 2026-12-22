@@ -25,6 +25,7 @@ import uuid
 from .. import bundle, git, gitstore
 from ..argv import Spec, read
 from ..errors import PairError
+from ..newest import newest_args
 from ..numbers import env_int
 from ..secrets import REDACT_RULE
 from ..store import TEXT, expected_report, header_field, ready_file, revisions
@@ -758,7 +759,10 @@ def deliver(thread, flags, title, attach, message, cwd, msg_id):
                 ['amp', 'threads', 'continue', thread, *attach, '-ox', message], cwd
             )
         else:
-            r = run(['amp', *flags, '--title', title, *attach, '-ox', message], cwd)
+            r = run(
+                ['amp', *newest_args(flags), '--title', title, *attach, '-ox', message],
+                cwd,
+            )
         found = THREAD_RE.search(r.stdout or '')
         if r.returncode == 0 and found:
             return found.group(0), ''

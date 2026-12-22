@@ -7,6 +7,7 @@ import sys
 import time
 
 from ..errors import NotInMux
+from ..newest import newest_args
 from ..numbers import env_float
 from ..store import TEXT
 from .base import DEVNULL, MERGED, PANE_BUSY, PIPE, Agent, Mux, Process, Reply
@@ -191,6 +192,8 @@ class Herdr(Mux):
     ):
         """herdr agent start, tried again while herdr calls the pane busy (as a pane split a moment ago can be): up to five tries
         PAIR_START_RETRY_S apart. Each try's stderr is captured to read the code; the last one's goes where the caller asked."""
+        if kind == 'amp':
+            args = newest_args(args)
         argv = [
             'agent',
             'start',

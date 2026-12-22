@@ -13,6 +13,7 @@ import time
 from . import mux
 from .argv import Spec, read
 from .errors import BadModelId
+from .newest import newest_args
 from .numbers import env_float
 from .prime import with_timeout
 from .store import TEXT
@@ -286,7 +287,7 @@ def preflight_amp(args):
     """One `amp -x` prompt with the role's model and settings flags; Amp archives the thread it makes. -x comes last because it reads the message
     from the token right after it."""
     parsed = read(
-        args,
+        newest_args(args),
         Spec(
             valued=(
                 '--model',

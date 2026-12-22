@@ -13,6 +13,7 @@ import time
 
 from .. import procinfo
 from ..errors import NotInMux
+from ..newest import newest_args
 from ..numbers import env_float
 from ..store import TEXT
 from .base import (
@@ -458,6 +459,8 @@ class Rex(Mux):
             register(unclaim)
             return say(1, error, message)
 
+        if kind == 'amp':
+            args = newest_args(args)
         line = shlex.join([kind, *args])
         # zsh's spelling correction (CORRECT, CORRECT_ALL) would stop the line at a "correct X to Y?" question.
         if os.path.basename(look.name).lstrip('-') == 'zsh':

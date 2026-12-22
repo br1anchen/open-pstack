@@ -20740,6 +20740,70 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('previous', self.state()['master'])
         self.assertEqual(len(self.failover_events(self.store)), 2)
 
+    def amp_lists(self, *versions):
+        models = [
+            {'provider': 'anthropic', 'name': f'claude-opus-{v}'} for v in versions
+        ]
+        (self.fake / 'amp-options').write_text(json.dumps({'models': models}))
+
+    def test_an_amp_role_starts_on_the_newest_model_and_keeps_the_family_it_named(
+        self,
+    ):
+        self.amp_lists('5', '5-5', '5-6')
+        self.run_sh('init', 'fresh')
+        store = self.store.parent / 'fresh'
+        self.run_sh(
+            'spawn',
+            str(store),
+            '--kind',
+            'amp',
+            '--',
+            '--model',
+            'anthropic/opus',
+            code=4,
+        )
+        self.assertEqual(
+            self.models_started('fresh-sidekick'), ['anthropic/claude-opus-5-6']
+        )
+        self.assertEqual(
+            json.loads((store / 'pair.json').read_text())['sidekick']['start_args'],
+            ['--model', 'anthropic/opus'],
+        )
+        registry = Path(self.env['XDG_STATE_HOME']) / 'pstack/amp/registry.json'
+        self.assertEqual(
+            json.loads(registry.read_text())['agents']['fresh-sidekick']['args'],
+            ['--model', 'anthropic/opus'],
+        )
+        # A version listed since the last start is picked up by the rotation's fresh thread.
+        self.amp_lists('5-6', '5-7')
+        self.ready_path(store).write_text('status: done\n')
+        pair = json.loads((store / 'pair.json').read_text())
+        pair['sidekick']['rotation_required'] = True
+        (store / 'pair.json').write_text(json.dumps(pair))
+        self.run_sh('rotate', str(store), code=4)
+        self.assertEqual(
+            self.models_started('fresh-sidekick'),
+            ['anthropic/claude-opus-5-6', 'anthropic/claude-opus-5-7'],
+        )
+
+    def test_a_verifier_starts_on_the_newest_model(self):
+        self.amp_lists('5-5', '5-6')
+        roster = Path(self.tmp.name) / 'newest-roster.toml'
+        roster.write_text(
+            '[sidekick]\nkind = "amp"\nargs = ["--model", "s/one"]\n'
+            '[verifier]\nkind = "amp"\nargs = ["--model", "anthropic/opus"]\n'
+        )
+        self.env['PSTACK_KITCHEN_ROSTER'] = str(roster)
+        self.verify_started('001')
+        self.assertEqual(
+            self.models_started('demo-verifier'), ['anthropic/claude-opus-5-6']
+        )
+
+    def test_rotate_master_starts_on_the_newest_model(self):
+        self.amp_lists('5-5', '5-6')
+        [started] = self.rotate_master_log('--model', 'anthropic/opus')
+        self.assertIn('-m anthropic/claude-opus-5-6 --title demo-master-g2', started)
+
     def test_a_consultant_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('consultant')
         (self.fake / 'amp-preflight-fail').write_text('a/one\nb/two\n')
