@@ -23279,6 +23279,154 @@ class RotationReasonTests(unittest.TestCase):
             )
 
 
+def amp_options(fake, *names):
+    """What the fake `amp plugins show-agent-options --json` lists."""
+    fake.mkdir(parents=True, exist_ok=True)
+    models = [
+        {'provider': provider, 'name': model}
+        for provider, _, model in (name.partition('/') for name in names)
+    ]
+    (fake / 'amp-options').write_text(json.dumps({'models': models}))
+
+
+def fresh_newest(test):
+    """The newest-model memo as a new command finds it."""
+    from pstack_core import newest
+
+    for name, value in (('_listed', []), ('_said', set())):
+        patcher = mock.patch.object(newest, name, value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
+class AmpNewestTests(unittest.TestCase):
+    """An Amp role named by Claude family starts on the newest version Amp lists."""
+
+    LISTED = tuple(
+        f'anthropic/claude-{name}'
+        for name in (
+            'opus-4-8',
+            'opus-5',
+            'opus-5-5',
+            'opus-5-6',
+            'sonnet-4-6',
+            'sonnet-5-6',
+            'fable-5-2',
+            'haiku-4-5-20251001',
+            'haiku-5-5',
+            'mythos-5-20261001',
+        )
+    ) + ('openai/gpt-6-astra',)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fake = Path(tmp.name) / 'fake'
+        amp_options(self.fake, *self.LISTED)
+        fake_herdr_on_path(self, FAKE=str(self.fake))
+        fresh_newest(self)
+
+    def lists(self):
+        log = self.fake / 'amp.log'
+        return (
+            log.read_text().count('plugins show-agent-options') if log.exists() else 0
+        )
+
+    def test_newest_takes_the_highest_listed_version_of_a_family_and_leaves_pins(self):
+        from pstack_core import newest
+
+        table = {
+            'anthropic/opus': 'anthropic/claude-opus-5-6',
+            'anthropic/claude-opus': 'anthropic/claude-opus-5-6',
+            'anthropic/sonnet': 'anthropic/claude-sonnet-5-6',
+            'anthropic/fable': 'anthropic/claude-fable-5-2',
+            'anthropic/haiku': 'anthropic/claude-haiku-5-5',
+            'anthropic/mythos': 'anthropic/claude-mythos-5-20261001',
+            'anthropic/claude-opus-5': 'anthropic/claude-opus-5',
+            'anthropic/claude-haiku-4-5': 'anthropic/claude-haiku-4-5',
+            'anthropic/claude-opus-4-5-20251101': 'anthropic/claude-opus-4-5-20251101',
+            'anthropic/opus[1m]': 'anthropic/opus[1m]',
+            'anthropic/gemini': 'anthropic/gemini',
+            'openai/gpt-astra': 'openai/gpt-astra',
+            'claude-code': 'claude-code',
+            'high': 'high',
+        }
+        for name, want in table.items():
+            with self.subTest(name):
+                self.assertEqual(newest.newest(name, self.LISTED), want)
+        # 5 is below 5-5, and of one version the name without a date wins.
+        for listed, want in (
+            (('opus-5', 'opus-5-5'), 'opus-5-5'),
+            (('opus-5-6', 'opus-5-6-20261001'), 'opus-5-6'),
+        ):
+            listed = [f'anthropic/claude-{name}' for name in listed]
+            self.assertEqual(
+                newest.newest('anthropic/opus', listed), f'anthropic/claude-{want}'
+            )
+
+    def test_newest_rewrites_the_model_flags_and_reads_the_list_once(self):
+        from pstack_core import newest
+
+        opus = 'anthropic/claude-opus-5-6'
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for args, want in (
+                (['--model', 'anthropic/opus'], ['--model', opus]),
+                (['--model=anthropic/opus'], [f'--model={opus}']),
+                (['-m', 'anthropic/opus'], ['-m', opus]),
+                (['--mode', 'anthropic/opus'], ['--mode', opus]),
+                (['--mode', 'high', '--effort', 'high'],) * 2,
+            ):
+                with self.subTest(args):
+                    self.assertEqual(newest.newest_args(args), want)
+        self.assertEqual(self.lists(), 1)
+        self.assertEqual(out.getvalue(), f'amp: anthropic/opus starts {opus}\n')
+
+    def test_newest_makes_no_list_call_for_a_pin_or_another_provider(self):
+        from pstack_core import newest
+
+        for args in (
+            ['--model', 'anthropic/claude-opus-5-5'],
+            ['--model', 'openai/gpt-astra'],
+            ['-m', 'claude-code'],
+        ):
+            with self.subTest(args):
+                self.assertEqual(newest.newest_args(args), args)
+        self.assertEqual(self.lists(), 0)
+
+    def test_newest_starts_the_name_as_written_with_one_warning_without_a_usable_list(
+        self,
+    ):
+        from pstack_core import newest, prime
+
+        args = ['--model', 'anthropic/opus']
+        unread = 'warn: amp: the model list cannot be read; anthropic/opus starts as written\n'
+        unmatched = (
+            'warn: amp: no listed model matches anthropic/opus; it starts as written\n'
+        )
+        reply = lambda code, out: subprocess.CompletedProcess([], code, out, None)
+        for name, got, said in (
+            ('failed', reply(1, ''), unread),
+            ('timed out', reply(124, ''), unread),
+            ('garbled', reply(0, 'Models:'), unread),
+            ('no models', reply(0, '{}'), unread),
+            ('not a model', reply(0, '{"models": [1]}'), unread),
+            ('nested too deeply', reply(0, '[' * 200000), unread),
+            ('no match', reply(0, '{"models": []}'), unmatched),
+        ):
+            out = io.StringIO()
+            with (
+                self.subTest(name),
+                mock.patch.object(newest, '_listed', []),
+                mock.patch.object(newest, '_said', set()),
+                mock.patch.object(prime, 'with_timeout', return_value=got),
+                contextlib.redirect_stdout(out),
+            ):
+                self.assertEqual(newest.newest_args(args), args)
+                self.assertEqual(newest.newest_args(args), args)
+                self.assertEqual(out.getvalue(), said)
+
+
 class AmpContextTests(unittest.TestCase):
     """The Amp mux reads a thread's context with one `amp threads context` call, and context_used keeps its 0-to-1 answer."""
 
