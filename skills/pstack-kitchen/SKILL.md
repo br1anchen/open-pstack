@@ -466,7 +466,11 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
     time and print nothing. A new sidekick generation starts with
     `rotation_required` cleared, so the next dispatch is sent once its READY is
     in. A rotation or failover archives the role's
-    thread; its next prompt starts a fresh one.
+    thread; its next prompt starts a fresh one. A start whose first prompt
+    fails (an Amp 500 such as `callback_timed_out`) leaves the role with no
+    thread: the failure says `sidekick thread was never created`, `dispatch`
+    refuses with the same words, and `kitchen.sh spawn <store>` starts the
+    sidekick again in its place.
   - The verifier stays fresh: each verification starts a new verifier
     thread, which sends its verdict back with `kitchen.sh notify`; run
     `verify --wait` after its sync. Only one verifier thread is live: a

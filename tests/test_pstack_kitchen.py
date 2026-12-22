@@ -22886,6 +22886,30 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('kept:', out)
         self.assertEqual((self.fake / 'amp-started').read_text(), '2')
 
+    def test_a_sidekick_thread_that_never_started_is_started_again_by_spawn(self):
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        b = self.brief('002', 'two', ['docs/**'], verify=['true'])
+        (self.fake / 'amp-ox-fail').write_text(
+            'POST /spawn-with-message: 500 callback_timed_out\n'
+        )
+        out = self.run_sh('dispatch', str(self.store), str(b), code=3)
+        self.assertIn(
+            f'sidekick thread was never created; `kitchen.sh spawn {self.store} --kind amp` starts it again',
+            out,
+        )
+        (self.fake / 'amp-ox-fail').unlink()
+        out = self.run_sh('dispatch', str(self.store), str(b), code=5)
+        self.assertIn(
+            f'the amp sidekick thread was never created (its start failed); run spawn {self.store} to start it again',
+            out,
+        )
+        out = self.run_sh('spawn', str(self.store), '--kind', 'amp', code=4)
+        self.assertIn('has no thread (its start failed); starting it again', out)
+        self.assertIn('take the sidekick role', self.thread_messages(amp_thread(2))[0])
+        self.ready_path().write_text('status: done\n')
+        self.run_sh('dispatch', str(self.store), str(b), code=None)
+        self.assertIn('pstack-kitchen BRIEF', self.thread_messages(amp_thread(2))[-1])
+
     def set_master_context(self, percent, compacted=0):
         """What `amp threads context` reports for the master's thread: percent of its window used and its compaction count."""
         (self.fake / f'amp-context-{AMP_MASTER}').write_text(

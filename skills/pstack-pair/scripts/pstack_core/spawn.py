@@ -32,7 +32,7 @@ from .panes import (
 from .permission import mode_of_this_shell
 from .providers import provider_hint, record_prime_session
 from .secrets import REDACT_RULE
-from .send import fresh_kind, submit_typed, visible_without_blanks
+from .send import fresh_kind, never_started, submit_typed, visible_without_blanks
 from .store import (
     count,
     event,
@@ -299,6 +299,12 @@ def bootstrap_role(ctx, store, role, kind, name, pane, ready):
                 code = 0
     if code != 0:
         stderr_of(f'{role} bootstrap did not settle: {err}\n')
+        if never_started(name):
+            stderr_of(
+                f'{role} thread was never created; `{ctx.prog} spawn {store} --kind {kind}` starts it again\n'
+                if role == 'sidekick'
+                else f'{role} thread was never created; the command that started it starts it again\n'
+            )
         stderr_of(f'inspect: {mux.get().inspect_agent(name, 60)}\n')
         event(store, role, 'spawn', '-', f'{kind}:failed')
         if role == 'sidekick' and kind == 'prime-agent':
@@ -350,8 +356,12 @@ def spawn_role(ctx, store, role, request):
     name = field(store, role, 'name')
     require_kind_runs(kind)
     status = agent_status(name)
-    if status != 'absent':
+    if status != 'absent' and not (
+        peek(load(store), role).get('bootstrap_pending') is True and never_started(name)
+    ):
         return report_live(store, role, name, status, ready_file(store, role))
+    if status != 'absent':
+        print(f'{who(role, name)} has no thread (its start failed); starting it again')
     pane, prime_start_failed = start_agent(store, role, name, request, args, cwd)
     record_started(store, role, kind, pane, args, permission, master_mode)
     if kind == 'prime-agent':
