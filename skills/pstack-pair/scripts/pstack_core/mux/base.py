@@ -135,6 +135,10 @@ class Mux:
         roles share the store."""
         return []
 
+    def follow_master(self, name):
+        """The thread the master `name` handed the run to, when its own thread says it handed over, recorded as that name's; '' when it did not."""
+        return ''
+
     def thread_rows(self, store, retired_only=False):
         """The ThreadRow of each thread the store named, on the master's own thread (only the ones it retired and has not archived with
         retired_only); none where roles are not threads or this is not the master."""

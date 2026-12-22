@@ -740,6 +740,8 @@ def hand_to_next_thread(ctx, store, handoff, model):
     gen_n = master_generation(store, '')
     next_gen = gen_n + 1
     temp = f'{read(store, "slug")}-master-g{next_gen}'
+    # Read before this thread's title says it handed over, so the next master takes the anchor's own title.
+    nest.anchor_title(store)
     roster = snapshot_roster(store, next_gen)
     try:
         # The events this master wrote so far are in the file of its generation, which it may publish only until the hand-over changes it.
@@ -775,6 +777,7 @@ def hand_to_next_thread(ctx, store, handoff, model):
         lambda doc: member(doc, 'master').__setitem__('pane_id', m.thread_pane(thread)),
     )
     m.hand_over(name, temp)
+    mark_handed(m.own_thread(), thread)
     event(store, 'master', 'handoff', '-', f'generation:{gen_n}')
     event(store, 'master', 'spawn', '-', f'amp:generation:{next_gen}')
     publish_master(store)
@@ -790,6 +793,20 @@ def hand_to_next_thread(ctx, store, handoff, model):
         'thread names a sync that forwards it there\n'
     )
     return 0
+
+
+def mark_handed(own, thread):
+    """This thread's title says the run went to `thread`, so a role whose notify still names it sends there (follow_master). A rename that failed
+    is a warning: such a reply wakes this thread, whose sync forwards it."""
+    if not own:
+        return
+    renamed, why = amp.rename_thread(
+        own, amp.handed_title(amp.thread_title(own), thread)
+    )
+    if not renamed:
+        sys.stderr.write(
+            f'warn: amp threads rename {own} failed: {why}; a role reply that reaches this thread is forwarded by its sync\n'
+        )
 
 
 def rotate_master(ctx, args):

@@ -500,9 +500,12 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
     `rotate-master` and `take-master` clear it. `rotate-master`
     starts the next master as a new thread, on `--model` or this thread's
     own mode, with the bundle and the master prompt; its `take-master` takes
-    the run over there. No human step is needed. A role's reply that still
-    reaches the old master's thread names a sync that forwards it to the new
-    one.
+    the run over there. No human step is needed. `rotate-master` appends
+    `[pstack: handed to <thread>]` to its own thread's title, and a role's
+    `notify` that still names the old master reads that title and sends to the
+    new one (`master <name> handed the run to <thread>; sending there`). A
+    reply that reaches the old master's thread anyway names a sync that
+    forwards it to the new one.
     `rotate-master` also keeps the host roster it reads (`PSTACK_KITCHEN_ROSTER`
     or `~/.config/pstack/kitchen.toml`) as `sessions/master-g<n>-roster.toml` and
     names it in `pair.json` `.master.previous.roster`, so the next master's

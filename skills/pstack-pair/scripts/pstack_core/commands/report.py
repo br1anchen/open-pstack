@@ -111,6 +111,10 @@ def notify(ctx, args):
             header_field(file, 'status'),
         )
     master = field(store, 'master', 'name')
+    if mux.get().remote_roles:
+        moved = mux.get().follow_master(master)
+        if moved:
+            print(f'master {master} handed the run to {moved}; sending there')
     status = agent_status(master)
     if mux.get().remote_roles:
         return send_to_master(ctx, store, word, file, master, status)

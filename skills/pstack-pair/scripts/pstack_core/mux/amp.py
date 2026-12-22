@@ -304,6 +304,15 @@ FILE_LINE_MAX = 65536
 FILE_RE = re.compile(
     rf'{FILE_MARK} ((?:{"|".join(FILE_DIRS)})/[A-Za-z0-9._-]+\.md) ([0-9a-f]{{12}}) ([A-Za-z0-9+/]+=*)'
 )
+# How the old master's thread title says which thread took the run over (hand_to_next_thread), so a role's notify goes there.
+HANDED_RE = re.compile(r'\[pstack: handed to (T-[0-9a-f-]+)\]')
+
+
+def handed_title(title, thread):
+    """The old master's thread title once the run is handed to `thread`."""
+    return f'{HANDED_RE.sub("", title).rstrip()} [pstack: handed to {thread}]'.lstrip()
+
+
 def file_digest(path):
     """The first twelve hex digits of the sha256 of the file's bytes, '' when it cannot be read: what notify quotes of the file it sends."""
     try:
@@ -913,6 +922,24 @@ class Amp(Subagents):
             os.replace(f'{path}.pulled', path)
             pulled.append(rel)
         return pulled
+
+    def follow_master(self, name):
+        found = self.entry(name)
+        start = thread = (found[1].get('thread') or '') if found else ''
+        seen = {thread}
+        while thread:
+            handed = HANDED_RE.search(thread_title(thread))
+            if not handed or handed.group(1) in seen:
+                break
+            thread = handed.group(1)
+            seen.add(thread)
+        if thread == start:
+            return ''
+        change(
+            lambda doc: doc['agents'][found[0]].__setitem__('thread', thread),
+            self.path(),
+        )
+        return thread
 
     def thread_pane(self, thread):
         return thread_pane(thread)

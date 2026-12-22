@@ -22206,7 +22206,7 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertEqual(anchor['title'], title)
         self.assertEqual(
             (self.fake / 'amp-renamed').read_text(),
-            f'{master2}\t{title}\n',
+            f'{AMP_MASTER}\t{title} [pstack: handed to {master2}]\n{master2}\t{title}\n',
         )
         self.assertIn(
             f'anchor: {master2} is the run\'s top-level anchor "{title}"; run kitchen.sh nest {self.store}',
@@ -22221,6 +22221,38 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn(f'under {AMP_MASTER}', '\n'.join(listed))
         self.assertNotIn((master2, 'master', AMP_MASTER, 'pending'), self.nest_rows())
 
+    def test_a_role_whose_orb_still_names_the_old_master_notifies_the_thread_it_handed_to(
+        self,
+    ):
+        """A role's orb learns of a new master only from a message; until then its notify reads the old master's thread title, which
+        rotate-master marked, and sends to the new master instead of waking the old one."""
+        role_home = Path(self.tmp.name) / 'role-orb'
+        (role_home / 'pstack/amp').mkdir(parents=True)
+        shutil.copy(
+            Path(self.env['XDG_STATE_HOME']) / 'pstack/amp/registry.json',
+            role_home / 'pstack/amp/registry.json',
+        )
+        _, master2 = self.take_master_after_rotation()
+        before = len(self.thread_messages(AMP_MASTER))
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(
+            amp_thread(1), 'notify', str(self.store), str(verdict),
+            env={'XDG_STATE_HOME': str(role_home)},
+        )  # fmt: skip
+        self.assertIn(
+            f'master demo-master handed the run to {master2}; sending there', out
+        )
+        self.assertEqual(len(self.thread_messages(AMP_MASTER)), before)
+        self.assertTrue(
+            self.thread_messages(master2)[-1].startswith(
+                f'pstack-kitchen REPORT {verdict}\n'
+            )
+        )
+        registry = json.loads((role_home / 'pstack/amp/registry.json').read_text())
+        self.assertEqual(registry['agents']['demo-master']['thread'], master2)
+
     def test_take_master_saves_the_anchor_title_init_could_not_read(self):
         pair = self.state()
         pair['anchor']['title'] = ''
@@ -22228,8 +22260,10 @@ class AmpKitchenTests(KitchenScriptTests):
         (self.fake / f'amp-title-{AMP_MASTER}').write_text('Run anchor\n')
         out, master2 = self.take_master_after_rotation()
         self.assertEqual(self.state()['anchor']['title'], 'Run anchor')
+        # rotate-master read the title before it marked its own thread handed over, so the new master takes the plain title.
         self.assertEqual(
-            (self.fake / 'amp-renamed').read_text(), f'{master2}\tRun anchor\n'
+            (self.fake / 'amp-renamed').read_text(),
+            f'{AMP_MASTER}\tRun anchor [pstack: handed to {master2}]\n{master2}\tRun anchor\n',
         )
         self.assertIn('top-level anchor "Run anchor"', out)
 
