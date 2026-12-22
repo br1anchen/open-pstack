@@ -105,11 +105,15 @@ The detail behind step 6 of [master.md](master.md).
      re-verify the rejected unit at its own head. A second rejection, an
      `inconclusive`, or an `invalid` verdict is yours: read the verdict and
      the unit before anything else.
-   - The verifier's deadline defaults to `max(45, ceil((3 x the slowest recent
-     passing behavioral gates + the last recorded `kitchen.py setup` run, when
-     the repo declares setup) x min(3, max(1, load1 / cores)) / 60))` minutes;
-     `verify` prints the parts (`deadline 97m: 3 x 20m gates + 10m setup, x1.38
-     for load 22 on 16 cores`) and `--timeout MIN` overrides it. When it passes
+   - The verifier's deadline defaults to `max(45 + 15 x (profiles - 1), ceil((3 x
+     the slowest recent passing behavioral gates + the last recorded
+     `kitchen.py setup` run, when the repo declares setup) x min(3, max(1, load1
+     / cores)) / 60))` minutes, where `profiles` is the number of behavioral
+     profiles the unit runs, so an unmeasured profile still adds 15 minutes to
+     the floor; `verify` prints the parts (`deadline 97m: 3 x 20m gates + 10m
+     setup, x1.38 for load 22 on 16 cores`; when the floor decides, `deadline
+     90m (floor 90m: 45m + 15m x 3 more profiles): 3 x 0m gates (none
+     measured), ...` for four profiles) and `--timeout MIN` overrides it. When it passes
      with no verdict, a live verifier is asked once to write an `inconclusive`
      one with what it proved, and given `KITCHEN_VERIFY_GRACE_S` (600 s) to do
      it; `verify` then returns exit 4 with the grace left, and
