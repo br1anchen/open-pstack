@@ -20455,6 +20455,138 @@ class ClaudeSessionTests(unittest.TestCase):
         self.assertNotIn('session', entry)
 
 
+class RanLabelTests(unittest.TestCase):
+    """ran_label: the configured label, with the model the agent's own record says it ran."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        (self.home / 'projects/p').mkdir(parents=True)
+        patcher = mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def transcript(self, *rows):
+        lines = [r if isinstance(r, str) else json.dumps(r) for r in rows]
+        (self.home / 'projects/p/id1.jsonl').write_text('\n'.join(lines) + '\n')
+
+    def row(self, model, **extra):
+        return {'type': 'assistant', 'message': {'model': model}, **extra}
+
+    def test_ran_label_table(self):
+        from pstack_core import ran_model
+
+        sonnet, opus = 'claude-sonnet-5-6', 'claude-opus-5-6'
+        dated = f'{sonnet}-20260101'
+        session = {'kind': 'id', 'value': 'id1'}
+        claude = lambda args, rows, said: ('claude', args, rows, None, said)
+        amp = lambda args, export, said: ('amp', args, (), export, said)
+        model = lambda name: ['--model', name]
+        said = {'messages': [{'usage': {'model': opus}}, {'role': 'user'}]}
+        cases = {
+            'alias with a transcript': claude(
+                model('sonnet'), [self.row(sonnet)], f'claude {sonnet}'
+            ),
+            'pin equal': claude(model(sonnet), [self.row(sonnet)], f'claude {sonnet}'),
+            'pin plus date': claude(
+                model(sonnet), [self.row(dated)], f'claude {sonnet}'
+            ),
+            'pin served by another model': claude(
+                model(sonnet), [self.row(opus)], f'claude {opus}'
+            ),
+            'a context suffix': claude(
+                model(f'{opus}[1m]'), [self.row(opus)], f'claude {opus}[1m]'
+            ),
+            'an alias with a context suffix': claude(
+                model('opus[1m]'), [self.row(opus)], f'claude {opus}'
+            ),
+            'no model argument': claude([], [self.row(sonnet)], f'claude {sonnet}'),
+            'missing transcript': claude(model('sonnet'), (), 'claude sonnet'),
+            'damaged line': claude(
+                model('sonnet'),
+                [self.row(sonnet), '{"type": "assist', '7'],
+                f'claude {sonnet}',
+            ),
+            'last row synthetic': claude(
+                model('sonnet'),
+                [self.row(sonnet), self.row('<synthetic>')],
+                f'claude {sonnet}',
+            ),
+            'sidechain row': claude(
+                model('sonnet'),
+                [self.row(sonnet), self.row(opus, isSidechain=True)],
+                f'claude {sonnet}',
+            ),
+            'amp alias': amp(model('anthropic/opus'), said, f'amp anthropic/{opus}'),
+            'amp pin': amp(model(f'anthropic/{opus}'), said, f'amp anthropic/{opus}'),
+            'amp mode': amp(['--mode', 'claude-code'], said, 'amp claude-code'),
+            'amp features model': amp(
+                [*model('anthropic/opus'), '--features', 'model:x'],
+                said,
+                'amp anthropic/opus x',
+            ),
+            'amp export failing': amp(
+                model('anthropic/opus'), {}, 'amp anthropic/opus'
+            ),
+            'another kind': (
+                'codex',
+                model('gpt'),
+                [self.row(sonnet)],
+                said,
+                'codex gpt',
+            ),
+        }
+        for name, (kind, args, rows, export, label) in cases.items():
+            with self.subTest(name):
+                (self.home / 'projects/p/id1.jsonl').unlink(missing_ok=True)
+                if rows:
+                    self.transcript(*rows)
+                with mock.patch.object(ran_model.amp, 'export', return_value=export):
+                    self.assertEqual(
+                        ran_model.ran_label(kind, args, session, 'T-1'), label
+                    )
+
+    def test_ran_label_is_the_configured_one_when_the_record_cannot_be_read(self):
+        from pstack_core import ran_model
+
+        (self.home / 'projects/p/id1.jsonl').mkdir()
+        self.assertEqual(
+            ran_model.ran_label(
+                'claude', ['--model', 'sonnet'], {'kind': 'id', 'value': 'id1'}
+            ),
+            'claude sonnet',
+        )
+        with mock.patch.object(ran_model.amp, 'export', side_effect=OSError):
+            self.assertEqual(
+                ran_model.ran_label('amp', ['--model', 'a/opus'], thread='T-1'),
+                'amp a/opus',
+            )
+
+    def test_ran_label_lands_in_the_dispatch_record_and_leaves_the_chain_configured(
+        self,
+    ):
+        from pstack_core import agents, spawn
+
+        self.transcript(self.row('claude-sonnet-5-6'))
+        store = self.home / 'st'
+        store.mkdir()
+        sidekick = {
+            'kind': 'claude',
+            'generation': 1,
+            'start_args': ['--model', 'opus'],
+            'fallback': {'kind': 'claude', 'args': ['--model', 'opus']},
+            'session': {'kind': 'id', 'value': 'id1'},
+        }
+        (store / 'pair.json').write_text(json.dumps({'sidekick': sidekick}))
+        send.record_dispatch(str(store), str(store / 'briefs/001-x.md'), now=0)
+        pair = json.loads((store / 'pair.json').read_text())
+        self.assertEqual(pair['dispatch']['sidekick'], 'claude claude-sonnet-5-6')
+        self.assertEqual(pair['sidekick_models'], {'001-x': 'claude claude-sonnet-5-6'})
+        running = agents.model_label('claude', pair['sidekick']['start_args'])
+        self.assertEqual(spawn.sidekick_chain(pair['sidekick'], running)[1], 1)
+
+
 class ReportReadyTests(unittest.TestCase):
     def test_a_done_report_is_withheld_when_the_steps_cannot_be_read(self):
         with tempfile.TemporaryDirectory() as tmp:

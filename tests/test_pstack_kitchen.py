@@ -23327,6 +23327,32 @@ class AmpKitchenTests(KitchenScriptTests):
         )
         self.assertEqual(self.state()['sidekick']['chain_index'], 0)
 
+    def test_ran_label_versions_leave_failover_and_failback_on_the_configured_labels(
+        self,
+    ):
+        (self.fake / 'amp-model').mkdir()
+        for thread in (1, 2, 3):
+            (self.fake / 'amp-model' / amp_thread(thread)).write_text('claude-opus-5-6')
+        self.PRIMARY = ['--model', 'anthropic/opus', '--orb-size', 'a1.small']
+        pair = self.state()
+        pair['sidekick']['start_args'] = self.PRIMARY
+        (self.store / 'pair.json').write_text(json.dumps(pair))
+        self.sidekick_on_second_entry_with_a_unit_done()
+        b = self.brief('002', 'two', ['src/**', 'tests/**'], verify=['python3 -c 1'])
+        out = self.run_sh('dispatch', str(self.store), str(b), code=4)
+        self.assertIn('failback: the sidekick returns to amp anthropic/opus', out)
+        self.assertEqual(
+            self.failover_and_failback_events(),
+            [
+                ['failover', '-', 'amp anthropic/opus:amp b/two'],
+                ['failback', '-', 'amp b/two:amp anthropic/opus'],
+            ],
+        )
+        self.assertEqual(self.state()['sidekick']['chain_index'], 0)
+        self.assertEqual(
+            self.state()['sidekick_models']['001-one'], 'amp b/claude-opus-5-6'
+        )
+
     def test_a_top_of_the_chain_that_still_fails_keeps_the_sidekick_one_down_without_a_failback(
         self,
     ):

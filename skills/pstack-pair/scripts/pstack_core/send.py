@@ -10,7 +10,6 @@ import time
 from dataclasses import dataclass
 
 from . import git, gitstore, mux
-from .agents import model_label
 from .argv import read
 from .errors import (
     AgentBlocked,
@@ -27,6 +26,7 @@ from .gates import check_scope, require_not_paused
 from .mux import DEVNULL, STALLED, TIMEOUT, amp
 from .numbers import env_float
 from .panes import agent_kind, agent_status, require_mux
+from .ran_model import ran_label
 from .replies import first3, pending, queued_brief
 from .review import require_filled
 from .store import (
@@ -193,6 +193,8 @@ def send_message(ctx, store, file, kind, now=None):
         raise AgentBusy(
             f'{who("sidekick", name)} is {status}; run: pair.sh wait {store}'
         )
+    # Read before delivery: it may ask amp for a thread export, which must stay interruptible.
+    ran = dispatch_label(store) if kind == 'BRIEF' else ''
     # Delivery is not interruptible: a dispatch wrapped in a short timeout was killed after recording a brief and before sending it, and
     # the store waited on a sidekick that never got it. TERM, INT and HUP wait until the message is in; the wait that follows may be cut
     # short safely.
@@ -208,7 +210,7 @@ def send_message(ctx, store, file, kind, now=None):
                 except OSError:
                     pass
             prune_pending(store)
-            record_dispatch(store, file)
+            record_dispatch(store, file, ran=ran)
         else:
             record_sent(store, file, kind, now)
         event(store, 'master', f'send-{kind.lower()}', file)
@@ -252,7 +254,20 @@ def fresh_kind(kind):
     return kind in ('devin', 'pi', 'prime-agent')
 
 
-def record_dispatch(store, brief, now=None):
+def dispatch_label(store):
+    """The sidekick as the metrics name it for a brief sent now: the model it ran up to here, else the one configured. Only a record: damaged
+    fields give no label here, and verify reports the damage."""
+    sidekick = peek(load(store), 'sidekick')
+    try:
+        kind, args = text_at(sidekick, 'kind'), names(sidekick, 'start_args')
+        name = text_at(sidekick, 'name')
+    except DamagedStore:
+        return ''
+    thread = mux.get().role_thread(name) if kind == 'amp' else ''
+    return ran_label(kind, args, sidekick.get('session'), thread)
+
+
+def record_dispatch(store, brief, now=None, ran=None):
     """The dispatch record: .dispatch (with .sidekick.generation), .sent (with .sent.seen when a report already exists), the unit's base head, and the pending list."""
     old = expected_report(store, brief)
     seen = f'{old}:{revision(old).stamp}' if os.path.isfile(old) else ''
@@ -274,17 +289,12 @@ def record_dispatch(store, brief, now=None):
     at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(stamp))
     epoch = int(stamp)
 
+    # The agent that takes the brief, kept per unit so the metrics split a run by sidekick model after failover and rotation.
+    label = dispatch_label(store) if ran is None else ran
+
     def mutate(doc):
         sidekick = peek(doc, 'sidekick')
         generation = count(sidekick, 'generation')
-        # The agent that takes the brief, kept per unit so the metrics split a run by sidekick model after failover and rotation.
-        # Only a record: damaged start_args give no label here, and verify reports the damage.
-        try:
-            label = model_label(
-                text_at(sidekick, 'kind'), names(sidekick, 'start_args')
-            )
-        except DamagedStore:
-            label = ''
         doc['dispatch'] = {
             'brief': brief,
             'at': at,
