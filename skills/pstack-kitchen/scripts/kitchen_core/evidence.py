@@ -98,15 +98,9 @@ def skipped(source, size, why):
     return Row(source, '-', size, '-', f'skipped: {why}', None)
 
 
-def binary(data):
-    """Whether data looks like a binary file (a NUL byte in its first 8 KiB): the credential scan reads text only."""
-    return b'\0' in data[:8192]
-
-
 def credential(source, data):
-    """The first credential-shaped finding in a text file's lines as `(line, kind)`, or None."""
-    if binary(data):
-        return None
+    """The first credential-shaped finding in a file's lines as `(line, kind)`, or None. Every file is read as text with undecodable bytes replaced,
+    binaries too, as the git store's publish scan reads it: a token in a binary would otherwise pass here and make the publish refuse the verdict."""
     text = data.decode('utf-8', errors='replace')
     found = secrets.scan([(source, text)])
     return (found[0].line, found[0].kind) if found else None
@@ -176,6 +170,15 @@ def write_atomically(path, data):
     os.replace(temporary, path)
 
 
+def earlier_copy(store, row):
+    """The row of a file whose destination already holds a copy: the store copy's size and sha256, noted when the source has changed since."""
+    with open(f'{store}/{row.kept}', 'rb') as f:
+        held = f.read()
+    digest = hashlib.sha256(held).hexdigest()
+    note = 'kept' if digest == row.digest else 'kept (earlier copy; source changed)'
+    return row._replace(size=len(held), digest=digest, note=note)
+
+
 def keep(store, verdict):
     """Copies the verification's evidence beside `verdict` and writes its index. Returns the store-relative paths it wrote (the index included),
     `[]` when there was nothing to copy or every file already has its copy. A packet has no evidence of its own."""
@@ -185,13 +188,19 @@ def keep(store, verdict):
     rows = rows_for(seen(store), prefix)
     if not rows:
         return []
-    written = []
+    written, described = [], []
     for row in rows:
         # The store's copy wins: a file already there stays as it is, even when its source changed, so a copy the verifier redacted in the store is
-        # never overwritten by the next notify.
-        if row.data is not None and not os.path.exists(f'{store}/{row.kept}'):
+        # never overwritten by the next notify. The index describes the file the store holds.
+        if row.data is None:
+            described.append(row)
+        elif os.path.exists(f'{store}/{row.kept}'):
+            described.append(earlier_copy(store, row))
+        else:
             write_atomically(f'{store}/{row.kept}', row.data)
             written.append(row.kept)
+            described.append(row)
+    rows = described
     lines = [HEADER] + [
         '\t'.join([r.source, r.kept, str(r.size), r.digest, r.note]) for r in rows
     ]
@@ -217,7 +226,7 @@ def summary(store, verdict):
             rows = [line.split('\t') for line in f.read().splitlines()[1:]]
     except OSError:
         return []
-    kept = [r for r in rows if r[-1] == 'kept']
+    kept = [r for r in rows if r[-1].startswith('kept')]
     kib = -(-sum(int(r[2]) for r in kept) // 1024)
     lines = [f'evidence: kept {len(kept)} files ({kib} KiB) in {where}/']
     if len(rows) > len(kept):

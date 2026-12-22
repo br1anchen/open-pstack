@@ -380,7 +380,9 @@ class EvidenceKeepTests(unittest.TestCase):
             (self.store / 'verdicts/001-u-v1-evidence/verifier/link').exists()
         )
 
-    def test_a_second_call_writes_nothing_and_a_store_copy_is_never_overwritten(self):
+    def test_a_second_evidence_call_writes_nothing_and_a_store_copy_is_never_overwritten(
+        self,
+    ):
         shot = self.put(self.scratch, '.verifier/shot.png', b'one')
         first = evidence.keep(str(self.store), self.verdict)
         self.assertEqual(len(first), 2)
@@ -391,7 +393,33 @@ class EvidenceKeepTests(unittest.TestCase):
         evidence.keep(str(self.store), self.verdict)
         self.assertEqual(kept.read_bytes(), b'redacted')
 
-    def test_a_file_the_git_store_keeps_home_and_a_credential_line_are_listed_and_not_copied(
+    def test_the_evidence_index_describes_the_store_copy_when_the_source_changed_after_the_first_copy(
+        self,
+    ):
+        shot = self.put(self.scratch, '.verifier/shot.png', b'one')
+        evidence.keep(str(self.store), self.verdict)
+        first = self.rows()[0]
+        self.assertEqual(first[4], 'kept')
+        shot.write_bytes(b'second content')
+        evidence.keep(str(self.store), self.verdict)
+        (row,) = self.rows()
+        self.assertEqual(
+            (self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png').read_bytes(),
+            b'one',
+        )
+        self.assertEqual(
+            (row[1], row[2], row[3], row[4]),
+            (
+                first[1],
+                '3',
+                hashlib.sha256(b'one').hexdigest(),
+                'kept (earlier copy; source changed)',
+            ),
+        )
+        evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(self.rows(), [row])
+
+    def test_evidence_the_git_store_keeps_home_or_with_a_credential_line_is_listed_and_not_copied(
         self,
     ):
         self.put(self.scratch, '.verifier/server.pid', b'123\n')
@@ -399,6 +427,7 @@ class EvidenceKeepTests(unittest.TestCase):
         token = 'gh' + 'p_' + 'a1' * 18
         self.put(self.scratch, '.verifier/run.log', f'ok\nnote {token}\n'.encode())
         self.put(self.scratch, '.verifier/blob.bin', b'\0' + token.encode())
+        self.put(self.scratch, '.verifier/clean.bin', b'\0\x01plain')
         self.put(self.scratch, '.verifier/clean.log', b'all green\n')
         evidence.keep(str(self.store), self.verdict)
         notes = {Path(r[0]).name: r[4] for r in self.rows()}
@@ -411,10 +440,13 @@ class EvidenceKeepTests(unittest.TestCase):
         self.assertEqual(
             notes['run.log'], 'skipped: credential-shaped line 2 (github-token)'
         )
-        self.assertEqual((notes['blob.bin'], notes['clean.log']), ('kept', 'kept'))
+        self.assertEqual(
+            notes['blob.bin'], 'skipped: credential-shaped line 1 (github-token)'
+        )
+        self.assertEqual((notes['clean.bin'], notes['clean.log']), ('kept', 'kept'))
         kept = self.store / 'verdicts/001-u-v1-evidence/verifier'
         self.assertEqual(
-            sorted(p.name for p in kept.iterdir()), ['blob.bin', 'clean.log']
+            sorted(p.name for p in kept.iterdir()), ['clean.bin', 'clean.log']
         )
 
     def test_a_packet_and_a_run_with_no_evidence_keep_nothing(self):
@@ -27278,6 +27310,9 @@ class AmpGitKitchenTests(AmpKitchenTests):
         (shot / '.verifier').mkdir(parents=True)
         (shot / '.verifier/shot.png').write_bytes(b'x' * (2 << 20))
         (shot / '.verifier/server.pid').write_text('77\n')
+        (shot / '.verifier/blob.bin').write_bytes(
+            b'\0' + ('gh' + 'p_' + 'a1' * 18).encode()
+        )
         verdict = Path(orb_store) / 'verdicts/001-util-v1.md'
         verdict.parent.mkdir(exist_ok=True)
         verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
@@ -27292,6 +27327,7 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self.assertIn('verdicts/001-util-v1-evidence/verifier/shot.png', tree)
         self.assertIn('verdicts/001-util-v1-evidence/index.tsv', tree)
         self.assertNotIn('verdicts/001-util-v1-evidence/verifier/server.pid', tree)
+        self.assertNotIn('verdicts/001-util-v1-evidence/verifier/blob.bin', tree)
         index = self.remote_git(
             'show', 'kitchen/demo:verdicts/001-util-v1-evidence/index.tsv'
         )
