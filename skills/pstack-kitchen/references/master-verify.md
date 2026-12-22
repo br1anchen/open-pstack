@@ -117,8 +117,9 @@ The detail behind step 6 of [master.md](master.md).
      starts anything when `[resources].min_free_gib` is set and this machine's free disk is under it and the verifier runs here
      (under Amp threads the verifier's own orb checks it, with the packet's first command); every packet records the free disk on its
      `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. A verdict's evidence (screenshots, logs) is under `verdicts/<stem>-evidence/` with an `index.tsv` that lists every file seen and why one was
-     skipped (over 4 MiB, a dotfile, a symlink, or over the 8 MiB total); it is kept before the scratch goes, so a cited screenshot outlives the
-     verification. An Amp-threads verifier whose roster
+     skipped (over 4 MiB, a dotfile, a symlink, over the 8 MiB total, a `.pid`/`.tmp`/`.lock`/`.tgz` file, or a credential-shaped line); it is kept
+     before the scratch goes, so a cited screenshot outlives the verification. It reaches the master with the verifier's reply (and a master
+     hand-over carries it); the master's later messages to a role list it but do not carry it. An Amp-threads verifier whose roster
      `--orb-size` is under the size the touched profiles need (`min_orb_size`) starts at that size, and `verify` prints an `orb:` line
      saying which profile asked and logs an `orb-size` event. An entry that names no `--orb-size` is never changed: `verify` prints a warning
      (it starts at the project's default size) and logs no event; a pane `amp` CLI under Herdr or Rex is left alone. When it passes

@@ -96,7 +96,13 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    screenshots you saved under `.amp/in/artifacts/` during this verification
    into the packet's `evidence:` directory, with an `index.tsv`, because the
    scratch is removed and under Amp threads never reaches the master. Cite those
-   files in the verdict by their path in that directory.
+   files in the verdict by their path in that directory: a file you kept as
+   `.verifier/x.png` is `<evidence dir>/verifier/x.png`, and a screenshot you
+   saved as `.amp/in/artifacts/y.png` is `<evidence dir>/artifacts/y.png`. A
+   copy already in the store is never overwritten by a later notify. Files the
+   git store keeps on one machine (`.pid`, `.tmp`, `.lock`, `.tgz`) and files
+   with a credential-shaped line are not kept; `index.tsv` says so, so keep a
+   log you want cited under another name with the secret redacted.
    A landing packet whose kitchen sets `[landing].plan` ends its Prove block
    with the repo's changed-path plan command: run it, then every step it
    selects, each in the scratch, and give each step's exit status in

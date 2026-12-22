@@ -210,7 +210,7 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
 ```
 
 - A verifier's evidence (the files it keeps under `.verifier/` and the screenshots it saves under `.amp/in/artifacts/` during the verification) is copied into
-  `verdicts/<verdict stem>-evidence/` when it notifies, so it travels with the verdict in the store bundle, or with the verdict's commit under the git store.
+  `verdicts/<verdict stem>-evidence/` when it notifies, so it travels with the verifier's reply in the store bundle, or with the verdict's commit under the git store. The master's later bundles do not carry it (a master hand-over does).
 - A verifier entry's `--orb-size` is a floor the profiles can raise: a profile's `min_orb_size` (`a1.medium` when its behavioral gates are
   `heavy`) lifts the `--orb-size` an Amp-threads verifier entry names to the largest size the touched profiles need, and `verify` prints `orb: the verifier's --orb-size
   a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large`. A size is raised, never lowered or added: an entry that names none gets a warning
