@@ -190,6 +190,11 @@ class Variant:
     # not the trio's).
     commands = {}
 
+    def before_notify(self, ctx, store, file):
+        """Runs in `notify` before the file is published or sent. Returns the store-relative files the variant wrote that travel with the notified
+        file (under the git store they are published with it; under the local store the bundle carries them); the pair writes none."""
+        return []
+
     def report_ready(self, ctx, store, report):
         """The pair's report readiness. Only a done report is judged, and only the unit's own report:
         the -sN and -qN reports answer a steer or a consult. Open blocking notes withhold it, and so does

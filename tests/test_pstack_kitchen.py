@@ -37,7 +37,7 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
-from kitchen_core import classify, master, verdict_ledger  # noqa: E402
+from kitchen_core import classify, evidence, master, verdict_ledger  # noqa: E402
 from kitchen_core import verify as verify_mod  # noqa: E402
 from kitchen_core import verify_launch as launch_mod  # noqa: E402
 from pstack_core import agents  # noqa: E402
@@ -257,6 +257,147 @@ class OrbFloorTests(unittest.TestCase):
         ):
             with self.subTest(kind=kind, args=args, need=need):
                 self.assertEqual(launch_mod.orb_floor(kind, args, need), (args, ''))
+
+
+class EvidenceKeepTests(unittest.TestCase):
+    """evidence.keep copies what a verification left into verdicts/<stem>-evidence/ and says what it did not copy."""
+
+    START = 1_000_000
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        top = Path(tmp.name)
+        self.store, self.repo = top / 'store', top / 'repo'
+        self.scratch = top / 'scratch-real'
+        for d in (
+            self.store / 'scratch',
+            self.store / 'verdicts',
+            self.repo,
+            self.scratch,
+        ):
+            d.mkdir(parents=True, exist_ok=True)
+        (self.store / 'scratch/001-u-verify').symlink_to(self.scratch)
+        (self.store / 'pair.json').write_text(
+            json.dumps(
+                {
+                    'git_root': str(self.repo),
+                    'verifying': {'scratch': '001-u-verify', 'started': self.START},
+                }
+            )
+        )
+        self.verdict = str(self.store / 'verdicts/001-u-v1.md')
+        Path(self.verdict).write_text('status: clean\n')
+
+    def put(self, root, rel, data=b'x', mtime=None):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        os.utime(path, (mtime or self.START + 10,) * 2)
+        return path
+
+    def rows(self):
+        text = (self.store / 'verdicts/001-u-v1-evidence/index.tsv').read_text()
+        header, *lines = text.splitlines()
+        self.assertEqual(header, 'source\tkept\tbytes\tsha256\tnote')
+        return [line.split('\t') for line in lines]
+
+    def test_evidence_from_the_verifier_directory_and_both_artifact_folders_lands_under_its_own_prefix(
+        self,
+    ):
+        self.put(self.scratch, '.verifier/logs/run.txt', b'log')
+        self.put(self.scratch, '.amp/in/artifacts/a.png', b'scratch-shot')
+        self.put(self.repo, '.amp/in/artifacts/b.png', b'repo-shot')
+        written = evidence.keep(str(self.store), self.verdict)
+        base = 'verdicts/001-u-v1-evidence'
+        self.assertEqual(
+            sorted(written),
+            sorted(
+                f'{base}/{n}'
+                for n in (
+                    'verifier/logs/run.txt',
+                    'artifacts/a.png',
+                    'artifacts/b.png',
+                    'index.tsv',
+                )
+            ),
+        )
+        self.assertEqual(
+            (self.store / base / 'verifier/logs/run.txt').read_bytes(), b'log'
+        )
+        self.assertEqual(
+            (self.store / base / 'artifacts/b.png').read_bytes(), b'repo-shot'
+        )
+        self.assertEqual({r[4] for r in self.rows()}, {'kept'})
+
+    def test_an_artifact_saved_before_the_verification_started_is_not_copied(self):
+        self.put(self.repo, '.amp/in/artifacts/old.png', b'old', self.START - 5)
+        self.put(self.repo, '.amp/in/artifacts/new.png', b'new', self.START)
+        evidence.keep(str(self.store), self.verdict)
+        kept = self.store / 'verdicts/001-u-v1-evidence/artifacts'
+        self.assertEqual([p.name for p in kept.iterdir()], ['new.png'])
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_big_file_a_dotfile_and_a_symlink_are_listed_as_skipped_and_the_total_stays_under_8_mib(
+        self,
+    ):
+        self.put(self.scratch, '.verifier/big.bin', b'x' * (5 << 20))
+        self.put(self.scratch, '.verifier/.hidden', b'h')
+        self.put(self.scratch, '.verifier/sub/.cache/c', b'c')
+        (self.scratch / '.verifier/link').symlink_to('/etc/hostname')
+        for n in range(3):
+            self.put(self.scratch, f'.verifier/part{n}.bin', b'y' * (3 << 20))
+        evidence.keep(str(self.store), self.verdict)
+        notes = {Path(r[0]).name: r[4] for r in self.rows()}
+        self.assertEqual(notes['big.bin'], 'skipped: over 4 MiB')
+        self.assertEqual(notes['.hidden'], 'skipped: dotfile')
+        self.assertEqual(notes['.cache'], 'skipped: dotfile')
+        self.assertEqual(notes['link'], 'skipped: symlink')
+        kept = sorted(n for n, note in notes.items() if note == 'kept')
+        self.assertEqual(kept, ['part0.bin', 'part1.bin'])
+        self.assertEqual(notes['part2.bin'], 'skipped: over the 8 MiB total')
+        held = sum(
+            p.stat().st_size
+            for p in (self.store / 'verdicts/001-u-v1-evidence').rglob('*')
+            if p.is_file() and p.name != 'index.tsv'
+        )
+        self.assertLessEqual(held, 8 << 20)
+        self.assertFalse(
+            (self.store / 'verdicts/001-u-v1-evidence/verifier/link').exists()
+        )
+
+    def test_a_second_call_writes_nothing_and_a_changed_file_is_copied_again(self):
+        shot = self.put(self.scratch, '.verifier/shot.png', b'one')
+        first = evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(len(first), 2)
+        self.assertEqual(evidence.keep(str(self.store), self.verdict), [])
+        shot.write_bytes(b'two')
+        again = evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(len(again), 2)
+        self.assertEqual(
+            (self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png').read_bytes(),
+            b'two',
+        )
+
+    def test_a_packet_and_a_run_with_no_evidence_keep_nothing(self):
+        self.put(self.scratch, '.verifier/shot.png')
+        packet = str(self.store / 'verdicts/001-u-v1-packet.md')
+        self.assertEqual(evidence.keep(str(self.store), packet), [])
+        shutil.rmtree(self.scratch / '.verifier')
+        self.assertEqual(evidence.keep(str(self.store), self.verdict), [])
+        self.assertFalse((self.store / 'verdicts/001-u-v1-evidence').exists())
+
+    def test_files_with_the_same_name_from_two_artifact_folders_get_a_numbered_name(
+        self,
+    ):
+        self.put(self.scratch, '.amp/in/artifacts/s.png', b'a')
+        self.put(self.repo, '.amp/in/artifacts/s.png', b'b')
+        evidence.keep(str(self.store), self.verdict)
+        kept = self.store / 'verdicts/001-u-v1-evidence/artifacts'
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in kept.iterdir()},
+            {'s.png': b'a', 's-2.png': b'b'},
+        )
 
 
 class GlobTests(unittest.TestCase):
@@ -4509,6 +4650,7 @@ Load*VERIFY*)
   packet="${{2##* VERIFY }}"
   verdict="$(sed -n 's/^verdict: //p' "$packet")"
   units="$(sed -n 's/^units: //p' "$packet")"
+  scratch="$(sed -n 's/^scratch: //p' "$packet")"
   mode="$(cat "$FAKE/verdict-mode" 2>/dev/null || echo clean)"
   case "$mode" in slow | grace-writes) exit 0 ;; esac
   if [ "$mode" = prime-ratelimit ] && [ "$(cut -d' ' -f2 "$FAKE/agents/$1")" = prime-agent ]; then
@@ -4534,7 +4676,8 @@ Load*VERIFY*)
     printf '{{"type":"message","message":{{"role":"assistant","stopReason":"error","errorMessage":"Reached free model rate limit. Your limit will reset in 50 minutes (at 11:26 UTC)."}}}}\n' >>"$(cat "$FAKE/sessions/$1")"
     rm -f "$FAKE/agents/$1"; exit 0
   fi
-  case "$mode" in clean | swallow | ratelimit | ratelimit-live | prime-ratelimit) status=clean ;; inconclusive) status=inconclusive ;; *) status=reject ;; esac
+  [ "$mode" = evidence ] && {{ mkdir -p "$scratch/.verifier"; printf 'png-bytes' >"$scratch/.verifier/shot.png"; }}
+  case "$mode" in clean | evidence | swallow | ratelimit | ratelimit-live | prime-ratelimit) status=clean ;; inconclusive) status=inconclusive ;; *) status=reject ;; esac
   {{ printf '# Verdict\\n\\nstatus: %s\\nunits: %s\\n\\n## Findings\\n\\n' "$status" "$units"
      [ "$status" = reject ] && printf '1. Acceptance broke: add returns 0\\n'
      printf '\\n## Evidence\\n\\n'
@@ -8156,6 +8299,37 @@ esac
         )
         self.assertIn('gate app behavioral', packet)
         self.assertIn('## Acceptance', packet)
+
+    def test_a_clean_verdict_keeps_the_verifiers_evidence_after_the_scratch_is_gone(
+        self,
+    ):
+        _, out = self.verify_app_unit('evidence', 0)
+        base = self.store / 'verdicts/001-util-v1-evidence'
+        self.assertEqual((base / 'verifier/shot.png').read_bytes(), b'png-bytes')
+        self.assertIn(
+            'evidence: kept 1 files (1 KiB) in verdicts/001-util-v1-evidence/', out
+        )
+        row = (base / 'index.tsv').read_text().splitlines()[1].split('\t')
+        self.assertEqual(
+            (row[1], row[4]),
+            ('verdicts/001-util-v1-evidence/verifier/shot.png', 'kept'),
+        )
+        self.assertEqual(list((self.store / 'scratch').iterdir()), [])
+
+    def test_a_packet_names_the_evidence_directory_and_where_the_verifier_keeps_evidence(
+        self,
+    ):
+        self.verify_app_unit('clean', 0)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertRegex(
+            packet,
+            rf'\nscratch: \S+\nevidence: {re.escape(str(self.store))}/verdicts/001-util-v1-evidence/\n',
+        )
+        self.assertIn(
+            'keep screenshots, logs and other evidence under `.verifier/`', packet
+        )
+        self.assertIn('cite those files in the verdict by that path', packet)
+        self.assertFalse((self.store / 'verdicts/001-util-v1-evidence').exists())
 
     def test_a_verifier_trust_dialog_names_the_scratch_root_to_trust(self):
         Path(self.env['PSTACK_KITCHEN_ROSTER']).write_text(
@@ -21148,6 +21322,38 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn('--orb-size a1.xxlarge', self.verifier_start_line())
         self.assertNotIn('orb-size', (self.store / 'events.tsv').read_text())
 
+    def test_notify_of_a_verdict_keeps_the_evidence_and_says_so_before_its_last_line(
+        self,
+    ):
+        self.verify_started('001')
+        verifier = amp_thread(2)
+        scratch = self.store / 'scratch/001-util-verify'
+        (scratch / '.verifier').mkdir()
+        (scratch / '.verifier/shot.png').write_bytes(b'png')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(verifier, 'notify', str(self.store), str(verdict))
+        lines = out.strip().splitlines()
+        self.assertTrue(
+            lines[-1].startswith('pstack-file: verdicts/001-util-v1.md '), out
+        )
+        self.assertIn(
+            'evidence: kept 1 files (1 KiB) in verdicts/001-util-v1-evidence/',
+            lines[:-1],
+        )
+        self.assertEqual(
+            (
+                self.store / 'verdicts/001-util-v1-evidence/verifier/shot.png'
+            ).read_bytes(),
+            b'png',
+        )
+        # A notify of the packet, which has no evidence, prints no evidence line.
+        packet = self.store / 'verdicts/001-util-v1-packet.md'
+        self.assertNotIn(
+            'evidence: kept',
+            self.as_thread(verifier, 'notify', str(self.store), str(packet)),
+        )
+
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')
         (self.fake / 'amp-preflight-fail').write_text('a/one\nb/two\n')
@@ -26999,6 +27205,27 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self.assertIn(f'verdict: {self.store}/verdicts/001-util-v1.md', out)
         self.assertNotIn('past its deadline', out)
         self.assertNotIn('no verdict at', out)
+
+    def test_under_git_a_verdicts_evidence_is_published_with_the_verdict(self):
+        self.verify_started('001')
+        clone, orb_store = self.role_orb('verifier')
+        state = json.loads((Path(orb_store) / 'pair.json').read_text())
+        shot = Path(orb_store) / 'scratch' / state['verifying']['scratch']
+        (shot / '.verifier').mkdir(parents=True)
+        (shot / '.verifier/shot.png').write_bytes(b'x' * (2 << 20))
+        verdict = Path(orb_store) / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_orb(
+            clone, 'notify', str(orb_store), str(verdict), thread=amp_thread(2)
+        )
+        self.assertIn(
+            'evidence: kept 1 files (2048 KiB) in verdicts/001-util-v1-evidence/', out
+        )
+        tree = self.remote_git('ls-tree', '-r', '--name-only', 'kitchen/demo').split()
+        self.assertIn('verdicts/001-util-v1.md', tree)
+        self.assertIn('verdicts/001-util-v1-evidence/verifier/shot.png', tree)
+        self.assertIn('verdicts/001-util-v1-evidence/index.tsv', tree)
 
     def test_rotate_master_take_master_and_a_dispatch_say_when_freshness_is_unknown(
         self,

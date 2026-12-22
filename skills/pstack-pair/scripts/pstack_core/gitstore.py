@@ -126,6 +126,12 @@ RULES = (
     ),
     _rule('verifier packets', r'verdicts/[^/]+-packet\.md', MASTER, ['master']),
     _rule(
+        'verifier evidence kept beside its verdict',
+        r'verdicts/[^/]+-evidence/.+',
+        ROLE,
+        ['verifier', 'master'],
+    ),
+    _rule(
         "verdicts (a verifier writes its own, gates-mode verdicts are the master's)",
         r'verdicts/[^/]+',
         ROLE,

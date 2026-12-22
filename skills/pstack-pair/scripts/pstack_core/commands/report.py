@@ -98,10 +98,18 @@ def notify(ctx, args):
         raise Die(f'file not found: {file}')
     word = 'ADVICE' if file.startswith(f'{store}/advice/') else 'REPORT'
     require_pair(ctx, store)
+    travelling = ctx.variant.before_notify(ctx, store, file)
     on_git = gitstore.is_git(store)
     role = gitstore.owner_role(os.path.relpath(file, store)) if on_git else ''
     if on_git and role:
-        publish_terminal(store, role, file, word.lower(), header_field(file, 'status'))
+        publish_terminal(
+            store,
+            role,
+            file,
+            word.lower(),
+            header_field(file, 'status'),
+            travelling,
+        )
     else:
         event(
             store,
@@ -143,7 +151,7 @@ def notify(ctx, args):
     return 0
 
 
-def publish_terminal(store, role, file, name, status):
+def publish_terminal(store, role, file, name, status, travelling=()):
     """The terminal publication of a role's report or advice under git (A7): its code first (A5), then the file, its event row and the drain
     receipts in one commit, and no store write after it. A refused publication leaves no receipt on the remote and no receipt that only waits in
     the tree for another command to publish. A push the remote refused keeps the commit with the row, so the retry writes no row again and the
@@ -156,7 +164,7 @@ def publish_terminal(store, role, file, name, status):
     receipts = []
     try:
         receipts = amp_routing.drain(store, role, file, extra, code)
-        gitstore.publish_role(store, role, [file, *extra, *receipts])
+        gitstore.publish_role(store, role, [file, *extra, *travelling, *receipts])
     except Exception:
         if os.path.relpath(log, store) in gitstore.dirty(store):
             if before is None:

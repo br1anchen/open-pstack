@@ -11,6 +11,7 @@ from pstack_core import git, mux
 from pstack_core.store import expected_report, header_field, read, read_text, write_text
 
 from . import kpy, verdict_ledger
+from .evidence import evidence_dir
 from .landing import clean_verdict_for, is_landing, playbooks
 from .playbook_delivery import provenance, read_composition
 from .units import RecordedUnit, StackIndex, inclusion, unit_brief
@@ -348,7 +349,12 @@ class Packet:
     config: str
 
 
-PACKET_RULE = 'Write rule: you write only your verdict file and the scratch worktree you were given; work only in that worktree and write nothing else but the verdict.'
+PACKET_RULE = (
+    'Write rule: you write only your verdict file and the scratch worktree you were given; work only in that worktree and write nothing else but the verdict.\n\n'
+    'Evidence rule: keep screenshots, logs and other evidence under `.verifier/` in your scratch worktree. When the verdict is sent or the verification closes, '
+    'kitchen.sh copies it, and the screenshots you saved under `.amp/in/artifacts/` during this verification, into the `evidence:` directory above; '
+    'cite those files in the verdict by that path.'
+)
 
 
 def disk_line(p):
@@ -364,7 +370,7 @@ def landing_sections(p, parts):
     """Adds the packet's opening for a landing to parts: the stack's header with the units verified on their own and those folded in, each covered unit's
     goal, the Acceptance of each folded unit, and the Verification of the plans the briefs name."""
     parts += [
-        f'# Verify landing: the stack at {p.head[:9]}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\n'
+        f'# Verify landing: the stack at {p.head[:9]}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\nevidence: {evidence_dir(p.store, p.verdict)}/\n'
         f'range: {p.base}..{p.head}\nrisk: landing\nunits: landing\nverifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\n'
         f'deadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',
@@ -482,7 +488,7 @@ def context_section(p):
 def unit_sections(p, parts):
     """Adds the packet's opening for named units to parts: the header, then each unit's Goal and Acceptance, its commands, and the lessons that apply to the briefs."""
     parts += [
-        f'# Verify {p.last}: {p.slug}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\nrange: {p.base}..{p.head}\n'
+        f'# Verify {p.last}: {p.slug}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\nevidence: {evidence_dir(p.store, p.verdict)}/\nrange: {p.base}..{p.head}\n'
         f'risk: {p.risk}\nunits: {" ".join(p.units)}\nverifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\n'
         f'deadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',

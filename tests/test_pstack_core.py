@@ -21678,6 +21678,21 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class EvidenceOwnershipTests(unittest.TestCase):
+    def test_a_verdicts_evidence_is_the_verifiers_or_the_masters_and_the_verdict_keeps_its_rule(
+        self,
+    ):
+        evidence = gitstore.classify('verdicts/001-u-v1-evidence/verifier/shot.png')
+        self.assertEqual(evidence.label, 'verifier evidence kept beside its verdict')
+        self.assertEqual(evidence.roles, ('verifier', 'master'))
+        index = gitstore.classify('verdicts/001-u-v1-evidence/index.tsv')
+        self.assertEqual(index.label, evidence.label)
+        verdict = gitstore.classify('verdicts/001-u-v1.md')
+        self.assertNotEqual(verdict.label, evidence.label)
+        packet = gitstore.classify('verdicts/001-u-v1-packet.md')
+        self.assertEqual(packet.roles, ('master',))
+
+
 class BundleMergeTests(unittest.TestCase):
     """bundle.apply merges a store another orb sent against the bundle this side last sent it: each side keeps what only it changed."""
 
@@ -21705,6 +21720,24 @@ class BundleMergeTests(unittest.TestCase):
 
     def read(self, rel):
         return (self.store / rel).read_text()
+
+    def test_evidence_kept_beside_a_verdict_travels_up_to_4_mib_and_other_files_still_stop_at_1_mib(
+        self,
+    ):
+        (self.store / 'verdicts/001-u-v1-evidence/verifier').mkdir(parents=True)
+        (self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png').write_bytes(
+            b'x' * (2 << 20)
+        )
+        (self.store / 'verdicts/001-u-v1-evidence/index.tsv').write_text('i\n')
+        (self.store / 'reports/big.bin').write_bytes(b'x' * (2 << 20))
+        (self.store / 'verdicts/001-u-v1-evidence/huge.png').write_bytes(
+            b'x' * ((4 << 20) + 1)
+        )
+        files, _ = self.bundle.store_files(str(self.store))
+        self.assertIn('verdicts/001-u-v1-evidence/verifier/shot.png', files)
+        self.assertIn('verdicts/001-u-v1-evidence/index.tsv', files)
+        self.assertNotIn('reports/big.bin', files)
+        self.assertNotIn('verdicts/001-u-v1-evidence/huge.png', files)
 
     def pack(self, name):
         path = Path(self.tmp.name) / name

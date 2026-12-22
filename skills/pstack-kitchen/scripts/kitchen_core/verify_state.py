@@ -48,6 +48,8 @@ from pstack_core.store import (
     write_text,
 )
 
+from . import evidence
+
 
 def hostname():
     return os.environ.get('HOSTNAME') or socket.gethostname() or 'localhost'
@@ -203,10 +205,26 @@ def close_verifier(ctx, store, name, kind, pane, verdict):
     if kind == 'prime-agent':
         update(store, lambda doc: set_member(doc, 'verifier', 'closed', True))
     if scratch:
+        keep_evidence(store, verdict, m)
         remove_scratch(ctx, store, scratch)
     if thread and verifier_thread_running(thread):
         sys.stdout.write(stop_thread_line(store, thread))
     return 0
+
+
+def keep_evidence(store, verdict, m):
+    """Copies the verifier's evidence beside its verdict before the scratch goes. A verifier in an orb of its own sent its evidence with the verdict
+    (the master's scratch holds none of it), and a failure is said and never stops the close."""
+    if m.remote_roles or not os.path.isfile(verdict):
+        return
+    try:
+        written = evidence.keep(store, verdict)
+    except Exception as e:
+        print(f'evidence: not kept: {e}')
+        return
+    if written:
+        for line in evidence.summary(store, verdict):
+            print(line)
 
 
 def verifier_thread_running(thread):

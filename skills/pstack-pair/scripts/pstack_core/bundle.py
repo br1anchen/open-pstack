@@ -32,6 +32,8 @@ MANIFEST = 'manifest.json'
 GIT_BUNDLE = 'git.bundle'
 # A file bigger than this (a session export, a long gate log) stays on the machine that wrote it.
 MAX_FILE = 1 << 20
+# A verdict's kept evidence (screenshots, logs) may be larger: kitchen_core.evidence keeps a file up to 4 MiB beside the verdict.
+EVIDENCE_MAX_FILE = 4 << 20
 LINK = b'symlink:'
 OUT = 'refs/pstack/out'
 MISSING = object()
@@ -62,6 +64,15 @@ def skipped(rel):
     )
 
 
+def max_size(rel):
+    """The size above which a store file stays home: the evidence kept beside a verdict may be bigger than any other file."""
+    parts = rel.split('/')
+    evidence = (
+        len(parts) > 2 and parts[0] == 'verdicts' and parts[1].endswith('-evidence')
+    )
+    return EVIDENCE_MAX_FILE if evidence else MAX_FILE
+
+
 def store_files(store):
     """({relative path: content} of the files that travel, every relative path this side holds). A symlink's content is LINK + its target."""
     files, listed = {}, set()
@@ -77,7 +88,7 @@ def store_files(store):
             listed.add(rel)
             if os.path.islink(path):
                 files[rel] = LINK + os.readlink(path).encode()
-            elif os.path.isfile(path) and os.path.getsize(path) <= MAX_FILE:
+            elif os.path.isfile(path) and os.path.getsize(path) <= max_size(rel):
                 with open(path, 'rb') as f:
                     files[rel] = f.read()
     return files, listed
