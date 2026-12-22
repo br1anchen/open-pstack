@@ -296,7 +296,7 @@ def verdict_paths(store, landing, allunits):
 
 def deadline_minutes(store, root, data, o):
     """The deadline in minutes: --timeout, else 3 x the slowest recent passing behavioral gates, plus the last recorded setup run when the repo
-    declares one, scaled by the machine's load at the start (capped at 3x), and never under 45 minutes. The parts are printed. A landing also gets
+    declares one, scaled by the machine's load at the start (capped at 3x), and never under 45 minutes plus 15 for each behavioral profile after the first. The parts are printed. A landing also gets
     3 x the touched profiles' measured landing commands, and a fixed ten minutes for each that has no measured run."""
     if o.timeout_m is not None:
         out(f'deadline {o.timeout_m}m (--timeout)\n')

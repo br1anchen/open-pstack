@@ -3208,6 +3208,45 @@ class LibraryTests(KitchenTests):
         self.assertEqual(
             (left['minutes'], left['gate_seconds'], left['unmeasured']), (45, 300, [])
         )
+        self.assertEqual(kitchen.deadline_text(left)[:25], 'deadline 45m (floor 45m):')
+        self.silent()
+
+    def test_the_deadline_floor_grows_by_fifteen_minutes_for_each_profile_after_the_first(
+        self,
+    ):
+        inv = self.library()
+        for profiles, floor in (
+            (['a'], 45),
+            (['a', 'b'], 60),
+            (['a', 'b', 'c', 'd'], 90),
+        ):
+            got = kitchen.deadline(inv, profiles, False)
+            self.assertEqual((got['minutes'], got['floor']), (floor, floor), profiles)
+        four = kitchen.deadline(inv, ['a', 'b', 'c', 'd'], False)
+        self.assertTrue(
+            kitchen.deadline_text(four).startswith(
+                'deadline 90m (floor 90m: 45m + 15m x 3 more profiles): '
+            )
+        )
+        state_dir = Path(
+            subprocess.run(
+                [sys.executable, str(script), '--repo', str(self.repo), 'statedir'],
+                env=self.env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout.strip()
+        )
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / 'timings.tsv').write_text(
+            '2\ta\tbehavioral\tverifier\tpass\t1500\t5\t1200\t1500\n'
+            '3\tb\tbehavioral\tverifier\tpass\t1500\t5\t1200\t1500\n'
+        )
+        slow = kitchen.deadline(inv, ['a', 'b'], False)
+        self.assertEqual(slow['floor'], 60)
+        self.assertGreaterEqual(slow['minutes'], 150)
+        self.assertNotIn('floor', kitchen.deadline_text(slow))
         self.silent()
 
     def test_the_median_gate_time_is_over_the_last_ten_passing_runs_and_unmeasured_under_three_while_the_deadline_still_reads_the_maximum(

@@ -1217,7 +1217,14 @@ def deadline_text(r: dict) -> str:
         if r['factor'] > 1
         else f', load {r["load1"]:g} on {r["cores"]} cores'
     )
-    floor = f' (floor {r["floor"]}m)' if r['minutes'] == r['floor'] else ''
+    floor = ''
+    if r['minutes'] == r['floor']:
+        more = r['profiles'] - 1
+        floor = (
+            f' (floor {r["floor"]}m: 45m + 15m x {more} more profile{"s" if more > 1 else ""})'
+            if more > 0
+            else f' (floor {r["floor"]}m)'
+        )
     return f'deadline {r["minutes"]}m{floor}: {gate}{setup}{load}'
 
 
@@ -1283,16 +1290,19 @@ def host_load() -> tuple[float, int]:
 
 def verify_deadline(root: Path, profiles: list[str], with_setup: bool) -> dict:
     """The default verifier deadline in minutes and the parts it came from:
-    max(45, ceil((3 x gate seconds + setup seconds) x min(3, max(1, load1 / cores)) / 60))."""
+    max(45 + 15 x (profiles - 1), ceil((3 x gate seconds + setup seconds) x min(3, max(1, load1 / cores)) / 60)),
+    with the profile count never under one."""
     gates = gate_timing(root, profiles, 'behavioral')
     setup = (setup_timing(root) or 0.0) if with_setup else 0.0
     load1, cores = host_load()
     factor = min(3.0, max(1.0, load1 / cores))
     raw = (3 * gates['seconds'] + setup) * factor / 60
-    minutes = max(45, math.ceil(raw))
+    floor = 45 + 15 * max(0, len(profiles) - 1)
+    minutes = max(floor, math.ceil(raw))
     return {
         'minutes': minutes,
-        'floor': 45,
+        'floor': floor,
+        'profiles': len(profiles),
         'gate_seconds': gates['seconds'],
         'setup_seconds': setup,
         'setup_measured': setup_timing(root) is not None if with_setup else None,
