@@ -337,6 +337,63 @@ class SchemaTests(KitchenTests):
         self.assertEqual(got['path'], str(self.repo / 'no' / 'such'))
         self.assertGreater(got['free_gib'], 0)
 
+    def test_orb_size_is_one_of_the_amp_sizes_and_defaults_from_heavy_behavioral_gates(
+        self,
+    ):
+        self.write(
+            '.agents/kitchen.toml',
+            KITCHEN.replace('sample = 0.2', 'sample = 0.2\nmin_orb_size = "huge"'),
+        )
+        self.assertIn(
+            'profile.app.min_orb_size: expected one of a1.tiny, a1.small, a1.medium, a1.large, a1.xxlarge, a1.3xlarge',
+            self.run_kitchen('validate', code=1),
+        )
+        for extra, want in (
+            ('', ''),
+            ('\nmin_orb_size = "a1.large"', 'a1.large'),
+            ('\nheavy = true', 'a1.medium'),
+            ('\nheavy = ["behavioral"]', 'a1.medium'),
+            ('\nheavy = ["landing"]', ''),
+            ('\nheavy = true\nmin_orb_size = "a1.small"', 'a1.small'),
+        ):
+            with self.subTest(extra=extra):
+                k = kitchen.parse(
+                    tomllib.loads(
+                        KITCHEN.replace('sample = 0.2', 'sample = 0.2' + extra)
+                    )
+                )
+                self.assertEqual(k.profiles['app'].min_orb_size, want)
+                self.assertEqual(k.profiles['docs'].min_orb_size, '')
+
+    def test_classify_reports_the_largest_orb_size_the_touched_profiles_ask_for(self):
+        toml = KITCHEN.replace(
+            'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.medium"'
+        ).replace('verify = "gates"', 'verify = "gates"\nmin_orb_size = "a1.large"')
+        self.write('.agents/kitchen.toml', toml)
+        self.commit('orb sizes')
+
+        def asked(files):
+            head = self.change(files)
+            return self.data(
+                'classify', '--base', self.git('rev-parse', 'HEAD~1'), '--head', head
+            )['min_orb_size']
+
+        self.assertEqual(
+            asked(
+                {
+                    'src/app.py': 'X = 2\n',
+                    'tests/test_app.py': 'y = 1\n',
+                    'docs/guide.md': '# G2\n',
+                }
+            ),
+            {'size': 'a1.large', 'profiles': ['docs']},
+        )
+        self.assertEqual(
+            asked({'src/util.py': 'X = 3\n', 'tests/test_app.py': 'z = 1\n'}),
+            {'size': 'a1.medium', 'profiles': ['app']},
+        )
+        self.assertIsNone(asked({'contracts/api.json': '{"a": 1}\n'}))
+
     def test_heavy_takes_true_false_or_a_list_of_stages(self):
         for value, stages in [
             ('true', {'fast', 'behavioral', 'landing'}),

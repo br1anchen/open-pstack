@@ -36,6 +36,14 @@ from typing import Any, NamedTuple, TypedDict, TypeGuard
 CONFIG = '.agents/kitchen.toml'
 STAGES = ('fast', 'behavioral', 'landing')
 VERIFY_MODES = ('gates', 'batch', 'unit')  # cheapest first
+ORB_SIZES = (
+    'a1.tiny',
+    'a1.small',
+    'a1.medium',
+    'a1.large',
+    'a1.xxlarge',
+    'a1.3xlarge',
+)  # Amp orb sizes, smallest first
 VERIFY_KINDS = ('sidekick', 'master')
 LANDING_MODES = ('commit', 'branch', 'stack', 'pr')
 NAME = re.compile(r'^[a-z][a-z0-9-]*$')
@@ -85,6 +93,7 @@ class Profile:
     heavy: frozenset[str]
     wrap: str | None
     retry_under_load: bool = True
+    min_orb_size: str = ''
     path_res: list[re.Pattern] = field(default_factory=list)
     test_res: list[re.Pattern] = field(default_factory=list)
 
@@ -220,6 +229,7 @@ def parse(data: dict) -> Kitchen:
                 'heavy',
                 'wrap',
                 'retry_under_load',
+                'min_orb_size',
             },
         )
         wrap = p.get('wrap')
@@ -241,6 +251,7 @@ def parse(data: dict) -> Kitchen:
         require_tests = _bool(p.get('require_tests', False), f'{where}.require_tests')
         if require_tests and not tests:
             raise KitchenError(f'{where}: require_tests needs tests globs')
+        heavy = _heavy_stages(p.get('heavy', False), f'{where}.heavy')
         profiles[name] = Profile(
             name=name,
             paths=paths,
@@ -250,10 +261,17 @@ def parse(data: dict) -> Kitchen:
             require_tests=require_tests,
             verify=_choice(p.get('verify', 'batch'), f'{where}.verify', VERIFY_MODES),
             sample=float(sample),
-            heavy=_heavy_stages(p.get('heavy', False), f'{where}.heavy'),
+            heavy=heavy,
             wrap=wrap,
             retry_under_load=_bool(
                 p.get('retry_under_load', True), f'{where}.retry_under_load'
+            ),
+            min_orb_size=(
+                _choice(p['min_orb_size'], f'{where}.min_orb_size', ORB_SIZES)
+                if 'min_orb_size' in p
+                else 'a1.medium'
+                if 'behavioral' in heavy
+                else ''
             ),
             path_res=[glob_regex(g) for g in paths],
             test_res=[glob_regex(g) for g in tests],
@@ -837,6 +855,7 @@ def classify(
         'files': files,
         'outside': outside or [],
         'bookkeeping': not changed and bool(outside),
+        'min_orb_size': min_orb_size(profiles),
         'scratch_setup': kitchen.scratch_setup,
         'min_free_gib': kitchen.min_free_gib,
         'landing_plan': kitchen.landing_plan,
@@ -845,6 +864,18 @@ def classify(
 
 
 QUEUE_STALE_S = 60
+
+
+def min_orb_size(profiles: list[Profile]) -> dict | None:
+    """The largest orb size the profiles ask for, and the profiles that ask for it (sorted); None when none asks."""
+    asked = [p for p in profiles if p.min_orb_size]
+    if not asked:
+        return None
+    size = max((p.min_orb_size for p in asked), key=ORB_SIZES.index)
+    return {
+        'size': size,
+        'profiles': sorted(p.name for p in asked if p.min_orb_size == size),
+    }
 
 
 def acquire_slot(lock_dir: Path, prefix: str, slots: int, on_wait=None):
