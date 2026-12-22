@@ -1,0 +1,9 @@
+ts	run	kind	class	detail	unit	area	finding	match
+2026-12-22T20:05:37Z	verifier-sizing	catch	escalation	brief 003 told the sidekick to append --orb-size when a verifier entry names none, which can lower a larger Amp project default and adds an orb flag to a pane amp CLI under Herdr/Rex; classified routine, so no plan round or consultant looked at a change to how verifiers start on every mux; joo caught it, the verifier proved the Acceptance as written	003	skills/pstack-kitchen	brief 003 told the sidekick to append --orb-size when a verifier entry names none, which can lower a larger Amp project default and adds an orb flag to a pane amp CLI under Herdr/Rex; classified rout…	
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack	001-deadline-per-profile 23a173a7f	001	skills/pstack-kitchen	python3 tests/spec_gen.py --check	fast python3 tests/spec_gen.py --check
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack-docs	001-deadline-per-profile 23a173a7f	001	skills/pstack-kitchen	python3 tests/spec_gen.py --check	fast python3 tests/spec_gen.py --check
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack	002-verifier-disk-floor e8c6cc1db	002	skills/pstack-kitchen	python3 tests/spec_gen.py --check	fast python3 tests/spec_gen.py --check
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack-docs	002-verifier-disk-floor e8c6cc1db	002	skills/pstack-kitchen	python3 tests/spec_gen.py --check	fast python3 tests/spec_gen.py --check
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack	002-verifier-disk-floor 61e6d1523	002	skills/pstack-kitchen	FAILED (failures=1)	fast python3 tests/run.py
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack	003-verifier-orb-size e087b42d6	003	skills/pstack-kitchen	Found 1 error.	fast uv run --frozen ruff check
+2026-12-22T21:39:30Z	verifier-sizing	gate-fail	pstack	003-verifier-orb-size a97c5482e	003	skills/pstack-kitchen	uv check --frozen	fast uv check --frozen
