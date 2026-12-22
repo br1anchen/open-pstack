@@ -48,14 +48,20 @@ def report(ctx, args):
 
 def quoted_header(file):
     """The lines of the file the master can act on before it syncs: its status, brief, head and units, and a digest of its content, so a file
-    rewritten under the same path is a message of its own."""
+    rewritten under the same path is a message of its own. A field is read from the header, above the first `## ` heading, so a body line that
+    opens with `head: ` is not quoted."""
     with open(file, 'rb') as f:
-        digest = hashlib.sha256(f.read()).hexdigest()[:12]
-    lines = [
-        f'{key}: {header_field(file, key)}'
-        for key in ('status', 'brief', 'head', 'units')
-        if header_field(file, key)
-    ]
+        data = f.read()
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    keys = ('status', 'brief', 'head', 'units')
+    found = {}
+    for line in data.decode('utf-8', errors='replace').split('\n'):
+        if line.startswith('## '):
+            break
+        key = next((k for k in keys if line.startswith(f'{k}:')), None)
+        if key and key not in found:
+            found[key] = line[len(key) + 1 :].lstrip(' \t\n\r\f\v').removesuffix('\r')
+    lines = [f'{key}: {found[key]}' for key in keys if found.get(key)]
     return '\n'.join([*lines, f'sha256: {digest}'])
 
 

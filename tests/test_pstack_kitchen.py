@@ -20919,6 +20919,20 @@ class AmpKitchenTests(KitchenScriptTests):
                 before + 1,
             )
 
+    def test_a_message_quotes_only_header_fields_above_the_first_section(self):
+        sidekick = amp_thread(1)
+        self.set_state(AMP_MASTER, 'tool_use')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text(
+            '# Verdict\n\nstatus: clean\nunits: 001-util\n\n'
+            '## Evidence\n\nhead: cardTop -153.38 boxTop -120\n'
+        )
+        self.as_thread(sidekick, 'notify', str(self.store), str(verdict))
+        message = self.thread_messages(AMP_MASTER)[-1]
+        self.assertIn('status: clean\nunits: 001-util\nsha256: ', message)
+        self.assertNotIn('cardTop', message)
+
     def test_the_same_file_is_sent_again_only_when_its_content_changed(self):
         sidekick = amp_thread(1)
         self.set_state(AMP_MASTER, 'tool_use')
