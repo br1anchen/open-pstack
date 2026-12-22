@@ -4842,10 +4842,13 @@ def merge_state(name: str, remote: str, local: str) -> str:
     return ''.join(f'{ln}\n' for ln in rows)
 
 
-def state_sync(inv: Invocation, push: bool = True) -> dict:
+def state_sync(
+    inv: Invocation, push: bool = True, files: tuple[str, ...] = STATE_FILES
+) -> dict:
     """Merges the repo's ledger and timings with the copies on origin's state branch, and with push publishes the merge, so the next run on
     another machine (an orb) starts from every run before it. Without an origin, or with the branch set to none, the files stay on this
-    machine. A push that loses a race fetches and merges again."""
+    machine. A push that loses a race fetches and merges again. Only the named files are read, written and replaced on the branch; every
+    other entry of the tip's tree is carried through, so a role that names only the timings leaves the ledger untouched."""
     root = repo_root(inv.root)
     branch = state_branch()
     d = state_dir(root)
@@ -4875,7 +4878,7 @@ def state_sync(inv: Invocation, push: bool = True) -> dict:
         if tip:
             git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/{branch}:{ref}')
         merged, changed = {}, False
-        for name in STATE_FILES:
+        for name in files:
             remote = git(root, 'show', f'{ref}:{name}', check=False) if tip else ''
             path = d / name
             with ledger_lock(path):
@@ -4892,7 +4895,15 @@ def state_sync(inv: Invocation, push: bool = True) -> dict:
         }
         if not push or not changed:
             return {'synced': True, 'branch': branch, 'pushed': '', 'rows': rows}
-        entries = []
+        entries = (
+            [
+                f'{ln}\n'
+                for ln in git(root, 'ls-tree', ref).splitlines()
+                if ln.split('\t', 1)[-1] not in files
+            ]
+            if tip
+            else []
+        )
         for name, text in merged.items():
             if text:
                 blob = subprocess.run(
@@ -4949,7 +4960,7 @@ def state_sync(inv: Invocation, push: bool = True) -> dict:
 def state_sync_text(r: dict) -> str:
     if not r['synced']:
         return f'state: not synced ({r["why"]}); the ledger and timings stay on this machine'
-    counts = ', '.join(f'{n} {r["rows"][n]} rows' for n in STATE_FILES)
+    counts = ', '.join(f'{n} {rows} rows' for n, rows in r['rows'].items())
     tail = f'; pushed {r["pushed"][:9]}' if r['pushed'] else ''
     return f'state: origin {r["branch"]} merged ({counts}){tail}'
 

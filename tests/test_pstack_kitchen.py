@@ -920,6 +920,66 @@ class ClassifyTests(KitchenTests):
             self.run_kitchen('state-sync'),
         )
 
+    def test_state_sync_of_the_timings_alone_leaves_the_branchs_ledger_byte_identical(
+        self,
+    ):
+        t = Path(self.tmp.name)
+        origin = t / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        head = 'ts\trun\tkind\tclass\tdetail\tunit\tarea\tfinding\tmatch\n'
+
+        def branch(name):
+            return subprocess.run(
+                ['git', '--git-dir', str(origin), 'show', f'kitchen-state:{name}'],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout
+
+        def machine(name):
+            self.env['XDG_STATE_HOME'] = str(t / f'state-{name}')
+            return Path(self.run_kitchen('statedir').strip())
+
+        def role_push(d, timings):
+            (d / 'timings.tsv').write_text(timings)
+            with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(t / 'state-role')}):
+                return kitchen.state_sync(
+                    kitchen.Invocation(str(self.repo)), files=('timings.tsv',)
+                )
+
+        master = machine('master')
+        (master / 'ledger.tsv').write_text(head + '1\tone\tv1\tverify\tx\n')
+        self.run_kitchen('state-sync')
+        first = branch('ledger.tsv')
+        role = machine('role')
+        self.assertTrue(role_push(role, '30\tapp\tbehavioral\n')['pushed'])
+        self.assertEqual(branch('ledger.tsv'), first)
+        self.assertEqual(branch('timings.tsv'), '30\tapp\tbehavioral\n')
+        # The master reruns retro: the run's rows change on the branch while the role works on.
+        self.env['XDG_STATE_HOME'] = str(t / 'state-master')
+        (master / 'ledger.tsv').write_text(
+            head + '1\tone\tv2\tverify\tx\n2\ttwo\tv2\tverify\ty\n'
+        )
+        self.run_kitchen('state-sync')
+        second = branch('ledger.tsv')
+        self.assertIn('v2', second)
+        pushed = role_push(role, '30\tapp\tbehavioral\n40\tapp\tbehavioral\n')
+        self.assertTrue(pushed['pushed'])
+        self.assertEqual(pushed['rows'], {'timings.tsv': 2})
+        self.assertEqual(branch('ledger.tsv'), second)
+        self.assertEqual(
+            branch('timings.tsv'), '30\tapp\tbehavioral\n40\tapp\tbehavioral\n'
+        )
+        self.assertFalse((role / 'ledger.tsv').exists())
+        self.assertEqual(
+            kitchen.state_sync_text(pushed),
+            f'state: origin kitchen-state merged (timings.tsv 2 rows); pushed {pushed["pushed"][:9]}',
+        )
+
     def test_each_bare_repository_gets_its_own_statedir_and_keeps_the_shared_history(
         self,
     ):

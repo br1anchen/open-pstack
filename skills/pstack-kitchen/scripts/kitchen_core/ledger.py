@@ -42,12 +42,17 @@ def state_ledger(store, abort=False):
     return state + '/ledger.tsv'
 
 
-def sync_state(store, push):
+def sync_state(store, push, files=None):
     """Merges the repo's ledger and timings with origin's state branch (kitchen.py state-sync), and returns the line that says how it went ('' for
-    a repo with no origin, which has nowhere to sync to). A failure leaves the files on this machine and never fails the command."""
+    a repo with no origin, which has nowhere to sync to). `files` names the state files to sync, both by default. A failure leaves the files on this
+    machine and never fails the command."""
     k = kpy.kitchen_py
     try:
-        r = k.state_sync(k.Invocation(read(store, 'git_root')), push=push)
+        r = k.state_sync(
+            k.Invocation(read(store, 'git_root')),
+            push=push,
+            files=files or k.STATE_FILES,
+        )
     except (k.KitchenError, subprocess.SubprocessError, OSError) as e:
         r = {'synced': False, 'why': str(e).strip().split(chr(10))[-1]}
     return '' if r.get('why') == 'no origin remote' else k.state_sync_text(r)
