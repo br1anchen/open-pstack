@@ -22,7 +22,8 @@ no reason, or a subprocess with no bound, is a finding too.>
 
 <One block per claim: the command or the drive, then its output verbatim or
 the relevant excerpt with the omitted line count. Screenshots and logs by
-path. A claim without a block here does not count; kitchen.sh rejects a
+path in the packet's `evidence:` directory (kitchen.sh copies what you keep
+under `.verifier/` there, because the scratch is removed). A claim without a block here does not count; kitchen.sh rejects a
 verdict with no command output.>
 
 ```

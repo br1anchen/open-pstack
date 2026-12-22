@@ -116,7 +116,9 @@ The detail behind step 6 of [master.md](master.md).
      measured), ...` for four profiles) and `--timeout MIN` overrides it. `verify` refuses (exit 5) before it records or
      starts anything when `[resources].min_free_gib` is set and this machine's free disk is under it and the verifier runs here
      (under Amp threads the verifier's own orb checks it, with the packet's first command); every packet records the free disk on its
-     `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. An Amp verifier whose roster
+     `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. A verdict's evidence (screenshots, logs) is under `verdicts/<stem>-evidence/` with an `index.tsv` that lists every file seen and why one was
+     skipped (over 4 MiB, a dotfile, a symlink, or over the 8 MiB total); it is kept before the scratch goes, so a cited screenshot outlives the
+     verification. An Amp verifier whose roster
      `--orb-size` is under the size the touched profiles need (`min_orb_size`) starts at that size, and `verify` prints an `orb:` line
      saying which profile asked and logs an `orb-size` event. When it passes
      with no verdict, a live verifier is asked once to write an `inconclusive`
