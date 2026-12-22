@@ -116,7 +116,9 @@ The detail behind step 6 of [master.md](master.md).
      measured), ...` for four profiles) and `--timeout MIN` overrides it. `verify` refuses (exit 5) before it records or
      starts anything when `[resources].min_free_gib` is set and this machine's free disk is under it and the verifier runs here
      (under Amp threads the verifier's own orb checks it, with the packet's first command); every packet records the free disk on its
-     `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. When it passes
+     `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. An Amp verifier whose roster
+     `--orb-size` is under the size the touched profiles need (`min_orb_size`) starts at that size, and `verify` prints an `orb:` line
+     saying which profile asked and logs an `orb-size` event. When it passes
      with no verdict, a live verifier is asked once to write an `inconclusive`
      one with what it proved, and given `KITCHEN_VERIFY_GRACE_S` (600 s) to do
      it; `verify` then returns exit 4 with the grace left, and

@@ -209,6 +209,9 @@ kind = "amp"
 args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
 ```
 
+- A verifier entry's `--orb-size` is a floor the profiles can raise: a profile's `min_orb_size` (`a1.medium` when its behavioral gates are
+  `heavy`) lifts an Amp verifier below it to the largest size the touched profiles need, and `verify` prints `orb: the verifier's --orb-size
+  a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large`. A size is raised, never lowered.
 - A connected Claude subscription serves `anthropic/*` models and a ChatGPT
   subscription serves `openai/*`; every other provider bills Amp credits.
   Order each chain Claude subscription, ChatGPT subscription, then an
