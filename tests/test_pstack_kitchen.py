@@ -293,7 +293,8 @@ class EvidenceKeepTests(unittest.TestCase):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        os.utime(path, (mtime or self.START + 10,) * 2)
+        stamp = mtime or self.START + 10
+        os.utime(path, (stamp, stamp))
         return path
 
     def rows(self):
