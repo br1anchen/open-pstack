@@ -587,7 +587,7 @@ class ClassifyTests(KitchenTests):
             v['escalated'],
             {
                 'kind': 'claude',
-                'args': ['--model', 'claude-opus-5-5'],
+                'args': ['--model', 'opus'],
                 'fallback': None,
                 'fallbacks': [],
                 'source': 'default',
@@ -2805,7 +2805,7 @@ class DoctorTests(KitchenTests):
         self.assertEqual(c['verifier fallback']['detail'], 'none')
         self.assertEqual(
             c['verifier escalated']['detail'],
-            'claude --model claude-opus-5-5 (source default); also used by verify --landing',
+            'claude --model opus (source default); also used by verify --landing',
         )
         roster = Path(self.tmp.name) / 'roster.toml'
         roster.write_text(
@@ -2825,16 +2825,16 @@ class DoctorTests(KitchenTests):
         )
         self.assertEqual(
             c['verifier escalated']['detail'],
-            'claude --model claude-sonnet-5-5 (source roster) (differs from the default claude --model claude-opus-5-5); also used by verify --landing',
+            'claude --model claude-sonnet-5-5 (source roster) (differs from the default claude --model opus); also used by verify --landing',
         )
         self.assertEqual(c['verifier escalated']['status'], 'ok')
         roster.write_text(
-            '[verifier.escalated]\nkind = "claude"\nargs = ["--model", "claude-opus-5-5"]\n'
+            '[verifier.escalated]\nkind = "claude"\nargs = ["--model", "opus"]\n'
         )
         c = self.checks()
         self.assertEqual(
             c['verifier escalated']['detail'],
-            'claude --model claude-opus-5-5 (source roster); also used by verify --landing',
+            'claude --model opus (source roster); also used by verify --landing',
         )
         roster.write_text(
             '[verifier.escalated]\nkind = "master"\n[verifier]\nkind = "devin"\n'
@@ -2844,7 +2844,7 @@ class DoctorTests(KitchenTests):
             c['verifier routine']['detail'], 'devin (model unspecified) (source roster)'
         )
         self.assertIn(
-            "the master's own kind (source roster) (differs from the default claude --model claude-opus-5-5)",
+            "the master's own kind (source roster) (differs from the default claude --model opus)",
             c['verifier escalated']['detail'],
         )
 
@@ -4463,7 +4463,7 @@ esac
         before = (self.store / 'pair.json').read_text()
         calls = (self.fake / 'calls.log').read_text()
         out = self.run_sh('failover', str(self.store), '--reason', 'limit', code=5)
-        self.assertIn('claude takes a Claude model id', out)
+        self.assertIn('claude takes a Claude alias or model id', out)
         self.assertEqual((self.store / 'pair.json').read_text(), before)
         after = (self.fake / 'calls.log').read_text()[len(calls) :]
         self.assertNotIn('agent stop', after)
@@ -4485,7 +4485,7 @@ esac
             'openai/x',
             code=5,
         )
-        self.assertIn('claude takes a Claude model id', out)
+        self.assertIn('claude takes a Claude alias or model id', out)
         self.assertEqual((self.store / 'pair.json').read_text(), before)
 
     def test_a_failover_changes_the_label_of_the_next_unit_only(self):
@@ -11223,7 +11223,7 @@ esac
         )
         before = (self.fake / 'calls.log').read_text()
         out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=5)
-        self.assertIn('claude takes a Claude model id', out)
+        self.assertIn('claude takes a Claude alias or model id', out)
         self.assertIn('openai/gpt-6-astra', out)
         calls = (self.fake / 'calls.log').read_text()[len(before) :]
         self.assertNotIn(f'pane close {pane}', calls)
@@ -11252,7 +11252,7 @@ esac
         )
         with self.assertRaises(BadModelId) as caught:
             model_of('claude', 'openai/x')
-        self.assertIn('claude takes a Claude model id', str(caught.exception))
+        self.assertIn('claude takes a Claude alias or model id', str(caught.exception))
 
     def test_verify_cancel_with_nothing_open_exits_5(self):
         self.assertIn(
@@ -12446,7 +12446,7 @@ esac
         self.assertEqual(
             self.packet_fields('landing-v1'),
             {
-                'verifier-agent': 'claude --model claude-opus-5-5',
+                'verifier-agent': 'claude --model opus',
                 'verifier-class': 'landing',
                 'verifier-outcome': 'clean',
             },
@@ -12692,14 +12692,14 @@ esac
         self.verify_landing()
         (start,) = self.verifier_starts()
         self.assertIn('--kind claude', start)
-        self.assertIn('--model claude-opus-5-5', start)
+        self.assertIn('--model opus', start)
 
     def test_the_master_sentinel_starts_the_masters_own_kind(self):
         self.set_roster('[verifier.escalated]\nkind = "master"\n')
         self.verify_landing()
         (start,) = self.verifier_starts()
         self.assertIn('--kind claude', start)
-        self.assertNotIn('claude-opus-5-5', start)
+        self.assertNotIn('--model opus', start)
 
     def test_a_rate_limited_verifier_retries_on_the_roster_fallback_once(self):
         self.set_roster(
@@ -13894,9 +13894,7 @@ esac
         )
         out = self.run_sh('verify', str(self.store), '--landing')
         self.assertIn('landing base: merge-base of remotes/origin/main and HEAD', out)
-        self.assertIn(
-            'verifier demo-verifier (claude --model claude-opus-5-5) in ', out
-        )
+        self.assertIn('verifier demo-verifier (claude --model opus) in ', out)
         self.assertIn('status: clean', out)
         packet = (self.store / 'verdicts/landing-v1-packet.md').read_text()
         self.assertIn('units: landing', packet)

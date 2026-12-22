@@ -244,7 +244,7 @@ def claude_model(value):
     if provider == 'anthropic' and model and '/' not in model:
         return model
     raise BadModelId(
-        f'claude takes a Claude model id such as claude-opus-5-5, not {value} '
+        f'claude takes a Claude alias or model id such as opus, not {value} '
         f'({value} is an Amp provider/model id; use kind = "amp" for it)'
     )
 

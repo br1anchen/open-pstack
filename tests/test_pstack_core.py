@@ -6701,6 +6701,11 @@ class CoreTests(unittest.TestCase):
                 ['--model', 'claude-opus-5-5'],
             ),
             'an alias': (['-m', 'opus'], ['-m', 'opus']),
+            'an alias behind anthropic': (
+                ['--model', 'anthropic/opus'],
+                ['--model', 'opus'],
+            ),
+            'a bare alias': (['--model', 'sonnet'], ['--model', 'sonnet']),
             'no --model': (
                 ['--permission-mode', 'auto'],
                 ['--permission-mode', 'auto'],
@@ -6723,7 +6728,7 @@ class CoreTests(unittest.TestCase):
             value = args[-1].removeprefix('--model=')
             self.assertEqual(
                 str(caught.exception),
-                f'claude takes a Claude model id such as claude-opus-5-5, not {value} '
+                f'claude takes a Claude alias or model id such as opus, not {value} '
                 f'({value} is an Amp provider/model id; use kind = "amp" for it)',
             )
 
@@ -6789,7 +6794,7 @@ class CoreTests(unittest.TestCase):
             events = log.read_text().splitlines() if log.exists() else []
         self.assertEqual(rc, 0)
         self.assertEqual([r.args for r in started], [('--model', 'claude-opus-5-5')])
-        self.assertIn('claude takes a Claude model id', err.getvalue())
+        self.assertIn('claude takes a Claude alias or model id', err.getvalue())
         self.assertEqual(sum('\tfailover\t' in e for e in events), 1)
 
     def test_a_claude_label_is_one_form_with_or_without_the_anthropic_prefix(self):
@@ -6817,7 +6822,7 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn('anthropic/', got['calls'])
         got = self.kitchen_world('cmid1', run('openai/gpt-6-astra'))
         self.assertNotEqual(got['rc'], 0)
-        self.assertIn('claude takes a Claude model id', got['stderr'])
+        self.assertIn('claude takes a Claude alias or model id', got['stderr'])
         self.assertIn('openai/gpt-6-astra', got['stderr'])
         self.assertNotIn('agent start', got['calls'])
         self.assertNotIn('pane split', got['calls'])
@@ -6840,7 +6845,7 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn('anthropic/', got['calls'])
         got = self.kitchen_world('cmid3', rotate('openai/gpt-6-astra'))
         self.assertNotEqual(got['rc'], 0)
-        self.assertIn('claude takes a Claude model id', got['stderr'])
+        self.assertIn('claude takes a Claude alias or model id', got['stderr'])
         self.assertNotIn('agent start', got['calls'])
         self.assertNotIn('pane split', got['calls'])
         self.assertNotIn('sessions/master-1-handoff.md', json.dumps(got['state']))
@@ -17446,11 +17451,11 @@ class CoreTests(unittest.TestCase):
             ),
             'a unit dispatched as escalated': (
                 4,
-                started + 'claude --model claude-opus-5-5) in p1 on',
+                started + 'claude --model opus) in p1 on',
             ),
             'a unit whose diff touches the contracts': (
                 4,
-                started + 'claude --model claude-opus-5-5) in p1 on',
+                started + 'claude --model opus) in p1 on',
             ),
             'a unit the docs profile verifies by gates': (
                 0,
@@ -18423,7 +18428,8 @@ class CoreTests(unittest.TestCase):
         )
         self.assertEqual(got['rc'], 0, got['stderr'])
         self.assertIn(
-            'claude failed preflight: claude takes a Claude model id', got['stderr']
+            'claude failed preflight: claude takes a Claude alias or model id',
+            got['stderr'],
         )
         self.assertIn('agent start s1 --kind claude --pane p1', got['calls'])
         pair = json.loads(got['files']['pair.json'])['sidekick']
@@ -18444,7 +18450,7 @@ class CoreTests(unittest.TestCase):
         got = self.script_run('failover-nopass', root / 'skills', 'pstack-pair', args)
         self.assertEqual(got['rc'], 5, got['stderr'])
         self.assertIn(
-            'no entry after devin passes its preflight (preflight: claude takes a Claude model id',
+            'no entry after devin passes its preflight (preflight: claude takes a Claude alias or model id',
             got['stderr'],
         )
         self.assertNotIn('agent start', got['calls'])

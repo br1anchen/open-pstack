@@ -2430,7 +2430,7 @@ class DefaultVerifier(TypedDict):
 
 DEFAULT_ESCALATED_VERIFIER: DefaultVerifier = {
     'kind': 'claude',
-    'args': ['--model', 'claude-opus-5-5'],
+    'args': ['--model', 'opus'],
     'fallback': None,
     'fallbacks': [],
     'source': 'default',
