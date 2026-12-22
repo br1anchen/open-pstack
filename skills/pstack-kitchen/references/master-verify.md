@@ -20,7 +20,10 @@ The detail behind step 6 of [master.md](master.md).
      closed verdict is clean, or when the call names every unit of the closed
      verdict with `--covers` (the fix verified with the units it fixes; it
      prints `--covers <units>: verifying the fix with the units it fixes
-     now`); otherwise it exits as `--wait` would (2) and starts nothing. A
+     now`), or when the closed verdict is inconclusive or invalid and the call
+     names every one of its units again, or is a `--landing` after a landing
+     (it prints `<units>: verifying again now`); otherwise, a reject among
+     them, it exits as `--wait` would (2) and starts nothing. A
      `verify --wait` still running when another call closed
      its verification waits for that close (`KITCHEN_VERIFY_CLOSE_WAIT_S`, 120
      s; past it, exit 5 with `another call has held the close of <verdict>`;

@@ -473,7 +473,7 @@ def verify(ctx, args):
         raise Die('name at least one unit NNN, or --landing')
     if o.landing and o.units:
         raise Die('--landing verifies the whole stack; name no units')
-    close_unread(ctx, store, o.covered)
+    close_unread(ctx, store, o.covered, ['landing'] if o.landing else o.units)
     if read(store, 'verifying.verdict'):
         packet = read(store, 'verifying.packet')
         if vs.start_failed(packet):
@@ -587,9 +587,12 @@ def close_wait(ctx, store, say):
         return WaiterOutcome(rc, waiter.status)
 
 
-def close_unread(ctx, store, covers=()):
+def close_unread(ctx, store, covers=(), named=()):
     """A verdict written but never read closes the verification it belonged to; the new one starts after it. A verdict that is not clean stops
-    the call there, unless the call names every one of its units with --covers: that is the fix verified with the units it fixes."""
+    the call there, unless the call names every one of its units with --covers: that is the fix verified with the units it fixes; or the verdict
+    is inconclusive or invalid and the call names every one of its units (as units or --covers), or is a landing after a landing: that is the
+    master verifying again.
+    named is the call's units, or ['landing'] for --landing."""
     open_verdict = read(store, 'verifying.verdict')
     if not (
         open_verdict
@@ -614,12 +617,26 @@ def close_unread(ctx, store, covers=()):
             warn(f'closing the unread verdict {open_verdict} failed:\n{closed}\n')
             raise ToolFailed(closed_rc if closed_rc > 0 else 5)
     out(f'closed: {open_verdict} ({closed_status})\n{closed}\n')
-    # A verdict that is not clean is the master's to act on before another verification starts; a call that covers all its units has acted.
+    # A verdict that is not clean is the master's to act on before another verification starts; a call that covers all its units has acted,
+    # and so has one that names again every unit of an inconclusive or invalid one. A reject is read first.
     fixed = closed_units and all(u.isdigit() and u in covers for u in closed_units)
+    kind = (
+        Waiter.verdict_status(open_verdict)[1]
+        if closed_status == CLOSED_BY_ANOTHER_CALL
+        else closed_status.split(' ')[0]
+    )
+    again = (
+        closed_rc == 2
+        and kind in ('inconclusive', 'invalid')
+        and closed_units
+        and all(u in (*named, *covers) for u in closed_units)
+    )
     if closed_rc != 0 and fixed:
         out(
             f'--covers {" ".join(closed_units)}: verifying the fix with the units it fixes now\n'
         )
+    elif closed_rc != 0 and again:
+        out(f'{" ".join(closed_units)}: verifying again now\n')
     elif closed_rc != 0:
         wake(ctx, store, closed_brief, f'verify:{closed_status.split(" ")[0]}')
         raise ToolFailed(closed_rc)

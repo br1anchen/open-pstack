@@ -10182,6 +10182,31 @@ esac
         self.assertIn('verifying: units 001 002 by claude', out)
         self.assertEqual(self.state()['verifying']['units'], '001 002')
 
+    def test_an_unread_inconclusive_closed_by_a_verify_of_its_units_starts_the_new_verification(
+        self,
+    ):
+        open_ = self.open_slow_verification()
+        self.written_verdict(open_, 'inconclusive')
+        out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+        self.assertIn(f'closed: {open_["verdict"]} (inconclusive)', out)
+        self.assertIn('001: verifying again now', out)
+        self.assertIn('verifying: units 001 by ', out)
+        again = self.state()['verifying']
+        self.assertNotEqual(again['verdict'], open_['verdict'])
+        # A landing after an unread inconclusive landing goes on the same way.
+        self.written_verdict(again, 'clean')
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        self.run_sh('verify', str(self.store), '--landing', '--every', '0', code=4)
+        landing = self.state()['verifying']
+        self.written_verdict(landing, 'inconclusive', units='landing')
+        out = self.run_sh(
+            'verify', str(self.store), '--landing', '--every', '0', code=4
+        )
+        self.assertIn(f'closed: {landing["verdict"]} (inconclusive)', out)
+        self.assertIn('landing: verifying again now', out)
+        self.assertTrue(self.state()['verifying']['verdict'].endswith('/landing-v2.md'))
+
     def test_an_unread_sampled_clean_closed_by_the_next_verify_prints_the_audit_line(
         self,
     ):
@@ -10309,8 +10334,8 @@ esac
     def test_verdict_ledger_records_a_verdict_the_next_verify_reads(
         self,
     ):
-        # A closed reject or inconclusive verdict ends the verify; a closed clean one goes on to start the next verification.
-        for status, code in (('reject', 2), ('clean', 4), ('inconclusive', 2)):
+        # A closed reject ends the verify; a closed clean or inconclusive one of the same unit goes on to start the next verification.
+        for status, code in (('reject', 2), ('clean', 4), ('inconclusive', 4)):
             with self.subTest(status):
                 shutil.rmtree(self.store, ignore_errors=True)
                 self.setUp()
@@ -10371,7 +10396,7 @@ esac
     def test_verdict_ledger_records_a_malformed_verdict_invalid(self):
         open_ = self.open_slow_verification()
         Path(open_['verdict']).write_text('status: Rejected\nunits: 001\n')
-        self.run_sh('verify', str(self.store), '001', '--every', '0', code=2)
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
         self.assertEqual(self.ledger_rows(), [('001', 'invalid')])
 
     def test_verdict_ledger_keeps_only_the_winners_row_when_a_wait_loses_the_close(
