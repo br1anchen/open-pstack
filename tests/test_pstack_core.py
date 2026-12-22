@@ -14798,24 +14798,31 @@ class CoreTests(unittest.TestCase):
         out = self.kitchen_cases('init', cases, expect)
         orders = lambda name: out[name]['files'].get('standing-orders.md', '')
         self.assertIn(
-            '16. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: pstack-review, ce-review (kitchen.toml review.self).',
+            '\n17. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: pstack-review, ce-review (kitchen.toml review.self).',
             orders('a kitchen with review.self and a landing mode'),
         )
         self.assertIn(
-            '17. Landing goes as far as `pr` (kitchen.toml landing.mode) and never merges.',
+            '\n18. Landing goes as far as `pr` (kitchen.toml landing.mode) and never merges.',
             orders('a kitchen with review.self and a landing mode'),
         )
+        # The appended orders continue the template's numbering, so no number is used twice.
+        numbers = re.findall(
+            r'(?m)^(\d+)\. ', orders('a kitchen with review.self and a landing mode')
+        )
+        self.assertEqual(len(numbers), len(set(numbers)), numbers)
         self.assertIn(
             '17. Landing goes as far as `commit` (kitchen.toml landing.mode)',
             orders('a re-init under a repo kitchen'),
         )
-        self.assertNotIn('16. Before', orders('a re-init under a repo kitchen'))
+        self.assertNotIn(
+            'Before reporting done', orders('a re-init under a repo kitchen')
+        )
         self.assertEqual(orders('orders that hold both lines already').count('kept'), 2)
         self.assertNotIn(
             'Landing goes as far as', orders('orders that hold both lines already')
         )
         self.assertEqual(orders('orders that hold one line').count('landing.mode'), 1)
-        self.assertIn('16. Before', orders('orders that hold one line'))
+        self.assertIn('\n18. Before', orders('orders that hold one line'))
         self.assertIn(
             'worktree: prepared with [scratch].setup (setup: ok (2 commands',
             out['a linked worktree with a setup']['stdout'],
