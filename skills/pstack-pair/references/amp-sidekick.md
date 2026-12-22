@@ -45,4 +45,5 @@ Read [Amp threads](../../pstack-kitchen/SKILL.md#amp-threads) in the kitchen
 skill; the pair and the trio work the same way (`pair.sh spawn --kind amp --
 --model anthropic/sonnet`). The trio's diversity check tells Amp
 roles apart by model: master, sidekick and consultant need two distinct
-models among them.
+models among them. It compares names, so give every role of a trio the same
+spelling of a model.

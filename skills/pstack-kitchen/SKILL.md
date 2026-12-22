@@ -74,6 +74,9 @@ which skills build a run's commands came from. Every command runs in Python, in 
    ```
 
    An alias (`opus`, `sonnet`, `fable`) means the latest version of that family.
+   On Amp, pstack starts the newest version Amp lists for `anthropic/<family>`,
+   looked up at each start. A full id is a pin and stays. If the list cannot be
+   read, Amp resolves the name itself, which can be an older version.
    The store records the version that ran: the model of the sidekick's last turn
    before the dispatch, from Claude's transcript or Amp's thread export, else the
    configured name. A mode, or a model set by `--features model:`, keeps its
