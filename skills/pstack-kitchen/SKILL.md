@@ -59,19 +59,21 @@ which skills build a run's commands came from. Every command runs in Python, in 
    kind = "codex"
    [consultant.fallback] # optional: started when the consultant's preflight or start fails
    kind = "claude"
-   args = ["--model", "claude-fable-5-1"]
+   args = ["--model", "fable"]
    [verifier]            # routine units; default: the run's current sidekick
    kind = "pi"
    args = ["--model", "devin/swe-2", "--thinking", "high"]
    [verifier.fallback]   # a verifier stopped by its provider retries once here
    kind = "claude"
-   args = ["--model", "claude-sonnet-5-5"]
+   args = ["--model", "sonnet"]
    [verifier.escalated]  # escalated units and --landing; default: claude opus
    kind = "claude"
-   args = ["--model", "claude-opus-5-5"]
+   args = ["--model", "opus"]
    [machine]
    gate_slots = 1   # gates running at once across every kitchen on this host
    ```
+
+   An alias (`opus`, `sonnet`, `fable`) means the latest version of that family.
 
    Gates waiting for a slot take it in arrival order, whichever kitchen
    they come from; a step still waiting prints its place (`gates: queued 2
@@ -85,7 +87,7 @@ which skills build a run's commands came from. Every command runs in Python, in 
    Without `[verifier]`, a routine unit is verified by the sidekick now
    implementing the run (its kind and arguments from `pair.json`, so after a
    failover it is the fallback), and an escalated unit or `verify --landing`
-   by `claude --model claude-opus-5-5` with no fallback. `kind = "master"`
+   by `claude --model opus` with no fallback. `kind = "master"`
    in either entry means the master's own kind.
 
    Verifiers and consults work in scratch worktrees under
@@ -108,10 +110,10 @@ To use Muse Code, set `kind = "muse"` in any roster entry with Muse-native
 [the Muse adapter](../pstack-pair/references/muse-sidekick.md).
 
 To use Amp, set `kind = "amp"` in any roster entry with Amp-native `args`
-(for example `["--model", "anthropic/claude-opus-5-5"]`); read
+(for example `["--model", "anthropic/opus"]`); read
 [the Amp adapter](../pstack-pair/references/amp-sidekick.md). The
 `provider/model` form is for `kind = "amp"` only: a `kind = "claude"` entry
-takes a bare id (`["--model", "claude-opus-5-5"]`); the kitchen strips an
+takes an alias or a bare id (`["--model", "opus"]`); the kitchen strips an
 `anthropic/` prefix and refuses any other provider.
 
 To use Prime Agent, set `kind = "prime-agent"` in `[sidekick]`,
@@ -160,7 +162,7 @@ Amp's Task subagents run the master's model and take no override:
 # ChatGPT subscription model, then a model billed in Amp credits.
 [master]
 kind = "amp"
-args = ["--model", "anthropic/claude-opus-5-5"]
+args = ["--model", "anthropic/opus"]
 [[master.fallback]]
 kind = "amp"
 args = ["--model", "openai/gpt-6-astra"]
@@ -170,7 +172,7 @@ args = ["--model", "google-vertex/gemini-4-carbon"]
 
 [sidekick]
 kind = "amp"
-args = ["--model", "anthropic/claude-sonnet-5-5"]
+args = ["--model", "anthropic/sonnet"]
 [[sidekick.fallback]]
 kind = "amp"
 args = ["--model", "openai/gpt-6.1-sol"]
@@ -183,14 +185,14 @@ kind = "amp"
 args = ["--model", "openai/gpt-6-astra", "--effort", "high"]
 [[consultant.fallback]]
 kind = "amp"
-args = ["--model", "anthropic/claude-fable-5-2"]
+args = ["--model", "anthropic/fable"]
 [[consultant.fallback]]
 kind = "amp"
 args = ["--model", "google-vertex/gemini-4-carbon"]
 
 [verifier]
 kind = "amp"
-args = ["--model", "anthropic/claude-sonnet-5-5", "--orb-size", "a1.small"]
+args = ["--model", "anthropic/sonnet", "--orb-size", "a1.small"]
 [[verifier.fallback]]
 kind = "amp"
 args = ["--model", "openai/gpt-6.1-sol", "--orb-size", "a1.small"]
@@ -200,7 +202,7 @@ args = ["--model", "google-vertex/gemini-4-hydrogen", "--orb-size", "a1.small"]
 
 [verifier.escalated]
 kind = "amp"
-args = ["--model", "anthropic/claude-opus-5-5", "--orb-size", "a1.large"]
+args = ["--model", "anthropic/opus", "--orb-size", "a1.large"]
 [[verifier.escalated.fallback]]
 kind = "amp"
 args = ["--model", "openai/gpt-6-astra", "--orb-size", "a1.large"]
@@ -238,7 +240,7 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   args = ["--model", "zhipuai/glm-5.3"]
   [[sidekick.alternate]]
   kind = "amp"
-  args = ["--model", "anthropic/claude-sonnet-5-5"]
+  args = ["--model", "anthropic/sonnet"]
   ```
 
   `init` picks the entry the fewest runs on this host recorded (ties break by

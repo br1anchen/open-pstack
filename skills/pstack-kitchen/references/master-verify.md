@@ -163,7 +163,7 @@ The detail behind step 6 of [master.md](master.md).
      workloads, not as model accuracy. `kitchen.py doctor` prints the resolved
      routine, fallback and escalated verifier and where each came from; the
      escalated line adds `(differs from the default claude --model
-     claude-opus-5-5)` when the roster names another one.
+     opus)` when the roster names another one.
      It also warns on `scratch setup` when the latest `[scratch].setup` run in
      the host timings failed (`the latest setup run failed at <time>: <commands>`);
      a later passing run clears the warning.

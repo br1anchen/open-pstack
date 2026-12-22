@@ -5,7 +5,8 @@ The Amp CLI (`amp`) runs as a Herdr `amp` kind: Herdr starts it with
 from the screen. Under Rex, pstack goes by the state Amp reports to its block,
 or by its screen when it reports none. Any role can use it: set `kind = "amp"` in a roster entry, or pass
 `--kind amp` to `pair.sh spawn`, with Amp-native arguments such as
-`--model anthropic/claude-opus-5-5 --effort high` (or `--mode <mode>`).
+`--model anthropic/opus --effort high` (or `--mode <mode>`); see
+[what a model alias means](../../pstack-kitchen/SKILL.md#preconditions).
 `amp login` signs in; each role session is an Amp thread in that account.
 
 What pstack does for it:
@@ -42,6 +43,6 @@ Amp thread of its own on the model its arguments name, each in its own orb,
 with the store and commits carried in a bundle attached to every prompt.
 Read [Amp threads](../../pstack-kitchen/SKILL.md#amp-threads) in the kitchen
 skill; the pair and the trio work the same way (`pair.sh spawn --kind amp --
---model anthropic/claude-sonnet-5-5`). The trio's diversity check tells Amp
+--model anthropic/sonnet`). The trio's diversity check tells Amp
 roles apart by model: master, sidekick and consultant need two distinct
 models among them.

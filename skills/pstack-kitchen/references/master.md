@@ -312,8 +312,8 @@ place of the history:
   print the rotation commands and log one `rotate-due` event per
   generation; `verify` and a sidekick's `finish` print the same line.
   Write the handoff and run `rotate-master` at once. Under Amp threads pass
-  `--model anthropic/claude-opus-5-5` (the subscription-first roster); under
-  Herdr and Rex pass a Claude model id (`--model claude-opus-5-5`) or none,
+  `--model anthropic/opus` (the subscription-first roster); under
+  Herdr and Rex pass a Claude alias or model id (`--model opus`) or none,
   which keeps this session's own model. The gate clears when the next master runs `take-master`.
   `KITCHEN_MASTER_CONTEXT_GATE=warn` turns the refusal into the printed line,
   for a master that must finish one more step.
