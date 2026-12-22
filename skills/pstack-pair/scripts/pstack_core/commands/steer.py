@@ -13,7 +13,12 @@ from ..panes import agent_status, require_mux
 from ..prime import prime_steer
 from ..replies import file_mtime, sent_epoch
 from ..review import has_placeholder
-from ..send import prompt_sidekick, prune_pending, record_dispatch
+from ..send import (
+    prompt_sidekick,
+    prune_pending,
+    record_dispatch,
+    record_sidekick_thread,
+)
 from ..store import (
     event,
     field,
@@ -265,6 +270,7 @@ def resume_unit(store, name, steer_path, timeout, ctx):
     prune_pending(store)
     record_dispatch(store, brief)
     prompt_sidekick(name, f'{ctx.skill} BRIEF {brief} resume after STEER {steer_path}')
+    record_sidekick_thread(store, mux.get().role_thread(name))
     print(f'resumed unit {seq}: sent {brief} again after {steer_path}')
     return print_outcome(wait_for(ctx, store, timeout=timeout, name=name))
 

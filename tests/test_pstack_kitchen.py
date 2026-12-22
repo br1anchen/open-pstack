@@ -19714,6 +19714,33 @@ class AmpKitchenTests(KitchenScriptTests):
             costs,
         )
 
+    def test_a_resume_moves_the_sidekick_thread_to_the_newest_label(self):
+        sidekick = amp_thread(1)
+        pair = self.state()
+        pair['sidekick']['start_args'] = ['--model', 'anthropic/opus']
+        (self.store / 'pair.json').write_text(json.dumps(pair))
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.assertEqual(
+            self.state()['sidekick_threads'], {'amp anthropic/opus': [sidekick]}
+        )
+        (self.fake / 'amp-model').mkdir()
+        (self.fake / 'amp-model' / sidekick).write_text('claude-opus-5-6')
+        (self.store / 'reports' / b.name).write_text('# Report\n\nstatus: partial\n')
+        steer = self.store / 'steers/001-util-s1.md'
+        steer.parent.mkdir(exist_ok=True)
+        steer.write_text(
+            '# Steer 001-s1: util\n\nbrief: x\nsupersedes: none\nkind: scope\nscope effect: none\n\n## Direction\n\nDo it.\n'
+        )
+        out = self.run_sh('steer', str(self.store), str(steer), code=4)
+        self.assertIn('resumed unit 001', out)
+        state = self.state()
+        self.assertEqual(state['dispatch']['sidekick'], 'amp anthropic/claude-opus-5-6')
+        self.assertEqual(
+            state['sidekick_threads'],
+            {'amp anthropic/claude-opus-5-6': [sidekick]},
+        )
+
     def test_retro_prints_the_sidekick_model_table_and_each_models_thread_cost(self):
         write_sidekick_store(self.store, *two_model_run())
         pair = self.state()
@@ -20740,28 +20767,28 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('previous', self.state()['master'])
         self.assertEqual(len(self.failover_events(self.store)), 2)
 
-    def amp_lists(self, *versions):
+    def amp_lists(self, *versions, sonnet=()):
         models = [
-            {'provider': 'anthropic', 'name': f'claude-opus-{v}'} for v in versions
+            {'provider': 'anthropic', 'name': f'claude-{family}-{v}'}
+            for family, listed in (('opus', versions), ('sonnet', sonnet))
+            for v in listed
         ]
         (self.fake / 'amp-options').write_text(json.dumps({'models': models}))
 
     def test_an_amp_role_starts_on_the_newest_model_and_keeps_the_family_it_named(
         self,
     ):
-        self.amp_lists('5', '5-5', '5-6')
+        self.amp_lists('5', '5-5', '5-6', sonnet=('5-5', '5-6'))
+        roster = Path(self.tmp.name) / 'family-roster.toml'
+        roster.write_text(
+            '[sidekick]\nkind = "amp"\nargs = ["--model", "anthropic/opus"]\n'
+            '[[sidekick.fallback]]\nkind = "amp"\n'
+            'args = ["--model", "anthropic/sonnet"]\n'
+        )
+        self.env['PSTACK_KITCHEN_ROSTER'] = str(roster)
         self.run_sh('init', 'fresh')
         store = self.store.parent / 'fresh'
-        self.run_sh(
-            'spawn',
-            str(store),
-            '--kind',
-            'amp',
-            '--',
-            '--model',
-            'anthropic/opus',
-            code=4,
-        )
+        self.run_sh('spawn', str(store), code=4)
         self.assertEqual(
             self.models_started('fresh-sidekick'), ['anthropic/claude-opus-5-6']
         )
@@ -20775,7 +20802,7 @@ class AmpKitchenTests(KitchenScriptTests):
             ['--model', 'anthropic/opus'],
         )
         # A version listed since the last start is picked up by the rotation's fresh thread.
-        self.amp_lists('5-6', '5-7')
+        self.amp_lists('5-6', '5-7', sonnet=('5-5', '5-6'))
         self.ready_path(store).write_text('status: done\n')
         pair = json.loads((store / 'pair.json').read_text())
         pair['sidekick']['rotation_required'] = True
@@ -20784,6 +20811,21 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertEqual(
             self.models_started('fresh-sidekick'),
             ['anthropic/claude-opus-5-6', 'anthropic/claude-opus-5-7'],
+        )
+        self.ready_path(store).write_text('status: done\n')
+        self.run_sh('failover', str(store), '--reason', 'limit', code=4)
+        self.assertEqual(
+            self.models_started('fresh-sidekick')[-1], 'anthropic/claude-sonnet-5-6'
+        )
+        sidekick = json.loads((store / 'pair.json').read_text())['sidekick']
+        self.assertEqual(sidekick['start_args'], ['--model', 'anthropic/sonnet'])
+        self.assertEqual(
+            sidekick['fallback'],
+            {'kind': 'amp', 'args': ['--model', 'anthropic/sonnet']},
+        )
+        self.assertEqual(
+            self.failover_events(store),
+            ['amp anthropic/opus:amp anthropic/sonnet'],
         )
 
     def test_a_verifier_starts_on_the_newest_model(self):

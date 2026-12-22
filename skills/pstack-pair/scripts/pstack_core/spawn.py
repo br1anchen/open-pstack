@@ -246,7 +246,7 @@ def start_agent(store, role, name, request, args, cwd):
     return pane, prime_start_failed, session
 
 
-def record_started(store, role, kind, pane, args, permission, master_mode, session=''):
+def record_started(store, role, kind, pane, args, permission, master_mode, session):
     """The role's entry in pair.json once its agent started: pane, kind, start arguments, the next generation, and the permission both agents run with."""
     now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 

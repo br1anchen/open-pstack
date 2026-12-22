@@ -86,8 +86,7 @@ def ran_label(kind, args, session=None, thread=''):
         if model and '/' not in model:
             return configured
     if not model:
-        takes_any = kind == 'claude' and not parsed.last('--mode')
-        return f'{kind} {reported}' if takes_any else configured
+        return f'{kind} {reported}' if kind == 'claude' else configured
     provider, slash, bare = model.rpartition('/')
     bare = re.sub(r'\[[^\]]*\]$', '', bare)
     if re.fullmatch(rf'{re.escape(bare)}(-\d{{8}})?', reported):
