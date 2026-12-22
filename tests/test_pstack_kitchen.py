@@ -203,9 +203,17 @@ class KitchenTests(unittest.TestCase):
 
 
 class OrbFloorTests(unittest.TestCase):
-    """orb_floor raises an Amp verifier's --orb-size to what the touched profiles need, and changes nothing else."""
+    """orb_floor raises the --orb-size an Amp-threads verifier names to what the touched profiles need, and changes nothing else."""
 
     WEB = {'size': 'a1.large', 'profiles': ['web']}
+
+    def floor(self, kind, args, need, remote=True):
+        with mock.patch.object(
+            launch_mod.mux,
+            'get',
+            return_value=types.SimpleNamespace(remote_roles=remote),
+        ):
+            return launch_mod.orb_floor(kind, args, need)
 
     def test_a_smaller_orb_size_is_raised_in_either_form_and_says_why(self):
         for args, raised, have in (
@@ -221,42 +229,47 @@ class OrbFloorTests(unittest.TestCase):
             ),
         ):
             with self.subTest(args=args):
-                got, line = launch_mod.orb_floor('amp', args, self.WEB)
+                got, line = self.floor('amp', args, self.WEB)
                 self.assertEqual(got, raised)
                 self.assertEqual(
                     line,
                     f"orb: the verifier's --orb-size {have} is under a1.large, which profile web needs (min_orb_size); it starts at a1.large",
                 )
 
-    def test_no_orb_size_gets_the_needed_one_appended_and_several_profiles_are_named(
+    def test_an_entry_naming_no_orb_size_is_warned_and_never_given_one_and_several_profiles_are_named(
         self,
     ):
-        got, line = launch_mod.orb_floor('amp', ['--model', 'a/one'], self.WEB)
-        self.assertEqual(got, ['--model', 'a/one', '--orb-size', 'a1.large'])
+        args = ['--model', 'a/one']
+        got, line = self.floor('amp', args, self.WEB)
+        self.assertEqual(got, args)
         self.assertEqual(
             line,
-            'orb: the verifier names no --orb-size; profile web needs a1.large, so it starts at a1.large',
+            "orb: the verifier names no --orb-size, so it starts at the project's default size; profile web needs a1.large: name --orb-size in the roster's verifier entries",
         )
         need = {'size': 'a1.medium', 'profiles': ['cargo', 'web']}
-        _, line = launch_mod.orb_floor('amp', ['--orb-size', 'a1.small'], need)
+        _, line = self.floor('amp', ['--orb-size', 'a1.small'], need)
         self.assertEqual(
             line,
             "orb: the verifier's --orb-size a1.small is under a1.medium, which profiles cargo, web need (min_orb_size); it starts at a1.medium",
         )
+        _, line = self.floor('amp', args, need)
+        self.assertIn('profiles cargo, web need a1.medium:', line)
 
-    def test_an_orb_size_at_or_above_the_need_an_unknown_one_another_kind_or_no_need_change_nothing(
+    def test_an_orb_size_at_or_above_the_need_an_unknown_one_another_kind_no_need_or_no_orb_change_nothing(
         self,
     ):
-        for kind, args, need in (
-            ('amp', ['--orb-size', 'a1.large'], self.WEB),
-            ('amp', ['--orb-size=a1.3xlarge'], self.WEB),
-            ('amp', ['--orb-size', 'a1.bigger'], self.WEB),
-            ('claude', ['--model', 'm', '--orb-size', 'a1.small'], self.WEB),
-            ('claude', ['--model', 'm'], self.WEB),
-            ('amp', ['--orb-size', 'a1.small'], None),
+        for kind, args, need, remote in (
+            ('amp', ['--orb-size', 'a1.large'], self.WEB, True),
+            ('amp', ['--orb-size=a1.3xlarge'], self.WEB, True),
+            ('amp', ['--orb-size', 'a1.bigger'], self.WEB, True),
+            ('claude', ['--model', 'm', '--orb-size', 'a1.small'], self.WEB, True),
+            ('claude', ['--model', 'm'], self.WEB, True),
+            ('amp', ['--orb-size', 'a1.small'], None, True),
+            ('amp', ['--orb-size', 'a1.small'], self.WEB, False),
+            ('amp', ['--model', 'a/one'], self.WEB, False),
         ):
-            with self.subTest(kind=kind, args=args, need=need):
-                self.assertEqual(launch_mod.orb_floor(kind, args, need), (args, ''))
+            with self.subTest(kind=kind, args=args, need=need, remote=remote):
+                self.assertEqual(self.floor(kind, args, need, remote), (args, ''))
 
 
 class EvidenceKeepTests(unittest.TestCase):
@@ -21306,6 +21319,25 @@ class AmpKitchenTests(KitchenScriptTests):
             (self.store / 'events.tsv').read_text(),
         )
         self.assertIn('a1.small->a1.large', (self.store / 'events.tsv').read_text())
+
+    def test_an_amp_verifier_entry_naming_no_orb_size_is_warned_and_started_unchanged_with_no_event(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.large"'
+            )
+        )
+        self.commit('app needs a large orb')
+        self.orb_roster('')
+        out = self.verify_started('001')
+        self.assertIn(
+            "orb: the verifier names no --orb-size, so it starts at the project's default size; profile app needs a1.large: name --orb-size in the roster's verifier entries\n",
+            out,
+        )
+        self.assertNotIn('--orb-size', self.verifier_start_line())
+        self.assertNotIn('orb-size', (self.store / 'events.tsv').read_text())
 
     def test_an_amp_verifier_already_at_the_needed_orb_size_is_left_alone_in_silence(
         self,

@@ -382,13 +382,14 @@ def refuse_under_disk_floor(c):
 
 def chosen_verifier(store, root, c, brief, o):
     """(entry, kind, arguments) of the verifier (choose_verifier), its Amp `--orb-size` raised to what the touched profiles need (orb_floor), the
-    reason printed and logged. A provider-stop retry calls `verify` again and so comes through here too: the roster's fallback entries get the same
+    reason printed and, when the arguments changed, logged. A provider-stop retry calls `verify` again and so comes through here too: the roster's fallback entries get the same
     floor."""
     entry, kind, args_list = choose_verifier(store, root, c.cls, o)
     raised, line = orb_floor(kind, args_list, c.data.get('min_orb_size'))
     if line:
         out(f'{line}\n')
-        change = f'{orb_size_of(args_list) or "none"}->{orb_size_of(raised)}'
+    if raised != args_list:
+        change = f'{orb_size_of(args_list)}->{orb_size_of(raised)}'
         event(store, 'master', 'orb-size', brief, change)
     return entry, kind, raised
 

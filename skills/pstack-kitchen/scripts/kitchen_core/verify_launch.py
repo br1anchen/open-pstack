@@ -264,9 +264,11 @@ def orb_size_of(args):
 
 def orb_floor(kind, args_list, need):
     """(arguments, line) of an Amp verifier whose `--orb-size` is under the size the touched profiles need (`need` is classify's `min_orb_size`:
-    {'size', 'profiles'}): the arguments with that size raised to the need, or appended when they name none, and the line that says why. Never
-    lowers a size. Any other kind, no need, a size at or above the need, or one this build does not know, comes back unchanged with no line."""
-    if kind != 'amp' or not need:
+    {'size', 'profiles'}): the arguments with the size they name raised to the need, and the line that says why. Only an Amp-threads verifier has an
+    orb; under a pane `amp` CLI the arguments never change. Never lowers a size and never adds one: an entry that names none starts at the Amp
+    project's default, which the kitchen cannot read and which may be larger than the need, so it gets a warning line and its arguments back. Any
+    other kind, no need, a size at or above the need, or one this build does not know, comes back unchanged with no line."""
+    if kind != 'amp' or not need or not mux.get().remote_roles:
         return args_list, ''
     sizes = kpy.kitchen_py.ORB_SIZES
     wanted, have = need['size'], orb_size_of(args_list)
@@ -276,8 +278,11 @@ def orb_floor(kind, args_list, need):
     who = f'profile{"s" if len(names) > 1 else ""} {", ".join(names)}'
     needs = 'need' if len(names) > 1 else 'needs'
     if not have:
-        line = f'orb: the verifier names no --orb-size; {who} {needs} {wanted}, so it starts at {wanted}'
-        return [*args_list, '--orb-size', wanted], line
+        line = (
+            f"orb: the verifier names no --orb-size, so it starts at the project's default size; {who} {needs} {wanted}: "
+            "name --orb-size in the roster's verifier entries"
+        )
+        return args_list, line
     line = f"orb: the verifier's --orb-size {have} is under {wanted}, which {who} {needs} (min_orb_size); it starts at {wanted}"
     raised = []
     for i, word in enumerate(args_list):
