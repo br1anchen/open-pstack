@@ -54,6 +54,15 @@ def pending_line(role, file, sent):
     return f'pending sync: {role} sent {file} at {sent}; run pair.sh sync from that message\n'
 
 
+def pull_sent(store, role):
+    """The lines for the verdicts and advice the role sent the master that this store took from the role's thread (mux pull_sent) while the
+    messages that carry them wait behind the master's turn; '' when it took none."""
+    return ''.join(
+        f'pulled: {rel} from the {role} thread; the message that carries it still arrives after this turn, and its sync keeps the same file\n'
+        for rel in mux.get().pull_sent(store, field(store, role, 'name'))
+    )
+
+
 def status_now(name):
     """The agent's status as the multiplexer reports it, '' when it has none."""
     agent = mux.get().agent(name)

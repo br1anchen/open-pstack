@@ -67,11 +67,13 @@ def quoted_header(file):
 
 def send_to_master(ctx, store, word, file, master, status):
     """A backend whose roles keep copies of the store sends every file as a message to the master's thread, where it queues behind a turn: a
-    file only left in the sender's copy never reaches the master."""
+    file only left in the sender's copy never reaches the master. A verdict or advice is also printed as one last line (file_line), from which
+    the master takes it before the message arrives."""
     text = f'{ctx.skill} {word} {file}\n{quoted_header(file)}'
     reply = mux.get().prompt(master, text, stdout=DEVNULL, stderr=None)
     if reply.code:
         return reply.code
+    line = mux.get().file_line(store, file)
     if mux.get().skipped:
         print(
             f'not sent again: {file} is still pending for master {master}; it reads it when its turn ends'
@@ -80,6 +82,9 @@ def send_to_master(ctx, store, word, file, master, status):
         print(
             f'sent {word} {file} to master {master} (was {status}); it reads it when its turn ends'
         )
+    # Last, so a `| tail` keeps it: the master's verify --wait or discuss takes the file from here while this message waits behind its turn.
+    if line:
+        print(line)
     return 0
 
 

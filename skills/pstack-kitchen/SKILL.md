@@ -331,6 +331,13 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   looks in the master's thread for that role's message; one found prints
   `pending sync: <role> sent <file> at <time>; run pair.sh sync from that
   message` and nothing is rewritten.
+- A verdict or advice need not wait for that turn to end. With the local
+  store, `notify` prints it last as one `pstack-file: <path> <digest> <data>`
+  line (the file gzipped in base64, up to 64 KiB), which a `| tail` keeps.
+  `verify --wait`, `discuss` and `advice` read the role thread's export for
+  that line, take a file the store lacks when its digest matches, and print
+  `pulled: <path> from the <role> thread`; the message's sync later keeps the
+  same file. A report still waits for its message, which carries its commits.
 - A role thread the store no longer uses is archived by the master, as soon as
   that is safe, and each archive is logged (`decisions.tsv` phase `archive`, an
   `archive` event) with its thread id: a replaced sidekick or consultant once

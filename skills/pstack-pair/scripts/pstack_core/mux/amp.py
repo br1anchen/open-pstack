@@ -5,11 +5,13 @@ continues it (`amp threads continue -ox`). Each orb has its own checkout and its
 `PSTACK_MUX=amp pair.sh sync <attachment>`. Nothing waits in this process: a role's reply is a prompt to the master's thread, carrying the
 role's bundle the same way, and the master acts on it in its next turn."""
 
+import base64
 import calendar
 import contextlib
 import fcntl
 import functools
 import glob
+import gzip
 import hashlib
 import json
 import os
@@ -293,6 +295,15 @@ def holds(doc, msg_id):
     return f'{MSG_ID} {msg_id}' in json.dumps(doc.get('messages') or [])
 
 
+# The line notify prints last for a verdict or advice: the store-relative path, the digest it quotes, and the file gzipped in base64, on one line
+# so that a `| tail` keeps it. The master takes the file from the role thread's export (pull_sent) while the message that carries it waits behind
+# its turn. Files of other directories carry commits or need none, and a file whose line would pass FILE_LINE_MAX travels only in the message.
+FILE_MARK = 'pstack-file:'
+FILE_DIRS = ('verdicts', 'advice')
+FILE_LINE_MAX = 65536
+FILE_RE = re.compile(
+    rf'{FILE_MARK} ((?:{"|".join(FILE_DIRS)})/[A-Za-z0-9._-]+\.md) ([0-9a-f]{{12}}) ([A-Za-z0-9+/]+=*)'
+)
 def file_digest(path):
     """The first twelve hex digits of the sha256 of the file's bytes, '' when it cannot be read: what notify quotes of the file it sends."""
     try:
@@ -868,6 +879,40 @@ class Amp(Subagents):
         if quoted and file_digest(path) == quoted.group(1):
             return None
         return made or 'an unknown time'
+
+    def file_line(self, store, path):
+        if gitstore.is_git(store):
+            return ''
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(store))
+        with open(path, 'rb') as f:
+            data = f.read()
+        line = f'{FILE_MARK} {rel} {hashlib.sha256(data).hexdigest()[:12]} {base64.b64encode(gzip.compress(data, mtime=0)).decode()}'
+        return line if FILE_RE.fullmatch(line) and len(line) <= FILE_LINE_MAX else ''
+
+    def pull_sent(self, store, name):
+        thread = self.role_thread(name)
+        if not thread or gitstore.is_git(store):
+            return []
+        latest = {}
+        for m in FILE_RE.finditer(json.dumps(export(thread).get('messages') or [])):
+            latest[m.group(1)] = m.group(2, 3)
+        pulled = []
+        for rel, (digest, payload) in sorted(latest.items()):
+            path = os.path.join(store, rel)
+            if os.path.exists(path):
+                continue
+            try:
+                data = gzip.decompress(base64.b64decode(payload))
+            except (ValueError, OSError, EOFError):
+                continue
+            if hashlib.sha256(data).hexdigest()[:12] != digest:
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(f'{path}.pulled', 'wb') as f:
+                f.write(data)
+            os.replace(f'{path}.pulled', path)
+            pulled.append(rel)
+        return pulled
 
     def thread_pane(self, thread):
         return thread_pane(thread)

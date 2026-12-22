@@ -21132,6 +21132,113 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('pending sync', out)
         self.assertIn(f'verdict: {verdict}', out)
 
+    def ran_in(self, thread, out):
+        """What a command printed in a role's thread, which that thread's export holds as the command's tool result."""
+        d = self.fake / 'amp-tool-output'
+        d.mkdir(exist_ok=True)
+        with open(d / thread, 'a') as f:
+            f.write(out)
+
+    def verdict_sent_by_a_busy_masters_verifier(self, tail=1):
+        """The verifier of 001 sent its verdict while the master was in a turn and ended its own: the master's orb lacks the file, and the verifier's
+        thread holds the last `tail` lines notify printed. (the verdict path, its text, the file line.)"""
+        self.verify_started('001')
+        verifier = amp_thread(2)
+        self.set_state(AMP_MASTER, 'tool_use')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        text = (
+            '# Verdict\n\nstatus: clean\nunits: 001-util\n\n## Evidence\n\n'
+            + 'gates ran green\n' * 300
+        )
+        verdict.write_text(text)
+        out = self.as_thread(verifier, 'notify', str(self.store), str(verdict))
+        lines = out.strip().splitlines()
+        self.assertTrue(
+            lines[-1].startswith('pstack-file: verdicts/001-util-v1.md '), out
+        )
+        self.ran_in(verifier, '\n'.join(lines[-tail:]) + '\n')
+        verdict.unlink()
+        self.set_state(verifier, 'idle', '2026-01-01T00:00:00.000Z')
+        return verdict, text, lines[-1]
+
+    def test_a_verdict_sent_while_the_master_is_in_a_turn_is_pulled_from_the_verifier_thread(
+        self,
+    ):
+        """notify's last line carries the verdict, so a `| tail -1` keeps it; verify --wait takes it from the verifier's thread while the
+        message waits behind the master's turn, and that message's sync later keeps the same file."""
+        verdict, text, _ = self.verdict_sent_by_a_busy_masters_verifier()
+        out = self.run_sh('verify', str(self.store), '--wait', code=None)
+        self.assertIn('pulled: verdicts/001-util-v1.md from the verifier thread', out)
+        self.assertIn(f'verdict: {verdict}', out)
+        self.assertNotIn('pending sync', out)
+        self.assertEqual(verdict.read_text(), text)
+        bundle = sorted(
+            (self.fake / 'amp-threads' / AMP_MASTER).glob('*-pstack-demo-master.tgz'),
+            key=lambda p: int(p.name.split('-', 1)[0]),
+        )[-1]
+        self.run_sh('sync', str(bundle))
+        self.assertEqual(verdict.read_text(), text)
+
+    def test_a_pulled_line_whose_digest_does_not_match_is_left_for_the_sync(self):
+        verdict, _, line = self.verdict_sent_by_a_busy_masters_verifier(tail=0)
+        rel, digest = line.split()[1:3]
+        self.ran_in(amp_thread(2), line.replace(digest, '0' * 12) + '\n')
+        out = self.run_sh('verify', str(self.store), '--wait', code=4)
+        self.assertNotIn('pulled:', out)
+        self.assertIn(f'pending sync: verifier sent {verdict}', out)
+        self.assertFalse(verdict.exists())
+
+    def test_advice_sent_while_the_master_is_in_a_turn_is_pulled_from_the_consultant_thread(
+        self,
+    ):
+        self.run_sh(
+            'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
+            '--', '--model', 'c/one', code=4,
+        )  # fmt: skip
+        consultant = amp_thread(2)
+        self.set_state(AMP_MASTER, 'tool_use')
+        advice = self.store / 'advice/001-util-c1.md'
+        advice.parent.mkdir(exist_ok=True)
+        advice.write_text(
+            '# Advice\n\nstatus: answered\n\n## Answer\n\nKeep the seam.\n'
+        )
+        out = self.as_thread(consultant, 'notify', str(self.store), str(advice))
+        self.ran_in(consultant, out.strip().splitlines()[-1] + '\n')
+        advice.unlink()
+        out = self.run_sh('advice', str(self.store))
+        self.assertIn('pulled: advice/001-util-c1.md from the consultant thread', out)
+        # The path stays alone on stdout, which run_sh puts first.
+        self.assertTrue(out.startswith(f'{advice}\npulled: '), out)
+        self.assertIn('Keep the seam.', advice.read_text())
+
+    def test_a_plan_answer_the_consultant_sent_during_the_masters_turn_counts_in_the_next_round(
+        self,
+    ):
+        consultant = amp_thread(2)
+        self.run_sh(
+            'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
+            '--', '--model', 'c/one', code=4,
+        )  # fmt: skip
+        plan = self.store / 'plans/001-api.md'
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text('# Plan 001: api\n\nrisk: escalated\n')
+        self.run_sh('discuss', str(self.store), str(plan), '--timeout', '1', code=None)
+        sent = sum('PLAN' in m for m in self.thread_messages(consultant))
+        self.set_state(AMP_MASTER, 'tool_use')
+        advice = self.store / 'advice/001-api.md'
+        advice.parent.mkdir(exist_ok=True)
+        advice.write_text('# Advice\n\nstatus: answered\n\n## Answer\n\nAgree.\n')
+        out = self.as_thread(consultant, 'notify', str(self.store), str(advice))
+        self.ran_in(consultant, out.strip().splitlines()[-1] + '\n')
+        advice.unlink()
+        out = self.run_sh(
+            'discuss', str(self.store), str(plan), '--timeout', '1', code=None
+        )
+        self.assertIn('pulled: advice/001-api.md from the consultant thread', out)
+        self.assertEqual(
+            sum('PLAN' in m for m in self.thread_messages(consultant)), sent
+        )
+
     def test_a_report_already_sent_to_the_master_is_pending_sync_for_its_wait(self):
         sidekick = amp_thread(1)
         b = self.brief('001', 'util', ['src/**', 'tests/**'], verify=['python3 -c 1'])
@@ -22098,7 +22205,8 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertEqual(anchor['previous'], [AMP_MASTER])
         self.assertEqual(anchor['title'], title)
         self.assertEqual(
-            (self.fake / 'amp-renamed').read_text(), f'{master2}\t{title}\n'
+            (self.fake / 'amp-renamed').read_text(),
+            f'{master2}\t{title}\n',
         )
         self.assertIn(
             f'anchor: {master2} is the run\'s top-level anchor "{title}"; run kitchen.sh nest {self.store}',

@@ -125,6 +125,16 @@ class Mux:
         where roles do not message the master."""
         return None
 
+    def file_line(self, store, path):
+        """The line a role prints last when it sends the master a verdict or advice, from which the master can take the file before the message
+        that carries it arrives (pull_sent); '' where roles share the store."""
+        return ''
+
+    def pull_sent(self, store, name):
+        """The store-relative paths of the verdicts and advice the role `name` sent the master, which this store lacked and now holds; none where
+        roles share the store."""
+        return []
+
     def thread_rows(self, store, retired_only=False):
         """The ThreadRow of each thread the store named, on the master's own thread (only the ones it retired and has not archived with
         retired_only); none where roles are not threads or this is not the master."""

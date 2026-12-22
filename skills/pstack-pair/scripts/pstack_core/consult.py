@@ -33,7 +33,7 @@ from .store import (
     who,
     write_text,
 )
-from .wait import TIMEOUT_ONLY, end_with_parent, timeout_ms
+from .wait import TIMEOUT_ONLY, end_with_parent, pull_sent, timeout_ms
 
 CONSULT_KINDS = ('design', 'finding', 'objection', 'review', 'glance')
 
@@ -122,6 +122,8 @@ def plan_round_for(store, seq, plan):
     """The PlanRound of a plan: a role whose answer is newer than the plan file is not asked again, an idle or done role gets the plan, a role that is
     absent or blocked ends the round, and a busy sidekick is deferred while a busy consultant ends it."""
     send, wait_on, deferred, answered = [], [], '', []
+    # Advice the consultant sent while this master was in a turn is taken from its thread, so the round sees it answered.
+    sys.stdout.write(pull_sent(store, 'consultant'))
     for role in ('sidekick', 'consultant'):
         name = field(store, role, 'name')
         if plan_answer(store, role, seq, plan):
@@ -425,6 +427,8 @@ def consult(ctx, args):
 def advice(ctx, args):
     if not args:
         raise Die(f'usage: {ctx.prog} advice <store> [NNN]')
+    # stderr: the path on stdout is what a caller reads.
+    sys.stderr.write(pull_sent(args[0], 'consultant'))
     found = latest(args[0], 'advice', args[1] if len(args) > 1 else None)
     if not found:
         raise Die('no advice found', 4)
