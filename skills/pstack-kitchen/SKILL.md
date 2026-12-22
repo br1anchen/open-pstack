@@ -449,7 +449,11 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   something:
   - The sidekick keeps its thread across consecutive routine units in the
     same profiles: `dispatch` prints `kept: the amp sidekick keeps its
-    session for this routine unit (<profiles>, context N%)`. It rotates when
+    session for this routine unit (<profiles>, context N%)`. It also keeps
+    it for the fix brief `revise` wrote for the unit it just finished, whatever
+    its risk or profiles, when that unit's report names the branch the work
+    tree is on: `kept: ... for this fix (fix of <unit> on <branch>, context
+    N%)`. Otherwise it rotates when
     the next unit is escalated, its profiles differ, or the thread has used
     `PAIR_REUSE_CONTEXT_PCT` (50) percent of its context window or compacted
     (`amp threads context`, read once per decision). Every rotation, a manual

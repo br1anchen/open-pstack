@@ -6,7 +6,7 @@ import sys
 import time
 from dataclasses import replace
 
-from .. import gitstore, mux
+from .. import git, gitstore, mux
 from ..agents import current_no_mcp, model_label
 from ..argv import Spec, read
 from ..checkin import sidekick_busy
@@ -47,6 +47,7 @@ from ..store import (
     risk_of,
     rotation_required,
     text_at,
+    unit_name,
     who,
 )
 from ..wait import end_with_parent
@@ -179,23 +180,45 @@ def profiles_label(profiles):
     return ', '.join(sorted(profiles)) or '-'
 
 
+def fixes_previous(store, brief, previous):
+    """The branch when `brief` is the fix brief `revise` wrote for the unit `previous` (playbook review-fix, its Context naming that unit's brief)
+    and that unit's report names the branch the work tree is on now; else ''."""
+    if header_field(brief, 'playbook') != 'review-fix':
+        return ''
+    original = header_field(brief, '- original brief')
+    if not original or unit_name(original) != unit_name(previous):
+        return ''
+    branch = header_field(expected_report(store, previous), 'branch')
+    pair = load(store)
+    root = text_at(pair, 'git_root') or text_at(pair, 'cwd')
+    return (
+        branch if branch and branch == git.out(root, 'branch', '--show-current') else ''
+    )
+
+
 def session_decision(store, brief):
     """(kept, why) of the sidekick's session for `brief`: the profiles and context ('app, context 10%') it keeps for, or '' and the reason it rotates.
     The session is kept only where a fresh one costs minutes (mux reuses_sessions, Amp threads), and only when the unit it finished and this one
-    are both routine, in the same profiles, and its context is under PAIR_REUSE_CONTEXT_PCT (50) percent of the window and never compacted. A
-    context the backend cannot read rotates. The context is read here once, so the reason and the action come from one observation."""
+    are both routine, in the same profiles, or this one is the fix brief of the unit it finished on the same branch (fixes_previous), and its
+    context is under PAIR_REUSE_CONTEXT_PCT (50) percent of the window and never compacted. A context the backend cannot read rotates. The context
+    is read here once, so the reason and the action come from one observation."""
     m = mux.get()
     if not m.reuses_sessions:
         return '', ''
     previous = field(store, 'dispatch', 'brief')
     if not (brief and previous and os.path.isfile(previous)):
         return '', 'previous brief missing'
-    before, after = risk_of(previous), risk_of(brief)
-    if before != 'routine' or after != 'routine':
-        return '', f'risk {before}/{after}'
-    area, earlier = profiles_of(brief), profiles_of(previous)
-    if not area or area != earlier:
-        return '', f'profiles {profiles_label(earlier)} vs {profiles_label(area)}'
+    branch = fixes_previous(store, brief, previous)
+    if branch:
+        kept = f'fix of {unit_name(previous)} on {branch}'
+    else:
+        before, after = risk_of(previous), risk_of(brief)
+        if before != 'routine' or after != 'routine':
+            return '', f'risk {before}/{after}'
+        area, earlier = profiles_of(brief), profiles_of(previous)
+        if not area or area != earlier:
+            return '', f'profiles {profiles_label(earlier)} vs {profiles_label(area)}'
+        kept = ', '.join(sorted(area))
     name = field(store, 'sidekick', 'name')
     used, compacted = m.context(name)
     if compacted:
@@ -205,7 +228,7 @@ def session_decision(store, brief):
     limit = env_int('PAIR_REUSE_CONTEXT_PCT', 50)
     if used * 100 >= limit:
         return '', f'context {round(used * 100)}% >= {limit}%'
-    return f'{", ".join(sorted(area))}, context {round(used * 100)}%', ''
+    return f'{kept}, context {round(used * 100)}%', ''
 
 
 def keeps_session(store, brief, reasons):
@@ -396,7 +419,7 @@ def rotate_if_due(ctx, store, what, brief=''):
         else:
             event(store, 'sidekick', 'reuse', brief, kept)
         sys.stdout.write(
-            f'kept: the {field(store, "sidekick", "kind")} sidekick keeps its session for this routine unit ({kept})\n'
+            f'kept: the {field(store, "sidekick", "kind")} sidekick keeps its session for this {"fix" if kept.startswith("fix of ") else "routine unit"} ({kept})\n'
         )
         return
     why = rotation_reason(what, failed_over, reasons)

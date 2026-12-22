@@ -22836,6 +22836,56 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('rotate:', out)
         self.assertEqual(self.rotate_events(), [])
 
+    def fix_of_unit_one(self, report_branch):
+        """Unit 001 done (its report names `report_branch`), escalated, then revise's fix brief for it in another area: 002-one-fix, playbook
+        review-fix, whose Context names 001's brief."""
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        self.previous_brief_header('risk: routine', 'risk: escalated')
+        report = self.store / 'reports/001-one.md'
+        report.write_text(report.read_text() + f'branch: {report_branch}\n')
+        b = self.brief(
+            '002', 'one-fix', ['docs/**'], playbook='review-fix', verify=['true']
+        )
+        b.write_text(
+            b.read_text().replace(
+                '## Context\n',
+                f'## Context\n\n- original brief: {self.store}/briefs/001-one.md\n',
+                1,
+            )
+        )
+        return b
+
+    def test_a_fix_brief_for_the_unit_just_done_on_its_branch_keeps_the_sidekick_thread(
+        self,
+    ):
+        branch = self.git('branch', '--show-current')
+        b = self.fix_of_unit_one(branch)
+        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
+        self.assertIn(
+            f'kept: the amp sidekick keeps its session for this fix (fix of 001-one on {branch}, context 10%)',
+            out,
+        )
+        self.assertIn('pstack-kitchen BRIEF', self.thread_messages(amp_thread(1))[-1])
+        self.assertEqual((self.fake / 'amp-started').read_text(), '1')
+
+    def test_a_fix_brief_to_a_snoozed_sidekick_it_keeps_prints_only_the_refusal(self):
+        sidekick = amp_thread(1)
+        b = self.fix_of_unit_one(self.git('branch', '--show-current'))
+        self.set_state(sidekick, 'idle', '2999-01-01T00:00:00.000Z')
+        self.snooze_rows((sidekick, 'sidekick'))
+        out = self.merged('dispatch', str(self.store), str(b), code=5)
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+        self.assertIn(f'snoozed: {sidekick} is snoozed', out)
+
+    def test_a_fix_brief_whose_unit_reported_another_branch_rotates_the_sidekick(
+        self,
+    ):
+        b = self.fix_of_unit_one('elsewhere')
+        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
+        self.assertIn('rotate: risk escalated/routine\n', out)
+        self.assertNotIn('kept:', out)
+        self.assertEqual((self.fake / 'amp-started').read_text(), '2')
+
     def set_master_context(self, percent, compacted=0):
         """What `amp threads context` reports for the master's thread: percent of its window used and its compaction count."""
         (self.fake / f'amp-context-{AMP_MASTER}').write_text(
