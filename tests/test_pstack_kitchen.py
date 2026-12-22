@@ -7253,6 +7253,18 @@ esac
         )
         self.assertIn('status: clean', out)
 
+    def test_a_brief_whose_slug_ends_in_a_digits_is_verified_by_its_own_report(
+        self,
+    ):
+        b = self.brief('001', 'joo-fixes-a1', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 32\n')
+        self.write('tests/test_app.py', 'x = 32\n')
+        self.done(b, self.commit('util'))
+        out = self.run_sh('verify', str(self.store), '001')
+        self.assertNotIn('has no report', out)
+        self.assertIn('verifier demo-verifier', out)
+
     def test_landing_verification_starts_where_the_stack_leaves_trunk(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.dispatch(b)

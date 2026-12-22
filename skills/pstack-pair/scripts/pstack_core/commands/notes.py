@@ -28,6 +28,7 @@ from ..store import (
     pause_notice,
     peek,
     read_text,
+    report_unit,
     steer_notice,
     suffix_number,
     text_at,
@@ -153,11 +154,7 @@ def delivered_report(ctx, store, unit):
     ):
         return None
     sent = field(store, 'sent', 'file')
-    if (
-        sent
-        and re.sub(r'-a[0-9]+$', '', unit_name(sent)) == unit
-        and file_mtime(report) < sent_epoch(store)
-    ):
+    if sent and report_unit(sent) == unit and file_mtime(report) < sent_epoch(store):
         return None
     return report
 
