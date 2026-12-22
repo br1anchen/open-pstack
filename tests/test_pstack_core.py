@@ -6498,6 +6498,9 @@ class CoreTests(unittest.TestCase):
         with_roles = lambda **roles: {**live, 'pair': {**live['pair'], **roles}}
         run = ['close', '{st}']
         cases = {
+            'a run with no feedback refuses, even with --force': dict(
+                live, args=run + ['--force'], events=''
+            ),
             'an idle run closes verifier, consultant and sidekick': dict(
                 live, args=run
             ),
@@ -6563,10 +6566,20 @@ class CoreTests(unittest.TestCase):
             'no pair.json': dict(args=run, nopair=True),
             'outside herdr': dict(live, args=run, noenv=True),
         }
+        # Every other case has filed its feedback, which close asks for first.
+        filed = '2026-01-01T00:00:00Z\t1\tmaster\tfeedback\t-\tnone: no gaps\n'
+        cases = {
+            name: spec if 'events' in spec else {**spec, 'events': filed}
+            for name, spec in cases.items()
+        }
         out = self.kitchen_cases(
             'close',
             cases,
             {
+                'a run with no feedback refuses, even with --force': (
+                    5,
+                    'pair.sh: the run has filed no kitchen feedback; file its gaps first (kitchen.sh feedback ',
+                ),
                 'an idle run closes verifier, consultant and sidekick': (
                     0,
                     'closed verifier v1 (p3)',
@@ -6627,6 +6640,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(
             idle['stdout'].splitlines(),
             [
+                'retro: run demo: 0 unit reports, 0 verified units (0 clean verdicts on the first try), 0 master wakes, 0 escalations, 0 failovers',
                 'closed verifier v1 (p3)',
                 'closed consultant c1 (p2)',
                 'closed sidekick s1 (p1)',

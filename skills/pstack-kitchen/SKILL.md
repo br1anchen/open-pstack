@@ -715,10 +715,18 @@ its children may do beyond these shared rules.
 `kitchen.sh feedback <store> <file>` files the master's gaps (from [the
 template](references/feedback-template.md)) into the host inbox,
 `${XDG_STATE_HOME:-$HOME/.local/state}/pstack/feedback/`, behind a header it
-writes. A maintainer session registered with `kitchen.sh maintainer on` gets
+writes, and opens the report as a GitHub issue with `gh issue create` in
+`$PSTACK_KITCHEN_FEEDBACK_REPO` (default `br1anchen/open-pstack`; `none` opens
+none). The issue's URL goes into the report's header (`issue:`) and the run's
+events; when gh cannot open it, the line says why and gives the command to
+open it by hand. A maintainer session registered with `kitchen.sh maintainer on` gets
 `pstack-kitchen FEEDBACK <path>` and works as [references/maintainer.md](references/maintainer.md)
 says; with none live, the human gets a notification. `feedback --inbox` lists
 open reports and `feedback --close` retires one.
+
+`kitchen.sh feedback <store> --none <why>` records that the run had no gap to
+file. `close` refuses (exit 5, even with `--force`) until the run filed a report
+or recorded `--none`, prints the retro's summary line, and then ends the roles.
 
 ## When the master wakes
 

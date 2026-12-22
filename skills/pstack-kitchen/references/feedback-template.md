@@ -8,7 +8,10 @@ in the repo (a lint, a profile command, a brief habit) goes to
 pstack-kitchen-setup's maintain path instead.
 
 `feedback` writes the header (run, repo, master, build, the retro's summary
-line, the time filed). Start the file at `## Gaps`.
+line, the time filed) and opens the report as a GitHub issue in open-pstack.
+Start the file at `## Gaps`. A run with no gap in the kitchen records that
+instead: `kitchen.sh feedback <store> --none <why>`; `close` needs one or the
+other.
 
 ```markdown
 ## Gaps

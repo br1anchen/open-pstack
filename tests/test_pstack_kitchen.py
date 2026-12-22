@@ -4337,6 +4337,10 @@ esac
             if r.split('\t')[2:4] == ['master', 'wake']
         ]
 
+    def no_feedback(self):
+        """The run says it has no kitchen gap, which close asks for before it ends anything."""
+        self.run_sh('feedback', str(self.store), '--none', 'nothing to file')
+
     def run_sh(self, *args, code=0, timeout=120):
         before = self.wake_rows()
         result = subprocess.run(
@@ -9293,6 +9297,7 @@ esac
         self.assertNotIn('mcp', vstart)
 
     def test_close_ends_the_roles_and_closes_their_panes(self):
+        self.no_feedback()
         state = self.state()
         state['verifying'] = {'verdict': 'x', 'units': '001'}
         (self.store / 'pair.json').write_text(json.dumps(state))
@@ -9312,13 +9317,14 @@ esac
             'close\tsidekick:pi',
             (self.store / 'events.tsv').read_text().replace('\t-\t', '\t'),
         )
-        self.assertEqual(self.run_sh('close', str(self.store)), '')
+        self.assertRegex(self.run_sh('close', str(self.store)), r'^retro: [^\n]*\n$')
 
     def close_with_dialog(self, text, keys):
         self.env['PAIR_EXIT_POLL_S'] = '0'
         (self.fake / 'exit-dialog').mkdir(exist_ok=True)
         (self.fake / 'exit-dialog/demo-sidekick').write_text(text)
         pane = self.state()['sidekick']['pane_id']
+        self.no_feedback()
         self.assertIn(
             f'closed sidekick demo-sidekick ({pane})\n',
             self.run_sh('close', str(self.store)),
@@ -9347,6 +9353,7 @@ esac
         (self.fake / 'exit-stuck').mkdir()
         (self.fake / 'exit-stuck/demo-sidekick').write_text('2\n')
         pane = self.state()['sidekick']['pane_id']
+        self.no_feedback()
         self.assertIn(
             f'closed sidekick demo-sidekick ({pane})\n',
             self.run_sh('close', str(self.store)),
@@ -9365,6 +9372,7 @@ esac
             self.run_sh('rotate', str(self.store))
 
     def test_a_role_restarted_after_close_is_closed_again_by_the_next_close(self):
+        self.no_feedback()
         for how, roles in (
             ('spawn', ['sidekick']),
             ('consultant', ['consultant']),
@@ -12905,13 +12913,81 @@ esac
         )
         self.assertRegex(
             text,
-            r'filed: \d{4}-\d\d-\d\dT[\d:]+Z\nstatus: open\n\n## Gaps\n\n### 1\. dispatch hid the rotation',
+            r'filed: \d{4}-\d\d-\d\dT[\d:]+Z\nstatus: open\nissue: \S+\n\n## Gaps\n\n### 1\. dispatch hid the rotation',
         )
         self.assertIn('feedback\t', (self.store / 'events.tsv').read_text())
         self.assertIn(
             'delivered: notification for the human (no maintainer is registered)', out
         )
         self.assertEqual(list(self.feedback_dir().glob('.filing-*')), [])
+        # The report becomes an issue in open-pstack, and its URL goes into the header and the events.
+        self.assertIn('issue: https://github.com/br1anchen/open-pstack/issues/1\n', out)
+        self.assertEqual(
+            (self.fake / 'gh-issues/1.title').read_text(),
+            'kitchen feedback: demo (repo): dispatch hid the rotation\n',
+        )
+        self.assertIn('## Gaps', (self.fake / 'gh-issues/1.md').read_text())
+        self.assertIn(
+            'status: open\nissue: https://github.com/br1anchen/open-pstack/issues/1\n',
+            path.read_text(),
+        )
+        self.assertIn(
+            '\tfeedback-issue\t-\thttps://github.com/br1anchen/open-pstack/issues/1',
+            (self.store / 'events.tsv').read_text(),
+        )
+
+    def test_feedback_names_the_origin_repo_and_honours_the_issue_repo_setting(self):
+        subprocess.run(
+            ['git', 'remote', 'add', 'origin', 'git@github.com:o/chenchess.git'],
+            cwd=self.repo,
+            check=True,
+            timeout=60,
+        )
+        self.env['PSTACK_KITCHEN_FEEDBACK_REPO'] = 'o/kitchen'
+        out, path = self.file_feedback(
+            self.GAP.replace(
+                '## What worked', '### 2. second gap\n\nx\n\n## What worked'
+            )
+        )
+        self.assertIn('# Kitchen feedback: demo (chenchess)\n', path.read_text())
+        self.assertIn('issue: https://github.com/o/kitchen/issues/1\n', out)
+        self.assertEqual(
+            (self.fake / 'gh-issues/1.title').read_text(),
+            'kitchen feedback: demo (chenchess): dispatch hid the rotation (+1 more)\n',
+        )
+
+    def test_an_issue_gh_cannot_open_leaves_the_report_filed_with_the_command_to_open_it(
+        self,
+    ):
+        (self.fake / 'gh-fail').write_text('HTTP 401: Bad credentials\n')
+        out, path = self.file_feedback()
+        self.assertIn(
+            'issue: not opened in br1anchen/open-pstack (HTTP 401: Bad credentials); open it by hand: '
+            'gh issue create --repo br1anchen/open-pstack --title ',
+            out,
+        )
+        self.assertIn(f'--body-file {path}\n', out)
+        self.assertNotIn('issue:', path.read_text())
+        self.assertIn('delivered: notification for the human', out)
+
+    def test_close_refuses_until_the_run_files_feedback_or_says_it_has_none(self):
+        out = self.run_sh('close', str(self.store), '--force', code=5)
+        self.assertIn('the run has filed no kitchen feedback', out)
+        self.assertIn(
+            f' <file>, from references/feedback-template.md), or say there were none: kitchen.sh feedback {self.store} --none <why>',
+            out,
+        )
+        self.assertNotIn('\tclose\t', (self.store / 'events.tsv').read_text())
+        self.assertIn(
+            'feedback: none filed (no kitchen gaps)',
+            self.run_sh('feedback', str(self.store), '--none', 'no kitchen gaps'),
+        )
+        out = self.run_sh('close', str(self.store))
+        self.assertIn('retro: run demo: 0 unit reports', out)
+        self.assertIn(
+            '\tfeedback\t-\tnone: no kitchen gaps',
+            (self.store / 'events.tsv').read_text(),
+        )
 
     def test_a_file_without_a_gap_files_nothing(self):
         out = self.run_sh(
@@ -20260,6 +20336,7 @@ class AmpKitchenTests(KitchenScriptTests):
             '--', '--model', 'c/one', code=4,
         )  # fmt: skip
         self.snooze_rows((consultant, 'consultant'))
+        self.no_feedback()
         before = self.store_snapshot()
         out = self.run_sh('close', str(self.store), '--force', code=5)
         self.assertIn(
@@ -21497,6 +21574,7 @@ class AmpKitchenTests(KitchenScriptTests):
         self.sync_notified(consultant, ready)
         self.set_state(consultant, 'idle', '2999-01-01T00:00:00.000Z')
         self.set_state(amp_thread(1), 'idle', '2999-01-01T00:00:00.000Z')
+        self.no_feedback()
         out = self.run_sh('close', str(self.store), '--force', code=None)
         self.assertIn(f'archived {consultant} (consultant)', out)
         self.assert_archived_and_logged(consultant, 'consultant')
@@ -21785,6 +21863,7 @@ class AmpKitchenTests(KitchenScriptTests):
             self.last_line(out), r'^archive: 0 archived, 0 kept, \d+ in use$'
         )
         self.set_state(new, 'tool_use')
+        self.no_feedback()
         out = self.merged('close', str(self.store), '--force', code=None)
         self.assertRegex(
             self.last_line(out), r'^archive: 0 archived, 1 kept, \d+ in use$'
@@ -22114,6 +22193,7 @@ class AmpKitchenTests(KitchenScriptTests):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         sidekick = amp_thread(1)
         self.set_state(sidekick, 'tool_use')
+        self.no_feedback()
         out = self.run_sh('close', str(self.store), '--force', code=None)
         self.assertIn(f'kept {sidekick}: ', out)
         self.assertFalse((self.fake / 'amp-archived').exists())
@@ -24588,6 +24668,7 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self,
     ):
         self.git('push', '-q', 'origin', 'HEAD:refs/heads/main')
+        self.no_feedback()
         out = self.run_sh('close', str(self.store))
         run_id = json.loads((self.store / 'pair.json').read_text())['run_id']
         tag = f'kitchen-archive/demo-{run_id}'

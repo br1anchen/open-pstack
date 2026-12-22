@@ -64,7 +64,9 @@ from pstack_core.store import (
 from pstack_core.variant import load_skill_variant
 
 from . import kpy
+from .feedback import feedback_given
 from .landing import playbooks
+from .ledger import counters, retro_line
 from .verify_wait import warn_unreviewed
 
 
@@ -217,6 +219,12 @@ def close(ctx, args):
         args[1:], Spec(flags=('--force',), slots={'--force': 0}, unknown='collect')
     ).present('--force')
     pair_file(store)
+    if not feedback_given(store):
+        raise Die(
+            f'the run has filed no kitchen feedback; file its gaps first (kitchen.sh feedback {store} <file>, '
+            f'from references/feedback-template.md), or say there were none: kitchen.sh feedback {store} --none <why>',
+            5,
+        )
     if not force:
         if field(store, 'verifying', 'verdict'):
             raise Die(
@@ -235,6 +243,7 @@ def close(ctx, args):
             for role in ('verifier', 'consultant', 'sidekick')
         ),
     )
+    sys.stdout.write(f'retro: {retro_line(store, counters(store))}\n')
     failed = False
     for role in ('verifier', 'consultant', 'sidekick'):
         if not close_role(store, role):

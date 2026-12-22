@@ -2507,9 +2507,23 @@ def build_revs() -> dict[str, str]:
 
 
 def repo_label(git_root: str) -> str:
-    """The repo's name, not its worktree's: a bare repo's common dir is its own name."""
+    """The repo's name, not its worktree's: origin's repository name (an orb checks every repo out as `repo`), else the checkout's own name,
+    where a bare repo's common dir is its own name."""
     if not git_root:
         return ''
+    url = subprocess.run(
+        ['git', '-C', git_root, 'remote', 'get-url', 'origin'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    name = (
+        re.split(r'[/:]', url.stdout.strip().rstrip('/'))[-1]
+        if url.returncode == 0
+        else ''
+    )
+    if name.removesuffix('.git'):
+        return name.removesuffix('.git')
     r = subprocess.run(
         [
             'git',

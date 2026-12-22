@@ -5,6 +5,11 @@ file the gaps they hit in the kitchen itself, `kitchen.sh feedback` keeps
 them in one inbox, and the maintainer turns them into fixes. Nothing here
 needs a live maintainer: an unread report waits in the inbox.
 
+Each report is also a GitHub issue in open-pstack (the report's `issue:`
+line), opened when it was filed. Reports from Amp orbs reach a maintainer
+only that way, since an orb's inbox stays on the orb: work them from the
+issue list, and close the issue with the fixing commit.
+
 `kitchen.sh` below means `~/.agents/skills/pstack-kitchen/scripts/kitchen.sh`.
 
 ## Registering
