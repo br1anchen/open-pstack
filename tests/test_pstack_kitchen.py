@@ -37,9 +37,13 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
-from kitchen_core import classify, master, verdict_ledger  # noqa: E402
+from kitchen_core import (  # noqa: E402
+    classify,
+    master,
+    verdict_ledger,
+    verify_launch,  # noqa: E402
+)
 from kitchen_core import verify as verify_mod  # noqa: E402
-from kitchen_core import verify_launch  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
