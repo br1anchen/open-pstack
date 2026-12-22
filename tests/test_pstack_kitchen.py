@@ -7326,6 +7326,19 @@ esac
         self.assertIn('exit 0', out)
         self.assertEqual(len(self.reported()), 1)
 
+    def test_finish_runs_every_fenced_block_of_the_briefs_verify_section(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.verify_block(
+            b, "test -f src/app.py\n```\n\n```bash\ngrep -q 'X = 2' src/util.py"
+        )
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 3\n')
+        self.done(b, self.commit('wrong value'))
+        report = str(self.store / 'reports' / b.name)
+        out = self.run_sh('finish', str(self.store), report, code=2)
+        self.assertIn('verify: FAIL (2 commands from the brief)', out)
+        self.assertEqual(self.reported(), [])
+
     def core_finish(self, report):
         """finish as the Python core runs it for the kitchen, past kitchen.sh's own Verify run."""
         # the core's own finish: the kitchen's finish (kitchen_core.step) runs the Verify commands first and then this one, so the driver takes `finish` out of

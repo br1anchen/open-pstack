@@ -1523,10 +1523,11 @@ def output_summary(log: Path) -> dict:
 
 
 def brief_verify_commands(brief: Path) -> list[str]:
-    """The brief's ## Verify block as the commands finish reruns. A command ends
-    where bash reads a complete one, so a continued line, a heredoc, or a loop
-    is one command; blank and comment lines are skipped. A block of `none`, or
-    no Verify section, has none; text outside a fenced block is refused."""
+    """The commands of every fenced block in the brief's ## Verify section, in
+    order, as finish reruns them. A command ends where bash reads a complete
+    one, so a continued line, a heredoc, or a loop is one command; blank and
+    comment lines are skipped. A block of `none` has none, as has no Verify
+    section; a section with text and no fenced block is refused."""
     lines = brief.read_text().splitlines()
     headings = playbooks_module().section_headings(lines)
     try:
@@ -1535,35 +1536,41 @@ def brief_verify_commands(brief: Path) -> list[str]:
         return []
     end = next((i for i in headings if i >= start), len(lines))
     section = lines[start:end]
-    opens = [i for i, x in enumerate(section) if x.startswith('```')]
-    if not opens:
+    if not any(x.startswith('```') for x in section):
         if '\n'.join(section).strip().strip('"`').lower() in ('', 'none'):
             return []
         raise KitchenError(f'{brief}: the Verify section has text outside a ``` block')
-    close = next(
-        (i for i in range(opens[0] + 1, len(section)) if section[i].startswith('```')),
-        len(section),
-    )
-    block = section[opens[0] + 1 : close]
-    if (
-        '\n'.join(x for x in block if not x.lstrip().startswith('#'))
-        .strip()
-        .strip('"`')
-        .lower()
-        == 'none'
-    ):
-        return []
-    commands, chunk = [], []
-    for line in block:
-        chunk.append(line)
-        if all(not x.strip() or x.lstrip().startswith('#') for x in chunk):
-            chunk = []
+    blocks, i = [], 0
+    while i < len(section):
+        if section[i].startswith('```'):
+            close = next(
+                (j for j in range(i + 1, len(section)) if section[j].startswith('```')),
+                len(section),
+            )
+            blocks.append(section[i + 1 : close])
+            i = close
+        i += 1
+    commands = []
+    for block in blocks:
+        if (
+            '\n'.join(x for x in block if not x.lstrip().startswith('#'))
+            .strip()
+            .strip('"`')
+            .lower()
+            == 'none'
+        ):
             continue
-        if _complete('\n'.join(chunk)):
+        chunk = []
+        for line in block:
+            chunk.append(line)
+            if all(not x.strip() or x.lstrip().startswith('#') for x in chunk):
+                chunk = []
+                continue
+            if _complete('\n'.join(chunk)):
+                commands.append('\n'.join(chunk).strip())
+                chunk = []
+        if chunk:
             commands.append('\n'.join(chunk).strip())
-            chunk = []
-    if chunk:
-        commands.append('\n'.join(chunk).strip())
     return commands
 
 
