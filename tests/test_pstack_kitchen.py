@@ -37,13 +37,9 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
-from kitchen_core import (  # noqa: E402
-    classify,
-    master,
-    verdict_ledger,
-    verify_launch,  # noqa: E402
-)
+from kitchen_core import classify, master, verdict_ledger  # noqa: E402
 from kitchen_core import verify as verify_mod  # noqa: E402
+from kitchen_core import verify_launch as launch_mod  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -212,38 +208,37 @@ class OrbFloorTests(unittest.TestCase):
     WEB = {'size': 'a1.large', 'profiles': ['web']}
 
     def test_a_smaller_orb_size_is_raised_in_either_form_and_says_why(self):
-        want_line = "orb: the verifier's --orb-size a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large"
-        for args, raised in (
+        for args, raised, have in (
             (
                 ['--model', 'a/one', '--orb-size', 'a1.small'],
                 ['--model', 'a/one', '--orb-size', 'a1.large'],
+                'a1.small',
             ),
             (
                 ['--orb-size=a1.tiny', '--model', 'a/one'],
                 ['--orb-size=a1.large', '--model', 'a/one'],
+                'a1.tiny',
             ),
         ):
             with self.subTest(args=args):
-                got, line = verify_launch.orb_floor('amp', args, self.WEB)
+                got, line = launch_mod.orb_floor('amp', args, self.WEB)
                 self.assertEqual(got, raised)
                 self.assertEqual(
                     line,
-                    want_line.replace(
-                        'a1.small', args and verify_launch.orb_size_of(args)
-                    ),
+                    f"orb: the verifier's --orb-size {have} is under a1.large, which profile web needs (min_orb_size); it starts at a1.large",
                 )
 
     def test_no_orb_size_gets_the_needed_one_appended_and_several_profiles_are_named(
         self,
     ):
-        got, line = verify_launch.orb_floor('amp', ['--model', 'a/one'], self.WEB)
+        got, line = launch_mod.orb_floor('amp', ['--model', 'a/one'], self.WEB)
         self.assertEqual(got, ['--model', 'a/one', '--orb-size', 'a1.large'])
         self.assertEqual(
             line,
             'orb: the verifier names no --orb-size; profile web needs a1.large, so it starts at a1.large',
         )
         need = {'size': 'a1.medium', 'profiles': ['cargo', 'web']}
-        _, line = verify_launch.orb_floor('amp', ['--orb-size', 'a1.small'], need)
+        _, line = launch_mod.orb_floor('amp', ['--orb-size', 'a1.small'], need)
         self.assertEqual(
             line,
             "orb: the verifier's --orb-size a1.small is under a1.medium, which profiles cargo, web need (min_orb_size); it starts at a1.medium",
@@ -261,7 +256,7 @@ class OrbFloorTests(unittest.TestCase):
             ('amp', ['--orb-size', 'a1.small'], None),
         ):
             with self.subTest(kind=kind, args=args, need=need):
-                self.assertEqual(verify_launch.orb_floor(kind, args, need), (args, ''))
+                self.assertEqual(launch_mod.orb_floor(kind, args, need), (args, ''))
 
 
 class GlobTests(unittest.TestCase):
