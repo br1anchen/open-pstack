@@ -21733,22 +21733,64 @@ class BundleMergeTests(unittest.TestCase):
         (self.store / 'verdicts/001-u-v1-evidence/huge.png').write_bytes(
             b'x' * ((4 << 20) + 1)
         )
-        files, _ = self.bundle.store_files(str(self.store))
+        files, _ = self.bundle.store_files(str(self.store), evidence=True)
         self.assertIn('verdicts/001-u-v1-evidence/verifier/shot.png', files)
         self.assertIn('verdicts/001-u-v1-evidence/index.tsv', files)
         self.assertNotIn('reports/big.bin', files)
         self.assertNotIn('verdicts/001-u-v1-evidence/huge.png', files)
 
-    def pack(self, name):
+    def pack(self, name, sender='m', branches=False):
         path = Path(self.tmp.name) / name
         self.bundle.pack(
             str(self.store),
             str(path),
-            {'name': 'm', 'thread': 'T-m'},
+            {'name': sender, 'thread': f'T-{sender}'},
             {'name': 's', 'pane': 'amp:1'},
             {},
+            branches=branches,
         )
         return str(path)
+
+    SHOT = 'verdicts/001-u-v1-evidence/verifier/shot.png'
+
+    def with_evidence(self):
+        self.write(
+            'pair.json',
+            json.dumps(
+                {
+                    'master': {'name': 'm', 'generation': 1},
+                    'sidekick': {'kind': 'amp'},
+                    'verifier': {'name': 'v'},
+                }
+            ),
+        )
+        (self.store / self.SHOT).parent.mkdir(parents=True)
+        (self.store / self.SHOT).write_bytes(b'x' * (2 << 20))
+
+    def test_only_the_verifiers_reply_and_a_hand_over_carry_evidence_and_the_others_list_it(
+        self,
+    ):
+        self.with_evidence()
+        for sender, branches, carried in (
+            ('m', False, False),
+            ('s', False, False),
+            ('v', False, True),
+            ('m', True, True),
+        ):
+            with self.subTest(sender=sender, branches=branches):
+                manifest, files, _ = self.bundle.read_bundle(
+                    self.pack(f'{sender}{branches}.tgz', sender, branches)
+                )
+                self.assertIn(self.SHOT, manifest['files'])
+                self.assertEqual(self.SHOT in files, carried)
+                self.assertIn('reports/001-x.md', files)
+
+    def test_a_masters_bundle_leaves_the_receivers_evidence_alone(self):
+        self.with_evidence()
+        incoming = self.pack('master.tgz')
+        (self.store / self.SHOT).write_bytes(b'redacted')
+        self.bundle.apply(incoming)
+        self.assertEqual((self.store / self.SHOT).read_bytes(), b'redacted')
 
     def test_each_side_keeps_its_own_changes_and_both_changes_go_to_the_sender_named_as_a_conflict(
         self,

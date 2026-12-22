@@ -64,17 +64,22 @@ def skipped(rel):
     )
 
 
+def is_evidence(rel):
+    """Whether a store path is a file kept beside a verdict (verdicts/<stem>-evidence/...)."""
+    parts = rel.split('/')
+    return len(parts) > 2 and parts[0] == 'verdicts' and parts[1].endswith('-evidence')
+
+
 def max_size(rel):
     """The size above which a store file stays home: the evidence kept beside a verdict may be bigger than any other file."""
-    parts = rel.split('/')
-    evidence = (
-        len(parts) > 2 and parts[0] == 'verdicts' and parts[1].endswith('-evidence')
-    )
-    return EVIDENCE_MAX_FILE if evidence else MAX_FILE
+    return EVIDENCE_MAX_FILE if is_evidence(rel) else MAX_FILE
 
 
-def store_files(store):
-    """({relative path: content} of the files that travel, every relative path this side holds). A symlink's content is LINK + its target."""
+def store_files(store, evidence=False):
+    """({relative path: content} of the files that travel, every relative path this side holds). A symlink's content is LINK + its target. A
+    file kept beside a verdict is listed but travels only when `evidence` is true: the verifier's reply and a master hand-over carry it, no other
+    message does, so evidence never makes every later message to a role bigger. The receiver's merge leaves a listed file the bundle does not
+    carry as it is (merge_store), so a message without evidence never deletes or overwrites a copy."""
     files, listed = {}, set()
     for top, dirs, names in os.walk(store):
         for d in [d for d in dirs if os.path.islink(os.path.join(top, d))]:
@@ -88,7 +93,11 @@ def store_files(store):
             listed.add(rel)
             if os.path.islink(path):
                 files[rel] = LINK + os.readlink(path).encode()
-            elif os.path.isfile(path) and os.path.getsize(path) <= max_size(rel):
+            elif (
+                (evidence or not is_evidence(rel))
+                and os.path.isfile(path)
+                and os.path.getsize(path) <= max_size(rel)
+            ):
                 with open(path, 'rb') as f:
                     files[rel] = f.read()
     return files, listed
@@ -228,12 +237,16 @@ def origin_baseline(root):
 
 def pack(store, path, sender, to, agents, text='', branches=False):
     """Writes the bundle of store to path, from `sender` ({name, thread}) to the agent `to` ({name, pane}), carrying the agents this side
-    knows ({name: {pane, thread}}) and the text of the message it travels with. Returns its manifest. A master's hand-over (`branches`) also
+    knows ({name: {pane, thread}}) and the text of the message it travels with. Returns its manifest. A master's hand-over (`branches`) and the verifier's own sends carry the evidence kept beside verdicts;
+    no other send does (store_files). A hand-over (`branches`) also
     carries every local branch: its name and tip in the manifest (git.branches), its commits in the same git bundle, cut only against
     origin's default branch (git.baseline), never against the remotes this side happens to have. Every send also carries the run's evidence refs
     (keep_tips) of its own run in the same git bundle; only a hand-over fetches origin for its cut, an ordinary send is cut against the remotes
     this side has."""
-    files, listed = store_files(store)
+    verifier = object_at(local_pair(store), 'verifier').get('name') or ''
+    files, listed = store_files(
+        store, evidence=branches or (bool(verifier) and sender.get('name') == verifier)
+    )
     root = repo_of(store)
     head = git.out(root, 'rev-parse', 'HEAD') if root else None
     trees = worktrees(store) if root else []
