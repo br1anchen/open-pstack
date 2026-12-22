@@ -21895,21 +21895,15 @@ class AmpKitchenTests(KitchenScriptTests):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         self.set_state(old, 'idle', '2999-01-01T00:00:00.000Z')
         b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
-        out = self.merged('dispatch', str(self.store), str(b), code=4)
-        self.assertRegex(
-            self.last_line(out), r'^archive: 0 archived, 0 kept, \d+ in use$'
-        )
-        # The command sweeps before and after its rotation check: each thread still counts and prints once (the old thread kept, one thread in use; before the
-        # sweep deduped by thread this printed 2 kept and 2 in use).
+        # The dispatch sweeps before and after its rotation check: each thread still counts and prints once (the old thread kept, the new one in
+        # use; before the sweep deduped by thread this printed 2 kept and 2 in use).
         out = self.merged('dispatch', str(self.store), str(b), code=None)
         self.assertEqual(self.last_line(out), 'archive: 0 archived, 1 kept, 1 in use')
         self.assertEqual(len(re.findall(rf'(?m)^kept {old}: ', out)), 1)
+        self.assertEqual(len(re.findall(r'(?m)^archive: ', out)), 1)
         ready.write_text('status: done\n')
-        out = self.merged('dispatch', str(self.store), str(b), code=None)
+        out = self.merged('threads', str(self.store), '--archive')
         self.assertIn(f'archived {old} (sidekick)', out)
-        self.assertRegex(
-            self.last_line(out), r'^archive: 1 archived, 0 kept, \d+ in use$'
-        )
         self.assertEqual(len(re.findall(r'(?m)^archive: ', out)), 1)
         out = self.merged('threads', str(self.store))
         self.assertRegex(
@@ -23578,20 +23572,25 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('needs a fresh session', out)
         self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
 
-    def test_a_dispatch_after_a_rotation_is_sent_once_the_new_thread_is_ready(self):
+    def test_a_dispatch_that_rotates_queues_the_brief_behind_the_new_threads_bootstrap(
+        self,
+    ):
+        # One dispatch starts the new thread and sends the brief, which Amp holds until the bootstrap turn ends with READY.
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
-        out = self.run_sh('dispatch', str(self.store), str(b), code=4)
+        self.set_state(amp_thread(2), 'working', '2999-01-01T00:00:00.000Z')
+        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
         self.assertIn(
-            f'rotated: a new sidekick thread is starting; run dispatch {b} again after its READY',
+            'rotated: a new sidekick thread is starting; this brief waits in its queue and is read after its READY',
             out,
         )
-        self.assertNotIn('rotating the sidekick before this brief failed', out)
-        self.assertEqual(self.briefs_in(amp_thread(2)), [])
+        self.assertNotIn('again after its READY', out)
+        self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
+        self.assertEqual(self.state()['dispatch']['brief'], str(b))
         self.assertIs(self.state()['sidekick']['rotation_required'], False)
+        # The READY that follows settles the bootstrap without another send.
         (self.store / 'reports/000-ready.md').write_text('status: done\n')
-        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
-        self.assertNotIn('needs a fresh session', out)
+        self.run_sh('status', str(self.store))
         self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
 
     def test_the_first_send_only_dispatch_after_ready_waits_out_the_ready_turn_and_sends(
@@ -23599,7 +23598,7 @@ class AmpKitchenTests(KitchenScriptTests):
     ):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
-        self.run_sh('dispatch', str(self.store), str(b), code=4)
+        self.run_sh('rotate', str(self.store), code=4)
         (self.store / 'reports/000-ready.md').write_text('status: done\n')
         self.set_state(amp_thread(1), 'idle', '2999-01-01T00:00:00.000Z')
         # The new thread's turn that wrote READY has not ended: the fake reports it idle from its Nth export on.

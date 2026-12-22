@@ -97,6 +97,14 @@ def require_fresh_session(store):
     ):
         settle_ready(store, 'sidekick')
         return
+    if (
+        sidekick.get('bootstrap_pending') is True
+        and not rotation_required(store)
+        and mux.get().queues_messages
+        and mux.get().role_thread(text_at(sidekick, 'name'))
+    ):
+        # The message waits behind the bootstrap turn and is read after READY.
+        return
     if rotation_required(store) or sidekick.get('bootstrap_pending') is True:
         raise FreshSessionRequired(
             f'the {kind} sidekick needs a fresh session or a successful bootstrap before another task; inspect READY and run pair.sh rotate '
@@ -180,7 +188,12 @@ def send_message(ctx, store, file, kind, now=None):
     require_fresh_session(store)
     status = agent_status(name)
     if status == 'working' and not took_a_brief(pair):
-        status = wait_out_ready_turn(name)
+        # A thread still in its bootstrap turn reads the queued message after its READY; one past READY is waited out.
+        bootstrapping = (
+            mux.get().queues_messages
+            and peek(load(store), 'sidekick').get('bootstrap_pending') is True
+        )
+        status = 'idle' if bootstrapping else wait_out_ready_turn(name)
     if status not in ('idle', 'done'):
         if status == 'absent':
             raise AgentNotLive(

@@ -784,6 +784,7 @@ class Amp(Subagents):
     master_threads = True
     archives_threads = True
     waits = False
+    queues_messages = True
     handoff_next = "next: end your turn; the role's thread writes the ready file, and its reply arrives here as a message that names the sync to run first\n"
 
     # A new role thread costs minutes (orb start, setup, the build install, sync, the joo build), so a sidekick keeps its thread across

@@ -421,6 +421,12 @@ def rotate_if_due(ctx, store, what, brief=''):
     if code == 4 and not mux.get().waits:
         # The new thread bootstraps on its own after rotate returns: this was a fresh session, and its READY settles the bootstrap.
         clear_rotation(store)
+        if mux.get().queues_messages:
+            # A message to it waits behind the bootstrap turn, so the brief or plan goes now and is read after READY.
+            sys.stdout.write(
+                f'{said.getvalue()}rotated: a new sidekick thread is starting; this {what} waits in its queue and is read after its READY\n'
+            )
+            return
         sys.stderr.write(
             f'{said.getvalue()}rotated: a new sidekick thread is starting; {f"run dispatch {brief}" if brief else "send the plan"} again after its READY\n'
         )

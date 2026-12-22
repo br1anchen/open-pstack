@@ -406,7 +406,12 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   turn ends: `amp threads continue -ox` queues it, and the CLI has no way to
   steer a running turn. So a role whose thread is in a turn reads `working`
   (its `lastKnownAgentState` from `amp threads export`): `dispatch` and a plan
-  round refuse it instead of queueing behind it. A `steer` for it (with
+  round refuse it instead of queueing behind it. The one exception is a
+  sidekick thread still in its bootstrap turn: a dispatch or plan round that
+  rotates the sidekick sends at once, the message waits behind the bootstrap,
+  and the new thread reads it after its READY
+  (`rotated: a new sidekick thread is starting; this brief waits in its queue
+  and is read after its READY`), so the master sends once. A `steer` for it (with
   `--interrupt` too, since there is no Esc) is a relay, because the master's
   own `send_thread_message` does reach a busy thread between tool calls.
   `stop` to a working Amp role is relayed the same way and needs the same `relay-done`.
