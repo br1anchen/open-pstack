@@ -74,6 +74,9 @@ which skills build a run's commands came from. Every command runs in Python, in 
    ```
 
    An alias (`opus`, `sonnet`, `fable`) means the latest version of that family.
+   The store records the version that ran: the model of the sidekick's last turn
+   before the dispatch, from Claude's transcript or Amp's thread export, else the
+   configured name.
 
    Gates waiting for a slot take it in arrival order, whichever kitchen
    they come from; a step still waiting prints its place (`gates: queued 2
@@ -749,7 +752,7 @@ The pair's store under `${XDG_STATE_HOME:-$HOME/.local/state}/pstack/kitchen/run
 | `sessions/master-<g>-handoff.md`, `pair.json` `.master.sessions` | `kitchen.sh rotate-master` | each closed master generation: its handoff and resumable session id |
 | `pair.json` `.master.previous` | `kitchen.sh rotate-master`, cleared by `take-master` | the old master during a hand-over, whose pane the new master closes |
 | `pair.json` `.sidekick_choice` | `kitchen.sh init` | the `[[sidekick.alternate]]` entry this run starts, with its label |
-| `pair.json` `.dispatch.sidekick`, `.sidekick_models` | `kitchen.sh dispatch` | each brief's sidekick as `<kind> <model>`; `.sidekick_models` keeps it per unit |
+| `pair.json` `.dispatch.sidekick`, `.sidekick_models` | `kitchen.sh dispatch` | each brief's sidekick as `<kind> <model>`, the model of its last turn before the dispatch (from Claude's transcript or Amp's thread export), else the configured name; `.sidekick_models` keeps it per unit |
 | `pair.json` `.sidekick_threads` | `kitchen.sh dispatch`, under Amp threads | the threads each sidekick model ran in |
 | `pair.json` `.anchor` | `init`, `take-master`, under Amp threads | `thread`: the current master, top-level and the parent of every role thread (`nest`); `title`: the anchor title the master thread carries; `previous`: the masters that held it |
 | `nest-pending.tsv` | `kitchen.sh` starts, `kitchen.sh nest` | one row per thread waiting for its parent; a later `nested` row closes it |
