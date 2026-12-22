@@ -20521,6 +20521,13 @@ class RanLabelTests(unittest.TestCase):
             'amp alias': amp(model('anthropic/opus'), said, f'amp anthropic/{opus}'),
             'amp pin': amp(model(f'anthropic/{opus}'), said, f'amp anthropic/{opus}'),
             'amp mode': amp(['--mode', 'claude-code'], said, 'amp claude-code'),
+            'amp -m mode': amp(['-m', 'claude-code'], said, 'amp claude-code'),
+            'amp -m model': amp(
+                ['-m', 'anthropic/opus'], said, f'amp anthropic/{opus}'
+            ),
+            'amp --mode model': amp(
+                ['--mode', 'anthropic/opus'], said, f'amp anthropic/{opus}'
+            ),
             'amp features model': amp(
                 [*model('anthropic/opus'), '--features', 'model:x'],
                 said,

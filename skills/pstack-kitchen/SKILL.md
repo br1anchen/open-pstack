@@ -76,6 +76,7 @@ which skills build a run's commands came from. Every command runs in Python, in 
    An alias (`opus`, `sonnet`, `fable`) means the latest version of that family.
    The store records the version that ran: the model of the sidekick's last turn
    before the dispatch, from Claude's transcript or Amp's thread export, else the
+   configured name. A mode, or a model set by `--features model:`, keeps its
    configured name.
 
    Gates waiting for a slot take it in arrival order, whichever kitchen

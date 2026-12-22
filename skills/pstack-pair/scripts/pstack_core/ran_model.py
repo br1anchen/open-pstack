@@ -54,8 +54,9 @@ def amp_model_ran(thread):
 
 
 def ran_label(kind, args, session=None, thread=''):
-    """model_label(kind, args) with the model replaced by the one the agent's record says ran. A --model or -m that already names that model (with
-    or without its date) keeps the configured label, as do a model chosen by --mode or --features and a record that cannot be read."""
+    """model_label(kind, args) with the model replaced by the one the agent's record says ran. A chosen model that already names it (with or without
+    its date) keeps the configured label, as do a mode, a model set by --features model: and a record that cannot be read. An amp role's --model, -m
+    or --mode is a model only as provider/name; its -m and --mode otherwise name a mode."""
     configured = model_label(kind, args)
     try:
         if kind == 'claude':
@@ -80,6 +81,10 @@ def ran_label(kind, args, session=None, thread=''):
     if any(item.startswith('model:') for item in features):
         return configured
     model = parsed.last('--model') or parsed.last('-m') or ''
+    if kind == 'amp':
+        model = model or parsed.last('--mode') or ''
+        if model and '/' not in model:
+            return configured
     if not model:
         takes_any = kind == 'claude' and not parsed.last('--mode')
         return f'{kind} {reported}' if takes_any else configured
