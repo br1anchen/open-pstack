@@ -321,14 +321,23 @@ def record_dispatch(store, brief, now=None, ran=None):
 
 
 def record_sidekick_thread(store, thread):
-    """.sidekick_threads: the threads each sidekick model ran in (a backend whose roles are threads names them), for the run's cost by model."""
+    """.sidekick_threads: the threads each sidekick model ran in (a backend whose roles are threads names them), for the run's cost by model. A thread
+    is under one label, the newest, since its cost is one figure."""
     if not thread:
         return
 
     def mutate(doc):
         label = text_at(peek(doc, 'dispatch'), 'sidekick')
         threads = member(doc, 'sidekick_threads')
-        if label and thread not in names(threads, label):
+        if not label:
+            return
+        for other in [key for key in threads if key != label]:
+            held = names(threads, other)
+            if thread in held:
+                threads[other] = [t for t in held if t != thread]
+                if not threads[other]:
+                    del threads[other]
+        if thread not in names(threads, label):
             threads[label] = [*names(threads, label), thread]
 
     update(store, mutate)

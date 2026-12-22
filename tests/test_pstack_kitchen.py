@@ -19679,6 +19679,41 @@ class AmpKitchenTests(KitchenScriptTests):
             {'001-util': 'amp zhipuai/glm-5.3', '002-more': 'amp zhipuai/glm-5.3'},
         )
 
+    def test_a_relabelled_sidekick_thread_is_under_the_newest_label_and_charged_once(
+        self,
+    ):
+        sidekick = amp_thread(1)
+        pair = self.state()
+        pair['sidekick']['start_args'] = ['--model', 'anthropic/opus']
+        pair['sidekick_threads'] = {'amp m/one': ['T-aaaa1']}
+        (self.store / 'pair.json').write_text(json.dumps(pair))
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        self.assertEqual(
+            self.state()['sidekick_threads']['amp anthropic/opus'], [sidekick]
+        )
+        (self.fake / 'amp-model').mkdir()
+        (self.fake / 'amp-model' / sidekick).write_text('claude-opus-5-6')
+        self.dispatch(self.brief('002', 'more', ['src/**', 'tests/**']))
+        self.assertEqual(
+            self.state()['sidekick_threads'],
+            {
+                'amp m/one': ['T-aaaa1'],
+                'amp anthropic/claude-opus-5-6': [sidekick],
+            },
+        )
+        (self.fake / 'amp-cost').mkdir()
+        (self.fake / 'amp-cost' / sidekick).write_text('2.00')
+        costs = [
+            line.strip()
+            for line in self.run_sh('retro', str(self.store)).splitlines()
+            if 'sidekick cost' in line
+        ]
+        self.assertEqual(len([line for line in costs if sidekick in line]), 1, costs)
+        self.assertIn(
+            f'sidekick cost amp anthropic/claude-opus-5-6: $2.00 over 1 thread: {sidekick}',
+            costs,
+        )
+
     def test_retro_prints_the_sidekick_model_table_and_each_models_thread_cost(self):
         write_sidekick_store(self.store, *two_model_run())
         pair = self.state()

@@ -753,7 +753,7 @@ The pair's store under `${XDG_STATE_HOME:-$HOME/.local/state}/pstack/kitchen/run
 | `pair.json` `.master.previous` | `kitchen.sh rotate-master`, cleared by `take-master` | the old master during a hand-over, whose pane the new master closes |
 | `pair.json` `.sidekick_choice` | `kitchen.sh init` | the `[[sidekick.alternate]]` entry this run starts, with its label |
 | `pair.json` `.dispatch.sidekick`, `.sidekick_models` | `kitchen.sh dispatch` | each brief's sidekick as `<kind> <model>`, the model of its last turn before the dispatch (from Claude's transcript or Amp's thread export), else the configured name; `.sidekick_models` keeps it per unit |
-| `pair.json` `.sidekick_threads` | `kitchen.sh dispatch`, under Amp threads | the threads each sidekick model ran in |
+| `pair.json` `.sidekick_threads` | `kitchen.sh dispatch`, under Amp threads | the threads each sidekick model ran in, a thread under its newest label only |
 | `pair.json` `.anchor` | `init`, `take-master`, under Amp threads | `thread`: the current master, top-level and the parent of every role thread (`nest`); `title`: the anchor title the master thread carries; `previous`: the masters that held it |
 | `nest-pending.tsv` | `kitchen.sh` starts, `kitchen.sh nest` | one row per thread waiting for its parent; a later `nested` row closes it |
 | `snooze.tsv` | `kitchen.sh snooze --done`, `--wake` | one row per change: time, thread, role, `snoozed` or `awake`; the newest row of a thread is its state |
