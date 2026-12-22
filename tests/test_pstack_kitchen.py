@@ -11549,7 +11549,11 @@ esac
         self.assertEqual(
             plain[0], 'export PSTACK_KITCHEN_ROLE=verifier PSTACK_KITCHEN_RUN=demo'
         )
-        self.assertIn(' gate app behavioral ', plain[1])
+        self.assertRegex(
+            plain[1],
+            r'^python3 \S+kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
+        )
+        self.assertIn(' gate app behavioral ', plain[2])
         self.assertFalse(any(' setup' in line for line in plain))
 
     def test_the_unit_packet_puts_setup_ahead_of_the_gates(self):
@@ -11560,9 +11564,13 @@ esac
             block[0], 'export PSTACK_KITCHEN_ROLE=verifier PSTACK_KITCHEN_RUN=demo'
         )
         self.assertRegex(
-            block[1], r'^python3 \S+kitchen\.py --repo \S+/001-util-verify setup$'
+            block[1],
+            r'^python3 \S+kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
         )
-        self.assertIn(' gate app behavioral ', block[2])
+        self.assertRegex(
+            block[2], r'^python3 \S+kitchen\.py --repo \S+/001-util-verify setup$'
+        )
+        self.assertIn(' gate app behavioral ', block[3])
 
     def test_every_packet_states_the_write_rule_and_master_only_verify_lines_stay_out(
         self,
@@ -11840,7 +11848,7 @@ esac
                 'python3 K --repo S ',
                 re.sub(r'--base [0-9a-f]+', '--base BASE', l),
             )
-            for l in block[1:]
+            for l in block[2:]
         ]
         self.assertEqual(
             gates,
@@ -11865,7 +11873,7 @@ esac
                 'python3 K --repo S ',
                 re.sub(r'--base [0-9a-f]+', '--base BASE', l),
             )
-            for l in self.prove_block(self.store / 'verdicts/landing-v1-packet.md')[1:]
+            for l in self.prove_block(self.store / 'verdicts/landing-v1-packet.md')[2:]
         ]
         self.assertEqual(
             gates,
@@ -12488,9 +12496,13 @@ esac
         self.verify_landing()
         block = self.prove_block(self.store / 'verdicts/landing-v1-packet.md')
         self.assertRegex(
-            block[1], r'^python3 \S+kitchen\.py --repo \S+/000-landing-verify setup$'
+            block[1],
+            r'^python3 \S+kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
         )
-        self.assertIn(' gate app behavioral ', block[2])
+        self.assertRegex(
+            block[2], r'^python3 \S+kitchen\.py --repo \S+/000-landing-verify setup$'
+        )
+        self.assertIn(' gate app behavioral ', block[3])
 
     def standing_line(self):
         """A line of the test store's standing-orders.md that no other part of a packet repeats."""
