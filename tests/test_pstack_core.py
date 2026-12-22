@@ -20441,6 +20441,8 @@ class ClaudeSessionTests(unittest.TestCase):
             ['--session-id', 'x'],
             ['--from-pr', '1'],
             ['--fork-session'],
+            ['--teleport', 'x'],
+            ['-rabc'],
         ):
             with self.subTest(args=args):
                 self.spawn()
@@ -20536,6 +20538,12 @@ class RanLabelTests(unittest.TestCase):
             'amp export failing': amp(
                 model('anthropic/opus'), {}, 'amp anthropic/opus'
             ),
+            'transcript nested too deeply': claude(
+                model('sonnet'), ['[' * 200000], 'claude sonnet'
+            ),
+            'amp export nested too deeply': amp(
+                model('anthropic/opus'), '[' * 200000, 'amp anthropic/opus'
+            ),
             'another kind': (
                 'codex',
                 model('gpt'),
@@ -20549,7 +20557,9 @@ class RanLabelTests(unittest.TestCase):
                 (self.home / 'projects/p/id1.jsonl').unlink(missing_ok=True)
                 if rows:
                     self.transcript(*rows)
-                with mock.patch.object(ran_model.amp, 'export', return_value=export):
+                printed = export if isinstance(export, str) else json.dumps(export)
+                done = subprocess.CompletedProcess([], 0, printed, '')
+                with mock.patch.object(ran_model.amp, 'run', return_value=done):
                     self.assertEqual(
                         ran_model.ran_label(kind, args, session, 'T-1'), label
                     )

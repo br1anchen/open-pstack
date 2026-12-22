@@ -74,6 +74,7 @@ CLAUDE_SESSION_FLAGS = (
     '-c',
     '--from-pr',
     '--fork-session',
+    '--teleport',
 )
 
 
@@ -193,7 +194,11 @@ def session_args(kind, args):
     if (
         kind != 'claude'
         or not mux.get().launches_cli
-        or any(arg.split('=', 1)[0] in CLAUDE_SESSION_FLAGS for arg in args)
+        # -r also takes its id attached (-r<id>).
+        or any(
+            arg.split('=', 1)[0] in CLAUDE_SESSION_FLAGS or arg.startswith('-r')
+            for arg in args
+        )
     ):
         return args, ''
     session = str(uuid.uuid4())

@@ -29,7 +29,7 @@ def claude_model_ran(session):
             for line in f:
                 try:
                     row = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if not isinstance(row, dict) or row.get('type') != 'assistant':
                     continue

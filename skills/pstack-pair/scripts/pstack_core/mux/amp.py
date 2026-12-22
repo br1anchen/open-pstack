@@ -245,7 +245,7 @@ def export(thread):
     r = run(['amp', 'threads', 'export', thread])
     try:
         doc = json.loads(r.stdout) if r.returncode == 0 else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         doc = {}
     doc = doc if isinstance(doc, dict) else {}
     if _EXPORTS is not None:
