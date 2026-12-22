@@ -843,7 +843,7 @@ repository's origin (`$PSTACK_KITCHEN_STATE_BRANCH`; `none` keeps them on the ma
 merge: the ledger keeps this machine's rows for each run it holds and the branch's rows for every
 other run, and timings are the union of the rows by time. `init` pulls, `retro` pulls before it
 counts and pushes after, and `close` pushes, so a run on a fresh orb starts from every run before it.
-Under Amp threads a role pushes only `timings.tsv` (`state-sync` with the one file named): the branch's other files are carried through unchanged.
+Under Amp threads a role's `notify` syncs only `timings.tsv` with origin's state branch (`kitchen.py`'s `state_sync` with `files`): the branch's other files are carried through unchanged.
 A repo with no origin syncs nothing and says nothing. The branch holds run names, units, areas and
 findings: anyone who can read the repository can read them.
 
