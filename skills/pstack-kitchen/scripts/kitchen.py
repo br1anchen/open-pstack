@@ -122,6 +122,7 @@ class Kitchen:
     generated: list[Generated] = field(default_factory=list)
     playbook_target_tokens: int = 1500
     landing_plan: str = ''
+    min_free_gib: float = 0.0
 
 
 def _check_keys(table: dict, where: str, allowed: set[str]) -> None:
@@ -148,6 +149,12 @@ def _int(value, where: str, minimum: int = 0) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
         raise KitchenError(f'{where}: expected an integer >= {minimum}')
     return value
+
+
+def _gib(value, where: str) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+        raise KitchenError(f'{where}: expected a number of GiB, 0 or more')
+    return float(value)
 
 
 def _bool(value, where: str) -> bool:
@@ -379,7 +386,7 @@ def parse(data: dict) -> Kitchen:
     coverage = data.get('coverage', {})
     _check_keys(coverage, 'coverage', {'ignore'})
     resources = data.get('resources', {})
-    _check_keys(resources, 'resources', {'max_parallel_heavy'})
+    _check_keys(resources, 'resources', {'max_parallel_heavy', 'min_free_gib'})
     scratch = data.get('scratch', {})
     _check_keys(scratch, 'scratch', {'setup'})
     run = data.get('run', {})
@@ -411,6 +418,7 @@ def parse(data: dict) -> Kitchen:
             playbooks.get('target_tokens', 1500), 'playbooks.target_tokens', 1
         ),
         landing_plan=landing.get('plan', ''),
+        min_free_gib=_gib(resources.get('min_free_gib', 0), 'resources.min_free_gib'),
     )
 
 
@@ -830,6 +838,7 @@ def classify(
         'outside': outside or [],
         'bookkeeping': not changed and bool(outside),
         'scratch_setup': kitchen.scratch_setup,
+        'min_free_gib': kitchen.min_free_gib,
         'landing_plan': kitchen.landing_plan,
         'security': security,
     }
@@ -1286,6 +1295,25 @@ def host_load() -> tuple[float, int]:
         return os.getloadavg()[0], os.cpu_count() or 1
     except OSError:
         return 0.0, os.cpu_count() or 1
+
+
+def free_gib(path: Path) -> float:
+    """Free disk in GiB at the nearest existing ancestor of `path`, to one decimal; PSTACK_KITCHEN_FREE_GIB overrides it (tests)."""
+    raw = os.environ.get('PSTACK_KITCHEN_FREE_GIB')
+    if raw:
+        try:
+            value = float(raw)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError
+            return round(value, 1)
+        except ValueError:
+            raise KitchenError(
+                'PSTACK_KITCHEN_FREE_GIB: expected a number of GiB, such as "31.2"'
+            ) from None
+    near = path.absolute()
+    while not near.exists() and near != near.parent:
+        near = near.parent
+    return round(shutil.disk_usage(near).free / 2**30, 1)
 
 
 def verify_deadline(root: Path, profiles: list[str], with_setup: bool) -> dict:
@@ -4700,6 +4728,40 @@ def deadline(inv: Invocation, profiles: list[str], with_setup: bool = False) -> 
     return verify_deadline(repo_root(inv.root), profiles, with_setup)
 
 
+def disk(inv: Invocation, path: Path | None = None) -> dict:
+    """The free disk at `path` (default: the repo's root) against the kitchen's [resources].min_free_gib floor, 0 when none."""
+    root, kitchen, _ = open_kitchen(inv)
+    where = path or root
+    return {
+        'path': str(where),
+        'free_gib': free_gib(where),
+        'floor': kitchen.min_free_gib,
+    }
+
+
+def disk_floor_text(floor: float) -> str:
+    return f'{floor:g} GiB'
+
+
+def disk_under(r: dict) -> bool:
+    return r['floor'] > 0 and r['free_gib'] < r['floor']
+
+
+def disk_text(r: dict) -> str:
+    head = f'disk: {r["free_gib"]:.1f} GiB free at {r["path"]}'
+    if disk_under(r):
+        return f'{head}, under the {disk_floor_text(r["floor"])} floor ([resources].min_free_gib)'
+    if r['floor'] > 0:
+        return f'{head} (floor {disk_floor_text(r["floor"])})'
+    return f'{head} (no floor set)'
+
+
+DISK_UNDER_ADVICE = (
+    'write an inconclusive verdict that names the disk now: gates run under the '
+    'floor fail for want of space, not for the code'
+)
+
+
 def statedir(inv: Invocation) -> str:
     """The repo's kitchen state directory."""
     return str(state_dir(repo_root(inv.root)))
@@ -6271,6 +6333,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="the verifier packet's Lessons section for these briefs (no repo needed)",
     )
     lp.add_argument('briefs', type=Path, nargs='+')
+    dk = sub.add_parser(
+        'disk',
+        help='free disk against [resources].min_free_gib; exit 1 when under the floor',
+    )
+    dk.add_argument('path', type=Path, nargs='?')
     sub.add_parser('statedir', help="this repo's kitchen state directory")
     ss = sub.add_parser(
         'state-sync',
@@ -6470,6 +6537,15 @@ def main(argv: list[str] | None = None) -> int:
             print(state_sync_text(state_sync(inv, push=not args.no_push)))
             return 0
         root = repo_root(args.repo)
+        if args.cmd == 'disk':
+            r = disk(inv, args.path)
+            under = disk_under(r)
+            emit(
+                {**r, 'under': under},
+                args.json,
+                disk_text(r) + (f'\n{DISK_UNDER_ADVICE}' if under else ''),
+            )
+            return 1 if under else 0
         if args.cmd == 'timing' and args.deadline:
             r = deadline(inv, args.profiles, args.with_setup)
             emit(r, args.json, deadline_text(r))

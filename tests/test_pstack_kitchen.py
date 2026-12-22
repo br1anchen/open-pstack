@@ -278,6 +278,65 @@ class SchemaTests(KitchenTests):
         base['playbooks'] = {'target_tokens': 400}
         self.assertEqual(kitchen.parse(base).playbook_target_tokens, 400)
 
+    def test_disk_floor_takes_a_number_of_gib_and_nothing_else(self):
+        for value in ('-1', '"20"', 'true', '[]'):
+            with self.subTest(value=value):
+                self.write(
+                    '.agents/kitchen.toml',
+                    KITCHEN + f'\n[resources]\nmin_free_gib = {value}\n',
+                )
+                self.assertIn(
+                    'resources.min_free_gib: expected a number of GiB, 0 or more',
+                    self.run_kitchen('validate', code=1),
+                )
+        for value, floor in (('0', 0.0), ('20', 20.0), ('7.5', 7.5)):
+            with self.subTest(value=value):
+                base = tomllib.loads(KITCHEN)
+                base['resources'] = {'min_free_gib': tomllib.loads(f'v = {value}')['v']}
+                self.assertEqual(kitchen.parse(base).min_free_gib, floor)
+        self.assertEqual(kitchen.parse(tomllib.loads(KITCHEN)).min_free_gib, 0.0)
+
+    def test_disk_command_reports_the_free_disk_against_the_floor(self):
+        self.write(
+            '.agents/kitchen.toml', KITCHEN + '\n[resources]\nmin_free_gib = 20\n'
+        )
+        where = str(self.repo)
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '50'
+        self.assertEqual(
+            self.run_kitchen('--repo', where, 'disk').strip(),
+            f'disk: 50.0 GiB free at {where} (floor 20 GiB)',
+        )
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '12.44'
+        out = self.run_kitchen('--repo', where, 'disk', code=1)
+        self.assertEqual(
+            out.strip().splitlines(),
+            [
+                f'disk: 12.4 GiB free at {where}, under the 20 GiB floor ([resources].min_free_gib)',
+                'write an inconclusive verdict that names the disk now: gates run under the floor fail for want of space, not for the code',
+            ],
+        )
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '20'
+        self.assertIn('(floor 20 GiB)', self.run_kitchen('--repo', where, 'disk'))
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = 'lots'
+        self.assertIn(
+            'PSTACK_KITCHEN_FREE_GIB: expected a number of GiB',
+            self.run_kitchen('--repo', where, 'disk', code=1),
+        )
+
+    def test_disk_command_without_a_floor_says_so_and_exits_0(self):
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '1'
+        self.assertEqual(
+            self.run_kitchen('--repo', str(self.repo), 'disk').strip(),
+            f'disk: 1.0 GiB free at {self.repo} (no floor set)',
+        )
+
+    def test_disk_command_measures_the_given_path_or_its_nearest_existing_parent(self):
+        got = self.data(
+            '--repo', str(self.repo), 'disk', str(self.repo / 'no' / 'such')
+        )
+        self.assertEqual(got['path'], str(self.repo / 'no' / 'such'))
+        self.assertGreater(got['free_gib'], 0)
+
     def test_heavy_takes_true_false_or_a_list_of_stages(self):
         for value, stages in [
             ('true', {'fast', 'behavioral', 'landing'}),
