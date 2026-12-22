@@ -395,6 +395,17 @@ def chosen_verifier(store, root, c, brief, o):
     return entry, kind, raised
 
 
+def pulled_deadline_minutes(store, root, data, o):
+    """The deadline in minutes, sized from the freshest timings. Under Amp threads the gates ran on the roles' orbs and their timings reach this machine
+    only through origin's state branch, so it is pulled first and the deadline and the packet's gate medians read it, whatever --timeout says. Says so when the
+    pull failed."""
+    if mux.get().remote_roles:
+        pulled = sync_state(store, push=False)
+        if pulled.startswith('state: not synced'):
+            out(f'{pulled}\n')
+    return deadline_minutes(store, root, data, o)
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
@@ -416,13 +427,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     refuse_under_disk_floor(c)
     entry, kind, args_list = chosen_verifier(store, root, c, brief, o)
     vs.stop_old_verifiers(ctx, store)
-    # Under Amp threads the gates ran on the roles' orbs: their timings reach this machine only through origin's state branch, so the deadline and the
-    # packet's gate medians read the pulled rows, whatever --timeout says.
-    if mux.get().remote_roles and (pulled := sync_state(store, push=False)).startswith(
-        'state: not synced'
-    ):
-        out(f'{pulled}\n')
-    timeout_m = deadline_minutes(store, root, c.data, o)
+    timeout_m = pulled_deadline_minutes(store, root, c.data, o)
     scratch_id = '000-landing-verify' if o.landing else f'{last}-{slug}-verify'
     v = SimpleNamespace(
         ctx=ctx,
