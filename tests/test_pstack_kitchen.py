@@ -21634,7 +21634,9 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn(f'pstack-kitchen REPORT {ready}', out)
         self.assertEqual(len(self.thread_messages(AMP_MASTER)), 1)
 
-    def test_a_role_on_a_shared_machine_pushes_no_state(self):
+    def test_a_role_notify_pushes_state_under_amp_threads_and_nothing_on_a_shared_machine(
+        self,
+    ):
         origin = self.state_origin('1\tapp\tfast\tsidekick\tpass\t30\n')
         self.set_state(AMP_MASTER, 'tool_use')
         ready = self.store / 'reports/000-ready.md'
@@ -21644,6 +21646,12 @@ class AmpKitchenTests(KitchenScriptTests):
         )
         self.assertNotIn('state:', out)
         self.assertIsNone(self.branch_file(origin, 'timings.tsv'))
+        out = self.as_thread(amp_thread(1), 'notify', str(self.store), str(ready))
+        self.assertIn('state: origin kitchen-state merged (timings.tsv 1 rows)', out)
+        self.assertEqual(
+            self.branch_file(origin, 'timings.tsv'),
+            '1\tapp\tfast\tsidekick\tpass\t30\n',
+        )
 
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')
