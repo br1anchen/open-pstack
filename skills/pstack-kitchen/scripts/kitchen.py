@@ -161,7 +161,12 @@ def _int(value, where: str, minimum: int = 0) -> int:
 
 
 def _gib(value, where: str) -> float:
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value < 0
+    ):
         raise KitchenError(f'{where}: expected a number of GiB, 0 or more')
     return float(value)
 

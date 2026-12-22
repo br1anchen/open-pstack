@@ -479,7 +479,7 @@ class SchemaTests(KitchenTests):
         self.assertEqual(kitchen.parse(base).playbook_target_tokens, 400)
 
     def test_disk_floor_takes_a_number_of_gib_and_nothing_else(self):
-        for value in ('-1', '"20"', 'true', '[]'):
+        for value in ('-1', '"20"', 'true', '[]', 'nan', 'inf', '-inf'):
             with self.subTest(value=value):
                 self.write(
                     '.agents/kitchen.toml',
