@@ -39,7 +39,7 @@ exit 0
 HOOK
 chmod +x "$FAKE/hook"
 
-norm() { T="$T" S="$skills" perl -pe 's#\Q$ENV{S}\E#<SKILLS>#g; s#\Q$ENV{T}\E#<T>#g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/<TS>/g; s/\b1[0-9]{9}\b/<EPOCH>/g; s/[0-9a-f]{7,40}/<SHA>/g'; }
+norm() { T="$T" S="$skills" perl -pe 's#\Q$ENV{S}\E#<SKILLS>#g; s#\Q$ENV{T}\E#<T>#g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/<TS>/g; s/\b1[0-9]{9}\b/<EPOCH>/g; s/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<UUID>/g; s/[0-9a-f]{7,40}/<SHA>/g'; }
 run() {
 	printf '\n$ pair.sh %s\n' "$*" | norm
 	local out code

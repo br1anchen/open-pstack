@@ -24,7 +24,7 @@ kinds: master claude, sidekick codex, consultant claude
   rex send-key -b block:b1 enter
   rex block inspect block:b1 --json
   rex split -b block:b1 --split right --focus=false -c <T>/repo --json
-  rex send -b block:b2 -- nocorrect claude --strict-mcp-config --mcp-config <SKILLS>/pstack-pair/scripts/../references/no-mcp.json
+  rex send -b block:b2 -- nocorrect claude --strict-mcp-config --mcp-config <SKILLS>/pstack-pair/scripts/../references/no-mcp.json --session-id <UUID>
   rex send-key -b block:b2 enter
   rex block rename block:b2 demo-consultant
   rex send -b block:b2 -- Load the pstack-trio skill from ~/.agents/skills/pstack-trio/SKILL.md and take the consultant role (generation 1, pane block:b2). Trio store: <T>/state/pstack/trio/demo. Follow its bootstrap steps, write advice/000-ready.md, and reply READY. Never paste credentials, tokens, private keys, `.env` content, env dumps, Authorization headers or raw command output that holds them; write `[REDACTED: <kind>]`.

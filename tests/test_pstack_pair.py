@@ -649,7 +649,7 @@ class FreshSessionTests(unittest.TestCase):
         ][-1]
         current = str(skills / 'pstack-pair/scripts/../references/no-mcp.json')
         self.assertNotIn(old, start)
-        self.assertTrue(start.endswith(f'--model m --mcp-config {current}'), start)
+        self.assertIn(f'--model m --mcp-config {current} --session-id ', start)
         self.assertEqual(
             state()['sidekick']['start_args'], ['--model', 'm', '--mcp-config', current]
         )

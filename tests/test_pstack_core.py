@@ -20374,6 +20374,87 @@ class AgentStartRetryTests(unittest.TestCase):
         self.assertEqual(len(self.starts()), 2)
 
 
+class ClaudeSessionTests(unittest.TestCase):
+    """spawn_role's --session-id: a new one for each start attempt of a launched claude, recorded on the role and kept out of start_args."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = f'{tmp.name}/st'
+        os.mkdir(self.store)
+        with open(f'{self.store}/pair.json', 'w') as f:
+            json.dump({'cwd': tmp.name, 'sidekick': {'name': 's1'}}, f)
+
+    def spawn(self, kind='claude', args=(), pane='', results=(True,)):
+        """(role entry, the arguments of each start attempt) after one spawn_role."""
+        from pstack_core import spawn
+
+        attempts = []
+        answers = list(results)
+        backend = mock.Mock(launches_cli=True, waits=True)
+        backend.pane_exists.return_value = False
+
+        def start(name, kind, pane, args, timeout, **streams):
+            attempts.append(list(args))
+            return mock.Mock(ok=answers.pop(0), out='')
+
+        backend.start.side_effect = start
+        request = spawn.SpawnRequest(kind, 'none', pane=pane, args=tuple(args))
+        with (
+            mock.patch.object(spawn.mux, 'get', return_value=backend),
+            mock.patch.object(spawn, 'agent_status', return_value='absent'),
+            mock.patch.object(spawn, 'require_kind_runs'),
+            mock.patch.object(spawn, 'mode_of_this_shell', return_value='auto'),
+            mock.patch.object(spawn, 'refuse_untrusted'),
+            mock.patch.object(spawn, 'new_pane', return_value='p2'),
+            mock.patch.object(spawn, 'bootstrap_role', return_value=0),
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(spawn.spawn_role(None, self.store, 'sidekick', request), 0)
+        with open(f'{self.store}/pair.json') as f:
+            return json.load(f)['sidekick'], attempts
+
+    def given(self, args):
+        return args[args.index('--session-id') + 1]
+
+    def test_a_retry_in_a_new_pane_uses_a_second_id_and_records_that_one(self):
+        entry, (first, second) = self.spawn(pane='p1', results=(False, True))
+        self.assertNotEqual(self.given(first), self.given(second))
+        self.assertEqual(entry['session'], {'kind': 'id', 'value': self.given(second)})
+        self.assertNotIn('--session-id', entry['start_args'])
+
+    def test_a_rotation_on_the_recorded_start_args_uses_a_new_id(self):
+        before, (first,) = self.spawn(args=['--model', 'sonnet'])
+        after, (second,) = self.spawn(args=before['start_args'])
+        self.assertNotEqual(self.given(first), self.given(second))
+        self.assertEqual(second.count('--session-id'), 1)
+        self.assertEqual(after['session']['value'], self.given(second))
+
+    def test_arguments_that_name_or_resume_a_session_get_no_id_and_clear_the_old(self):
+        for args in (
+            ['--resume', 'x'],
+            ['--resume=x'],
+            ['-r', 'x'],
+            ['--continue'],
+            ['-c'],
+            ['--session-id', 'x'],
+            ['--from-pr', '1'],
+            ['--fork-session'],
+        ):
+            with self.subTest(args=args):
+                self.spawn()
+                entry, (attempt,) = self.spawn(args=args)
+                self.assertEqual(attempt[-len(args) :], args)
+                self.assertNotIn('session', entry)
+
+    def test_a_failover_to_another_kind_leaves_no_claude_session(self):
+        self.spawn()
+        entry, (attempt,) = self.spawn(kind='codex')
+        self.assertNotIn('--session-id', attempt)
+        self.assertNotIn('session', entry)
+
+
 class ReportReadyTests(unittest.TestCase):
     def test_a_done_report_is_withheld_when_the_steps_cannot_be_read(self):
         with tempfile.TemporaryDirectory() as tmp:

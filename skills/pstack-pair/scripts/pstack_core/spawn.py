@@ -5,6 +5,7 @@ import io
 import os
 import sys
 import time
+import uuid
 from dataclasses import dataclass, replace
 
 from . import agents, mux
@@ -62,6 +63,17 @@ FRESH_SESSION_FLAGS = (
     '--session',
     '--session-id',
     '--fork',
+)
+
+# Claude arguments that name or resume a session, so a start adds no --session-id of its own.
+CLAUDE_SESSION_FLAGS = (
+    '--session-id',
+    '--resume',
+    '-r',
+    '--continue',
+    '-c',
+    '--from-pr',
+    '--fork-session',
 )
 
 
@@ -175,8 +187,21 @@ def report_live(store, role, name, status, ready):
     return 0
 
 
+def session_args(kind, args):
+    """(args, session id) for one start attempt: a claude that a backend launches gets a fresh --session-id, so its transcript can be found later;
+    '' and the arguments as they are otherwise, or when they already name or resume a session."""
+    if (
+        kind != 'claude'
+        or not mux.get().launches_cli
+        or any(arg.split('=', 1)[0] in CLAUDE_SESSION_FLAGS for arg in args)
+    ):
+        return args, ''
+    session = str(uuid.uuid4())
+    return [*args, '--session-id', session], session
+
+
 def start_agent(store, role, name, request, args, cwd):
-    """(pane, whether a prime-agent failed to start): the agent starts in the pane asked for, else the role's recorded pane when the multiplexer still has it,
+    """(pane, whether a prime-agent failed to start, the session id the started claude was given or ''): the agent starts in the pane asked for, else the role's recorded pane when the multiplexer still has it,
     else in a new pane. A failed start in a given pane falls back to a new one, except for a prime-agent, whose pane and launch stay for inspection."""
     kind, pane, prime_start_failed = request.kind, request.pane, False
     if not pane:
@@ -184,8 +209,9 @@ def start_agent(store, role, name, request, args, cwd):
         if previous and mux.get().pane_exists(previous):
             pane = previous
     if pane:
+        attempt, session = session_args(kind, args)
         r = mux.get().start(
-            name, kind, pane, args, request.timeout, stdout=PIPE, stderr=MERGED
+            name, kind, pane, attempt, request.timeout, stdout=PIPE, stderr=MERGED
         )
         if r.ok:
             print(f'reused pane {pane}')
@@ -200,7 +226,8 @@ def start_agent(store, role, name, request, args, cwd):
                 pane = ''
     if not pane:
         pane = new_pane(store, role, request.anchor, request.direction, cwd)
-        r = mux.get().start(name, kind, pane, args, request.timeout, stderr=None)
+        attempt, session = session_args(kind, args)
+        r = mux.get().start(name, kind, pane, attempt, request.timeout, stderr=None)
         if not r.ok:
             if kind == 'prime-agent':
                 prime_start_failed = True
@@ -211,10 +238,10 @@ def start_agent(store, role, name, request, args, cwd):
                     f'agent start failed in {pane}; inspect: {mux.get().inspect_pane(pane)}',
                     pane,
                 )
-    return pane, prime_start_failed
+    return pane, prime_start_failed, session
 
 
-def record_started(store, role, kind, pane, args, permission, master_mode):
+def record_started(store, role, kind, pane, args, permission, master_mode, session=''):
     """The role's entry in pair.json once its agent started: pane, kind, start arguments, the next generation, and the permission both agents run with."""
     now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
@@ -227,6 +254,10 @@ def record_started(store, role, kind, pane, args, permission, master_mode):
             list(args),
         )
         entry['generation'] = count(entry, 'generation') + 1
+        if session:
+            entry['session'] = {'kind': 'id', 'value': session}
+        else:
+            entry.pop('session', None)
         entry['bootstrap_pending'] = True
         # Where a spawn does not wait for READY (Amp threads, subagents) the replacement is what a finished unit asked for, so the flag goes with the
         # generation it asked to replace; bootstrap_pending still keeps the next task away until READY. Where it waits, READY clears it (mark_ready).
@@ -352,8 +383,10 @@ def spawn_role(ctx, store, role, request):
     status = agent_status(name)
     if status != 'absent':
         return report_live(store, role, name, status, ready_file(store, role))
-    pane, prime_start_failed = start_agent(store, role, name, request, args, cwd)
-    record_started(store, role, kind, pane, args, permission, master_mode)
+    pane, prime_start_failed, session = start_agent(
+        store, role, name, request, args, cwd
+    )
+    record_started(store, role, kind, pane, args, permission, master_mode, session)
     if kind == 'prime-agent':
         record_prime_start(store, role, name, pane, cwd, prime_start_failed)
     print(
