@@ -21510,6 +21510,95 @@ class AmpKitchenTests(KitchenScriptTests):
             self.as_thread(verifier, 'notify', str(self.store), str(packet)),
         )
 
+    def state_origin(self, row=None):
+        """A bare origin for the repo, and (with row) one timing row in the state directory the roles on this machine record into."""
+        origin = Path(self.tmp.name) / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        if row:
+            state_dir = Path(
+                subprocess.run(
+                    [sys.executable, str(script), '--repo', str(self.repo), 'statedir'],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=60,
+                ).stdout.strip()
+            )
+            (state_dir / 'timings.tsv').write_text(row)
+        return origin
+
+    def branch_file(self, origin, name):
+        shown = subprocess.run(
+            ['git', '--git-dir', str(origin), 'show', f'kitchen-state:{name}'],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return shown.stdout if shown.returncode == 0 else None
+
+    def test_a_verifiers_notify_pushes_the_timings_its_orb_recorded_to_the_state_branch(
+        self,
+    ):
+        row = '1\tapp\tbehavioral\tverifier\tpass\t600\n'
+        origin = self.state_origin(row)
+        self.verify_started('001')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(amp_thread(2), 'notify', str(self.store), str(verdict))
+        self.assertRegex(
+            out,
+            r'state: origin kitchen-state merged \(timings.tsv 1 rows\); pushed [0-9a-f]{9}\n',
+        )
+        self.assertEqual(self.branch_file(origin, 'timings.tsv'), row)
+        # only the timings travel: the branch holds no ledger a role could have reverted
+        self.assertIsNone(self.branch_file(origin, 'ledger.tsv'))
+        self.assertTrue(out.strip().splitlines()[-1].startswith('pstack-file: '), out)
+
+    def test_a_sidekicks_finish_pushes_the_timings_state_but_a_refused_finish_pushes_nothing(
+        self,
+    ):
+        row = '1\tapp\tfast\tsidekick\tpass\t30\n'
+        origin = self.state_origin(row)
+        sidekick = amp_thread(1)
+        self.set_state(AMP_MASTER, 'tool_use')
+        ready = self.store / 'reports/000-ready.md'
+        ready.write_text('# Report 000: ready\n\nstatus: nonsense\nhead: r1\n')
+        self.as_thread(sidekick, 'finish', str(self.store), str(ready), code=2)
+        self.assertIsNone(self.branch_file(origin, 'timings.tsv'))
+        ready.write_text('# Report 000: ready\n\nstatus: done\nhead: r1\n')
+        out = self.as_thread(sidekick, 'finish', str(self.store), str(ready))
+        self.assertIn('state: origin kitchen-state merged (timings.tsv 1 rows)', out)
+        self.assertEqual(self.branch_file(origin, 'timings.tsv'), row)
+
+    def test_an_unreachable_origin_says_the_state_did_not_sync_and_the_report_is_still_sent(
+        self,
+    ):
+        origin = self.state_origin('1\tapp\tfast\tsidekick\tpass\t30\n')
+        self.git('remote', 'set-url', 'origin', str(origin.parent / 'gone.git'))
+        self.set_state(AMP_MASTER, 'tool_use')
+        ready = self.store / 'reports/000-ready.md'
+        ready.write_text('# Report 000: ready\n\nstatus: done\nhead: r1\n')
+        out = self.as_thread(amp_thread(1), 'finish', str(self.store), str(ready))
+        self.assertIn('state: not synced (origin unreachable', out)
+        self.assertIn(f'pstack-kitchen REPORT {ready}', out)
+        self.assertEqual(len(self.thread_messages(AMP_MASTER)), 1)
+
+    def test_a_role_on_a_shared_machine_pushes_no_state(self):
+        origin = self.state_origin('1\tapp\tfast\tsidekick\tpass\t30\n')
+        self.set_state(AMP_MASTER, 'tool_use')
+        ready = self.store / 'reports/000-ready.md'
+        ready.write_text('# Report 000: ready\n\nstatus: done\nhead: r1\n')
+        out = self.as_thread(
+            amp_thread(1), 'notify', str(self.store), str(ready), mux='subagents'
+        )
+        self.assertNotIn('state:', out)
+        self.assertIsNone(self.branch_file(origin, 'timings.tsv'))
+
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')
         (self.fake / 'amp-preflight-fail').write_text('a/one\nb/two\n')

@@ -58,6 +58,15 @@ def sync_state(store, push, files=None):
     return '' if r.get('why') == 'no origin remote' else k.state_sync_text(r)
 
 
+def push_role_state(store):
+    """The line for a role handing work back under Amp threads, where its gates ran on an orb of its own: it publishes the timings that orb recorded
+    to origin's state branch, so the master's `verify` can size the next verifier from them. Only the timings travel, never the ledger, which the
+    master owns. Herdr, Rex and subagents share the master's state directory, so nothing is pushed there ('')."""
+    if not mux.get().remote_roles:
+        return ''
+    return sync_state(store, push=True, files=('timings.tsv',))
+
+
 MAINTAIN = "maintenance (this run's steps touched the code these cover; ask the human once, then each pass is a brief scoped to the skill's directory):\n"
 
 
