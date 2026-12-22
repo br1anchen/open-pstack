@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from pstack_core import git
+from pstack_core import git, mux
 from pstack_core.store import expected_report, header_field, read, read_text, write_text
 
 from . import kpy, verdict_ledger
@@ -351,13 +351,22 @@ class Packet:
 PACKET_RULE = 'Write rule: you write only your verdict file and the scratch worktree you were given; work only in that worktree and write nothing else but the verdict.'
 
 
+def disk_line(p):
+    """The packet's `disk:` header: the free disk at the scratch when the packet was written, against the kitchen's floor. Under Amp threads the verifier
+    runs in an orb of its own, so the reading is the master's machine's and says so."""
+    kitchen = kpy.kitchen_py
+    reading = kitchen.disk_reading(Path(p.scratch), p.data.get('min_free_gib') or 0)
+    where = " (measured on the master's machine)" if mux.get().remote_roles else ''
+    return f'{kitchen.disk_text(reading)}{where}'
+
+
 def landing_sections(p, parts):
     """Adds the packet's opening for a landing to parts: the stack's header with the units verified on their own and those folded in, each covered unit's
     goal, the Acceptance of each folded unit, and the Verification of the plans the briefs name."""
     parts += [
         f'# Verify landing: the stack at {p.head[:9]}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\n'
         f'range: {p.base}..{p.head}\nrisk: landing\nunits: landing\nverifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\n'
-        f'deadline: {p.timeout_m}m from now\n\n',
+        f'deadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',
         '## Stack\n\n',
     ]
@@ -475,7 +484,7 @@ def unit_sections(p, parts):
     parts += [
         f'# Verify {p.last}: {p.slug}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\nrange: {p.base}..{p.head}\n'
         f'risk: {p.risk}\nunits: {" ".join(p.units)}\nverifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\n'
-        f'deadline: {p.timeout_m}m from now\n\n',
+        f'deadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',
     ]
     if p.covered:
@@ -545,6 +554,9 @@ def prove_section(p, parts):
     ]
     parts.append(f' PSTACK_KITCHEN_RUN={read(p.store, "slug")}\n')
     tool = f'{p.tool_dir}/kitchen.py' + (f' --config {p.config}' if p.config else '')
+    parts.append(
+        f'python3 {tool} --repo {p.scratch} disk # first: exit 1 means write an inconclusive verdict that names the disk now\n'
+    )
     if p.data.get('scratch_setup') or []:
         parts.append(f'python3 {tool} --repo {p.scratch} setup\n')
     forked = git.run(p.root, 'merge-base', p.base, p.head, quiet=True)

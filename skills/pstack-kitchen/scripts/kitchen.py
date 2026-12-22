@@ -4728,15 +4728,15 @@ def deadline(inv: Invocation, profiles: list[str], with_setup: bool = False) -> 
     return verify_deadline(repo_root(inv.root), profiles, with_setup)
 
 
+def disk_reading(path: Path, floor: float) -> dict:
+    """The free disk at `path` against `floor` GiB (0 when none)."""
+    return {'path': str(path), 'free_gib': free_gib(path), 'floor': floor}
+
+
 def disk(inv: Invocation, path: Path | None = None) -> dict:
-    """The free disk at `path` (default: the repo's root) against the kitchen's [resources].min_free_gib floor, 0 when none."""
+    """The free disk at `path` (default: the repo's root) against the kitchen's [resources].min_free_gib floor."""
     root, kitchen, _ = open_kitchen(inv)
-    where = path or root
-    return {
-        'path': str(where),
-        'free_gib': free_gib(where),
-        'floor': kitchen.min_free_gib,
-    }
+    return disk_reading(path or root, kitchen.min_free_gib)
 
 
 def disk_floor_text(floor: float) -> str:

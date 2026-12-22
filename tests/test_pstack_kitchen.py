@@ -13557,6 +13557,78 @@ esac
             else next((self.store / 'verdicts').glob('001-*-packet.md')).read_text(),
         )
 
+    def declare_disk_floor(self, gib=20):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(toml.read_text() + f'\n[resources]\nmin_free_gib = {gib}\n')
+        self.commit('declare a disk floor')
+
+    def disk_unit(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 7\n')
+        self.write('tests/test_app.py', 'x = 7\n')
+        self.done(b, self.commit('util'))
+        (self.fake / 'verdict-mode').write_text('slow')
+
+    def test_verify_refuses_under_the_disk_floor_before_it_records_or_starts_anything(
+        self,
+    ):
+        self.declare_disk_floor()
+        self.disk_unit()
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '5'
+        scratch_root = Path(self.env['XDG_STATE_HOME']) / 'pstack/scratch'
+        out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=5)
+        self.assertIn(
+            f'verify: 5.0 GiB free at {scratch_root}, under the 20 GiB floor ([resources].min_free_gib); free disk space, then run verify again',
+            out,
+        )
+        self.assertFalse(self.state().get('verifying'))
+        self.assertEqual(list(scratch_root.glob('**/*verify*')), [])
+        self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
+
+    def test_a_verifier_packet_records_the_free_disk_and_runs_the_disk_command_first(
+        self,
+    ):
+        self.declare_disk_floor()
+        self.declare_setup()
+        self.disk_unit()
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '50'
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+        packet = next((self.store / 'verdicts').glob('001-*-packet.md')).read_text()
+        self.assertRegex(
+            packet,
+            r'deadline: \d+m from now\ndisk: 50\.0 GiB free at \S+ \(floor 20 GiB\)\n\n',
+        )
+        commands = packet.split('## Prove', 1)[1].split('```bash\n', 1)[1].splitlines()
+        self.assertTrue(commands[0].startswith('export PSTACK_KITCHEN_ROLE=verifier'))
+        first = next(c for c in commands if ' --repo ' in c)
+        self.assertRegex(
+            first,
+            r'kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
+        )
+        self.assertLess(
+            commands.index(first),
+            next(i for i, c in enumerate(commands) if c.endswith(' setup')),
+        )
+
+    def test_a_landing_packet_records_the_free_disk_too(self):
+        self.declare_disk_floor()
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 5\n')
+        self.write('tests/test_app.py', 'x = 5\n')
+        self.done(b, self.commit('util'))
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '50'
+        self.run_sh('verify', str(self.store), '--timeout', '60', '001')
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        self.run_sh('verify', str(self.store), '--timeout', '60', '--landing')
+        landing = (self.store / 'verdicts/landing-v1-packet.md').read_text()
+        self.assertRegex(
+            landing,
+            r'deadline: \d+m from now\ndisk: 50\.0 GiB free at \S+ \(floor 20 GiB\)\n\n',
+        )
+
     def test_the_load_factor_is_capped_and_a_setup_row_is_ignored_without_declared_setup(
         self,
     ):
@@ -20874,6 +20946,22 @@ class AmpKitchenTests(KitchenScriptTests):
             for line in (self.store / 'events.tsv').read_text().splitlines()
             if '\tmaster\tfailover\t' in line and 'verifier:' in line
         ]
+
+    def test_verify_under_the_disk_floor_still_starts_under_amp_and_the_packet_names_the_masters_disk(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(toml.read_text() + '\n[resources]\nmin_free_gib = 20\n')
+        self.commit('declare a disk floor')
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '5'
+        out = self.verify_started('001')
+        self.assertNotIn('under the 20 GiB floor ([resources].min_free_gib);', out)
+        self.assertTrue(self.state().get('verifying'))
+        packet = next((self.store / 'verdicts').glob('001-*-packet.md')).read_text()
+        self.assertRegex(
+            packet,
+            r"disk: 5\.0 GiB free at \S+, under the 20 GiB floor \(\[resources\]\.min_free_gib\) \(measured on the master's machine\)\n\n",
+        )
 
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')

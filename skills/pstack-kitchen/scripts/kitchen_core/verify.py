@@ -16,11 +16,12 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
-from pstack_core import git
+from pstack_core import git, mux
 from pstack_core.commands.report import require_pair
-from pstack_core.commands.scratch import make_scratch
+from pstack_core.commands.scratch import make_scratch, scratch_root
 from pstack_core.errors import (
     BadRevision,
     CloseHeld,
@@ -360,10 +361,26 @@ def refuse_after_reject(store, units):
             )
 
 
+def refuse_under_disk_floor(c):
+    """A verifier on this machine under the repo's free-disk floor fails for want of space, not for the code, so refuse before anything is recorded or
+    started. A gates-mode verdict starts no verifier, and under Amp threads the verifier's orb is its own: the packet's first command checks that one."""
+    floor = c.data.get('min_free_gib') or 0
+    if floor <= 0 or c.mode == 'gates' or mux.get().remote_roles:
+        return
+    kitchen = kpy.kitchen_py
+    root = scratch_root()
+    free = kpy.call(kitchen.free_gib, Path(root))
+    if free < floor:
+        raise ToolFailed(
+            5,
+            f'verify: {free:.1f} GiB free at {root}, under the {kitchen.disk_floor_text(floor)} floor ([resources].min_free_gib); '
+            'free disk space, then run verify again',
+        )
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
-    data = c.data
     last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
     if c.mode == 'gates':
         refuse_after_reject(store, [u for u in allunits if u not in o.covered])
@@ -379,9 +396,10 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         vs.handoff_due(store, landing=o.landing)
         return 0
     # The verifier is chosen first, so a bad entry (a model id its agent refuses) exits with the earlier verifier untouched; that one, if still running, is then stopped or this call refuses.
+    refuse_under_disk_floor(c)
     entry, kind, args_list = choose_verifier(store, root, c.cls, o)
     vs.stop_old_verifiers(ctx, store)
-    timeout_m = deadline_minutes(store, root, data, o)
+    timeout_m = deadline_minutes(store, root, c.data, o)
     scratch_id = '000-landing-verify' if o.landing else f'{last}-{slug}-verify'
     v = SimpleNamespace(
         ctx=ctx,
@@ -396,7 +414,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         head=c.head,
         cls=c.cls,
         risk=c.risk,
-        data=data,
+        data=c.data,
         verdict=verdict,
         packet=packet,
         timeout_m=timeout_m,
