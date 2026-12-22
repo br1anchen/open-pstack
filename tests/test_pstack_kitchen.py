@@ -21575,6 +21575,52 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn('state: origin kitchen-state merged (timings.tsv 1 rows)', out)
         self.assertEqual(self.branch_file(origin, 'timings.tsv'), row)
 
+    def push_state_from_another_orb(self, rows):
+        """Rows another orb recorded, on origin's state branch and nowhere in this machine's state directory."""
+        with mock.patch.dict(
+            os.environ, {'XDG_STATE_HOME': str(Path(self.tmp.name) / 'state-orb')}
+        ):
+            d = kitchen.state_dir(kitchen.repo_root(str(self.repo)))
+            (d / 'timings.tsv').write_text(rows)
+            return kitchen.state_sync(kitchen.Invocation(str(self.repo)))
+
+    def test_verify_pulls_the_state_branch_first_so_the_deadline_and_the_packet_read_measured_gate_times(
+        self,
+    ):
+        self.state_origin()
+        rows = ''.join(
+            f'{n}\tapp\tbehavioral\tverifier\tpass\t600\n' for n in range(1, 4)
+        )
+        self.assertTrue(self.push_state_from_another_orb(rows)['pushed'])
+        out = self.verify_started('001')
+        self.assertIn('deadline 45m (floor 45m): 3 x 10m gates,', out)
+        self.assertNotIn('none measured', out)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertIn('# median 10m 0s over 3 runs', packet)
+        self.assertNotIn('state:', out)
+
+    def test_verify_with_a_timeout_still_pulls_the_state_branch_for_the_packets_gate_medians(
+        self,
+    ):
+        self.state_origin()
+        rows = ''.join(
+            f'{n}\tapp\tbehavioral\tverifier\tpass\t600\n' for n in range(1, 4)
+        )
+        self.push_state_from_another_orb(rows)
+        out = self.verify_started('001', '--timeout', '30')
+        self.assertIn('deadline 30m (--timeout)', out)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertIn('# median 10m 0s over 3 runs', packet)
+
+    def test_verify_with_an_unreachable_state_branch_says_so_and_still_starts_the_verifier(
+        self,
+    ):
+        origin = self.state_origin()
+        self.git('remote', 'set-url', 'origin', str(origin.parent / 'gone.git'))
+        out = self.verify_started('001')
+        self.assertIn('state: not synced (origin unreachable', out)
+        self.assertIn('3 x 0m gates (none measured)', out)
+
     def test_an_unreachable_origin_says_the_state_did_not_sync_and_the_report_is_still_sent(
         self,
     ):

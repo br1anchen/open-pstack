@@ -49,6 +49,7 @@ from . import kpy, verdict_ledger
 from . import verify_state as vs
 from .classify import brief_kitchen, kitchen_snapshot
 from .landing import latest_landing_verdict, manifest_warning
+from .ledger import sync_state
 from .units import (
     Verdict,
     brief_or_nothing,
@@ -415,6 +416,12 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     refuse_under_disk_floor(c)
     entry, kind, args_list = chosen_verifier(store, root, c, brief, o)
     vs.stop_old_verifiers(ctx, store)
+    # Under Amp threads the gates ran on the roles' orbs: their timings reach this machine only through origin's state branch, so the deadline and the
+    # packet's gate medians read the pulled rows, whatever --timeout says.
+    if mux.get().remote_roles and (pulled := sync_state(store, push=False)).startswith(
+        'state: not synced'
+    ):
+        out(f'{pulled}\n')
     timeout_m = deadline_minutes(store, root, c.data, o)
     scratch_id = '000-landing-verify' if o.landing else f'{last}-{slug}-verify'
     v = SimpleNamespace(
