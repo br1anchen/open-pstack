@@ -1,2 +1,16 @@
+1797976957	pstack	fast	sidekick	pass	713.1	0.0	0.0	713.2
+1797976979	pstack-docs	fast	sidekick	pass	21.3	0.0	0.0	21.3
+1797977105	pstack	fast	sidekick	fail	20.8	0.0	0.0	20.8
+1797977127	pstack-docs	fast	sidekick	fail	21.7	0.0	0.0	21.7
+1797977156	pstack	fast	sidekick	fail	21.9	0.0	0.0	22.1
+1797977178	pstack-docs	fast	sidekick	fail	22.2	0.0	0.0	22.2
+1797977978	pstack	fast	sidekick	pass	749.0	0.0	0.0	749.2
+1797978000	pstack-docs	fast	sidekick	pass	21.4	0.0	0.0	21.4
+1797978878	pstack	fast	sidekick	fail	737.1	0.0	0.0	737.2
+1797978899	pstack-docs	fast	sidekick	pass	20.8	0.0	0.0	20.8
+1797979857	pstack	fast	sidekick	pass	732.1	0.0	0.0	732.2
+1797979879	pstack-docs	fast	sidekick	pass	21.4	0.0	0.0	21.4
 1797980084	-	setup	verifier	pass	0.8
 1797980598	pstack	behavioral	verifier	pass	507.4	0.0	0.0	507.4
+1797981545	pstack	fast	sidekick	pass	762.9	0.0	0.0	763.0
+1797981567	pstack-docs	fast	sidekick	pass	21.5	0.0	0.0	21.6
