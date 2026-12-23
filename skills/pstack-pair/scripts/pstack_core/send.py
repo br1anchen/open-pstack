@@ -91,19 +91,23 @@ def never_started(name):
     return m.queues_messages and not m.role_thread(name)
 
 
-def require_fresh_session(store):
+def bootstrap_ready(store):
+    """Whether the sidekick's pending bootstrap has its READY on file: a bootstrap that finished after its spawn returned (a dialog held it, or
+    the brief went behind it on a mux that queues messages) wrote READY with nothing to clear the flag. spawn moves an older READY aside, so one
+    present belongs to the live generation."""
     sidekick = peek(load(store), 'sidekick')
-    kind = text_at(sidekick, 'kind')
-    # A bootstrap that finished after its spawn returned (a dialog held it) wrote READY with nothing to clear the flag. spawn moves an older
-    # READY aside, so one present belongs to the live generation.
-    if (
+    return (
         sidekick.get('bootstrap_pending') is True
-        and not rotation_required(store)
         and os.path.isfile(f'{store}/{ready_file(store, "sidekick")}')
         and agent_status(text_at(sidekick, 'name')) != 'absent'
-    ):
+    )
+
+
+def require_fresh_session(store):
+    if bootstrap_ready(store):
         settle_ready(store, 'sidekick')
-        return
+    sidekick = peek(load(store), 'sidekick')
+    kind = text_at(sidekick, 'kind')
     if sidekick.get('bootstrap_pending') is True and not rotation_required(store):
         if never_started(text_at(sidekick, 'name')):
             raise FreshSessionRequired(

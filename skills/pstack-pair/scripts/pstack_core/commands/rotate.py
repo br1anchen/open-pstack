@@ -19,7 +19,7 @@ from ..numbers import env_float, env_int
 from ..panes import agent_status, require_mux
 from ..replies import queued_brief
 from ..review import require_filled
-from ..send import store_relative
+from ..send import bootstrap_ready, store_relative
 from ..spawn import (
     SpawnRequest,
     entry_label,
@@ -46,6 +46,7 @@ from ..store import (
     read_flag,
     risk_of,
     rotation_required,
+    settle_ready,
     text_at,
     unit_name,
     who,
@@ -400,6 +401,9 @@ def rotate_if_due(ctx, store, what, brief=''):
     archive_retired(ctx, store, f'a {what} is being sent')
     if not rotation_required(store):
         return
+    # A unit sent behind the bootstrap can finish before anything settles it; its READY on file settles it here, so the rotation is decided.
+    if bootstrap_ready(store):
+        settle_ready(store, 'sidekick')
     if read_flag(store, 'sidekick.bootstrap_pending') is True:
         return
     failed_over = count(peek(load(store), 'sidekick'), 'chain_index') > 0

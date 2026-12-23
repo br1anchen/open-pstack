@@ -143,9 +143,9 @@ def keeps_session_for(store, brief):
 def rotates_before_sending(store, brief):
     """Whether this dispatch starts a fresh sidekick thread, as rotate_if_due will decide: a unit is done, the replacement is not still
     bootstrapping, and the sidekick failed over or does not keep its session for this brief."""
-    if (
-        not rotation_required(store)
-        or read_flag(store, 'sidekick.bootstrap_pending') is True
+    if not rotation_required(store) or (
+        read_flag(store, 'sidekick.bootstrap_pending') is True
+        and not send.bootstrap_ready(store)
     ):
         return False
     if count(peek(load(store), 'sidekick'), 'chain_index') > 0:

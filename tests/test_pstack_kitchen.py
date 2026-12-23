@@ -24850,6 +24850,32 @@ class AmpKitchenTests(KitchenScriptTests):
         self.run_sh('status', str(self.store))
         self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
 
+    def test_the_unit_sent_behind_a_bootstrap_finishing_lets_the_next_dispatch_go(
+        self,
+    ):
+        """The unit queued behind the bootstrap finishes before anything settled it; its READY on file settles it, so the next dispatch is
+        decided and sent instead of refused for a fresh session."""
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
+        self.set_state(amp_thread(2), 'working', '2999-01-01T00:00:00.000Z')
+        self.run_sh('dispatch', str(self.store), str(b), code=None)
+        (self.store / 'reports/000-ready.md').write_text('status: done\n')
+        self.write('docs/guide.md', 'guide\n')
+        self.done(b, self.commit('guide'))
+        self.as_thread(
+            amp_thread(2),
+            'finish',
+            str(self.store),
+            str(self.store / 'reports' / b.name),
+        )
+        self.assertIs(self.state()['sidekick']['bootstrap_pending'], True)
+        self.set_state(amp_thread(2), 'idle', '2999-01-01T00:00:00.000Z')
+        c = self.brief('003', 'more', ['docs/**'], verify=['python3 -c 1'])
+        out = self.run_sh('dispatch', str(self.store), str(c), code=None)
+        self.assertNotIn('needs a fresh session', out)
+        self.assertIs(self.state()['sidekick']['bootstrap_pending'], False)
+        self.assertEqual(self.state()['dispatch']['brief'], str(c))
+
     def test_the_first_send_only_dispatch_after_ready_waits_out_the_ready_turn_and_sends(
         self,
     ):
