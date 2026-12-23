@@ -305,6 +305,11 @@ FILE_LINE_MAX = 65536
 FILE_RE = re.compile(
     rf'{FILE_MARK} ((?:{"|".join(FILE_DIRS)})/[A-Za-z0-9._-]+\.md) ([0-9a-f]{{12}}) ([A-Za-z0-9+/]+=*)'
 )
+# What `kitchen.sh step` prints while its gates run, and what it prints once they ended (a pass, no profile, or a failure's next step).
+STEP_RUNNING_RE = re.compile(r'gates: still running for ([0-9a-f]{9})')
+STEP_ENDED_RE = re.compile(
+    r'gates: pass|gates: none ran|next: fix it in a new commit|failed checks in a row'
+)
 # How the old master's thread title says which thread took the run over (hand_to_next_thread), so a role's notify goes there.
 HANDED_RE = re.compile(r'\[pstack: handed to (T-[0-9a-f-]+)\]')
 
@@ -926,6 +931,20 @@ class Amp(Subagents):
             os.replace(f'{path}.pulled', path)
             pulled.append(rel)
         return pulled
+
+    def unrecorded_step(self, name):
+        thread = self.role_thread(name)
+        if not thread:
+            return ''
+        doc = export(thread)
+        if thread_state(doc)[0] not in SETTLED:
+            return ''
+        text = json.dumps(doc.get('messages') or [])
+        running = list(STEP_RUNNING_RE.finditer(text))
+        ended = list(STEP_ENDED_RE.finditer(text))
+        if not running or (ended and ended[-1].start() > running[-1].start()):
+            return ''
+        return running[-1].group(1)
 
     def follow_master(self, name):
         found = self.entry(name)

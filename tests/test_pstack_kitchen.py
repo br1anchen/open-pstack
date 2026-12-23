@@ -22303,6 +22303,27 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('pending sync', out)
         self.assertIn('status: done', out)
 
+    def test_a_sidekick_that_ended_its_turn_with_its_step_running_is_named_by_the_wait(
+        self,
+    ):
+        sidekick = amp_thread(1)
+        b = self.brief('001', 'util', ['src/**', 'tests/**'], verify=['python3 -c 1'])
+        self.dispatch(b)
+        self.set_state(sidekick, 'idle', '2999-01-01T00:00:00.000Z')
+        self.ran_in(
+            sidekick,
+            'gates: still running for 8117da56e (310s so far; log: x/out)\n'
+            'next: this step is not recorded yet; do not end your turn.\n',
+        )
+        line = f'sidekick: idle with step unrecorded: its turn ended while the gates for 8117da56e ran; steer it to run kitchen.sh step {self.store} 8117da56e again'
+        out = self.run_sh('wait', str(self.store), code=4)
+        self.assertIn('report: missing', out)
+        self.assertIn(line, out)
+        # A step that recorded after it ran (its pass printed later) names nothing.
+        self.ran_in(sidekick, 'gates: pass (app)\n')
+        out = self.run_sh('wait', str(self.store), code=4)
+        self.assertNotIn('step unrecorded', out)
+
     def decisions(self):
         return (self.store / 'decisions.tsv').read_text().splitlines()[1:]
 

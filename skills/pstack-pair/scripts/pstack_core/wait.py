@@ -336,6 +336,14 @@ def finish_wait(
             paused,
         )
     write(missing)
+    stopped = mux.get().unrecorded_step(name())
+    if stopped:
+        # Nothing wakes the master when a role thread ends its turn without a message, so this is where it learns of it.
+        write(
+            f'sidekick: idle with step unrecorded: its turn ended while the gates for {stopped} ran; steer it to run kitchen.sh step '
+            f'{store} {stopped} again and finish\n'
+        )
+        why = why or 'step-unrecorded'
     wake(ctx, store, running, why or 'missing')
     write(provider_hint(store))
     return WaitOutcome(4, 'missing', unready=bool(withheld), paused=paused)

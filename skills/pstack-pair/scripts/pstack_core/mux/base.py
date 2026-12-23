@@ -135,6 +135,11 @@ class Mux:
         roles share the store."""
         return []
 
+    def unrecorded_step(self, name):
+        """The commit (short) whose `kitchen.sh step` the role last left with its gates still running, when its thread shows nothing after that;
+        '' when it did not, and where roles do not run as threads."""
+        return ''
+
     def follow_master(self, name):
         """The thread the master `name` handed the run to, when its own thread says it handed over, recorded as that name's; '' when it did not."""
         return ''
