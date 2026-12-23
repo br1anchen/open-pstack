@@ -65,6 +65,48 @@ def range_commits(root, base, tip):
     return [tuple(line.split('\t', 1)) for line in text.splitlines() if '\t' in line]
 
 
+# What a rebase, cherry-pick or squash keeps of a commit when its patch changes: author, author date (raw, with its zone) and subject.
+IDENTITY = '%an <%ae> %ad%x00%s'
+
+
+def identities(root, *revs):
+    """{identity: commit} of the non-merge commits `git log revs` lists (IDENTITY), or None when git cannot list them. An identity two commits share
+    belongs to the newer one."""
+    text = out(
+        root, 'log', '--no-merges', '--date=raw', f'--format=%H%x00{IDENTITY}', *revs
+    )
+    if text is None:
+        return None
+    found = {}
+    for line in reversed(text.splitlines()):
+        commit, _, ident = line.partition('\x00')
+        if ident:
+            found[ident] = commit
+    return found
+
+
+def carries(root, here, there):
+    """Whether `here` already holds every commit `there` adds over it, under other shas: each non-merge commit of here..there matches a commit
+    of there..here by patch-id (`git cherry`) or by IDENTITY, as a rebase of `there` onto a newer base leaves it. False when `there` adds nothing,
+    holds a merge, or git cannot say."""
+    theirs = out(root, 'rev-list', f'{here}..{there}')
+    merges = out(root, 'rev-list', '--merges', f'{here}..{there}')
+    cherry = out(root, 'cherry', here, there)
+    if not theirs or merges is None or merges or cherry is None:
+        return False
+    unmatched = [line[2:] for line in cherry.splitlines() if line.startswith('+ ')]
+    if not unmatched:
+        return True
+    mine, incoming = (
+        identities(root, f'{there}..{here}'),
+        identities(root, f'{here}..{there}'),
+    )
+    if mine is None or incoming is None:
+        return False
+    by_commit = {c: i for i, c in incoming.items()}
+    return all(by_commit.get(c) in mine for c in unmatched)
+
+
 KEEP = 'refs/pstack/keep'
 
 

@@ -622,6 +622,12 @@ def diverged(root, sender, target, kept, old, new, ref):
     )
 
 
+def rebased_here(local, sender, head):
+    """The words, after the line's `checkout:` or `branch <name>:`, for a side that already holds the sender's commits under other shas (git.carries): a rebase here, so nothing is taken and no
+    recipe is offered that would undo it."""
+    return f"kept {local[:9]}: it holds {sender}'s {head[:9]} rebased (same commits by patch-id or author and date); nothing to take"
+
+
 def move_checkout(root, head, branch, sender, ref):
     """Takes the sender's HEAD (kept at `ref`) into this checkout when that loses nothing: a clean tree whose commits the sender's head (or the
     remotes) already hold. (the line saying what happened, the sender's branch that line already reports, or ''). A checkout that diverged is left
@@ -644,6 +650,11 @@ def move_checkout(root, head, branch, sender, ref):
         )
     elsewhere = bool(on) and branch != on
     own = bool(local) and own_commits(root, local, head)
+    if own and not elsewhere and git.carries(root, local, head):
+        return (
+            f'checkout: {rebased_here(local, sender, head)}',
+            on if on == branch else '',
+        )
     if own and not elsewhere:
         line = diverged(root, sender, on, local, local, head, ref)
         return line, on if on == branch else ''
@@ -655,6 +666,11 @@ def move_checkout(root, head, branch, sender, ref):
                 branch,
             )
         old = git.out(root, 'rev-parse', mine) or ''
+        if git.carries(root, old, head):
+            return (
+                f'branch {branch}: {rebased_here(old, sender, head)}',
+                branch,
+            )
         return diverged(root, sender, branch, local, old, head, ref), branch
     if own:
         there = f'on {branch}' if branch else 'detached'
@@ -729,6 +745,8 @@ def apply_branches(root, branches, side, sender, reported=''):
             )
         elif git.ok(root, 'merge-base', '--is-ancestor', oid, local):
             lines.append(f'{kept}, ahead of {sender} ({oid[:9]})')
+        elif git.carries(root, local, oid):
+            lines.append(f'branch {name}: {rebased_here(local, sender, oid)}')
         else:
             lines.append(f'{kept}: it diverged from {sender}; {where}')
     return lines

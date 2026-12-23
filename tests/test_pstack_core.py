@@ -22895,6 +22895,38 @@ class BundleRebasedCheckoutTests(BundleRepoCase):
         self.assertNotEqual(run(recipe).returncode, 0)
         self.assertEqual(self.git('rev-parse', 'HEAD'), new)
 
+    def bundle_of_the_old_head_onto_its_rebase(self, resolve=False):
+        """main here holds the rebase; the bundle comes from a role still at the pre-rebase head. With resolve, the rebased commit's patch differs,
+        as a conflict resolution leaves it, while its author, date and subject stay. (the apply's text, old head, main's head.)"""
+        old, new = self.rebased()
+        if resolve:
+            (self.repo / 'work.txt').write_text('work, resolved\n')
+            self.git('commit', '-q', '-a', '--amend', '--no-edit')
+            new = self.git('rev-parse', 'HEAD')
+        self.git('reset', '-q', '--hard', old)
+        bundle = self.pack_and_prune()
+        self.git('reset', '-q', '--hard', new)
+        self.prune()
+        _, lines = self.bundle.apply(str(bundle))
+        return '\n'.join(lines), old, new
+
+    def says_it_holds_the_rebase(self, resolve):
+        text, old, new = self.bundle_of_the_old_head_onto_its_rebase(resolve)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), new)
+        self.assertIn(f"checkout: kept {new[:9]}: it holds m's {old[:9]} rebased", text)
+        self.assertNotIn('kitchen-recovery', text)
+        self.assertNotIn('diverged', text)
+
+    def test_a_bundle_of_the_pre_rebase_head_offers_no_recipe_that_undoes_the_rebase(
+        self,
+    ):
+        self.says_it_holds_the_rebase(resolve=False)
+
+    def test_a_rebase_whose_conflict_changed_the_patch_is_matched_by_author_and_date(
+        self,
+    ):
+        self.says_it_holds_the_rebase(resolve=True)
+
     def test_a_bundle_onto_a_diverged_branch_that_is_not_checked_out_gets_a_recipe_that_checks_it_out_anew(
         self,
     ):
