@@ -4,6 +4,7 @@ import ctypes
 import os
 import select
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,6 +103,37 @@ class RunOneTests(unittest.TestCase):
             'test_hang.Hang.test_passes', 120, cwd=self.tmp
         )
         self.assertEqual(code, 0)
+
+
+class SelectionTests(unittest.TestCase):
+    def test_a_keyword_matches_a_test_id_whatever_its_case(self):
+        ids = [
+            'test_k.EvidenceKeepTests.test_copies',
+            'test_k.RotateTests.test_keeps_evidence',
+            'test_k.RotateTests.test_other',
+            'test_broken._FailedTest.test_broken',
+        ]
+        self.assertEqual(
+            run.selected(ids, 'evidence'),
+            [ids[0], ids[1], ids[3]],
+        )
+
+    def test_a_keyword_no_test_id_holds_fails_the_run(self):
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(Path(run.__file__)),
+                'test_run',
+                '-k',
+                'no-such-test-anywhere',
+            ],
+            cwd=Path(run.__file__).parent,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no test id contains 'no-such-test-anywhere'", r.stderr)
 
 
 if __name__ == '__main__':

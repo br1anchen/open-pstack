@@ -8,7 +8,7 @@ own fake agents, state and Herdr socket, so the tests run side by side.
 
     python3 tests/run.py                      # every suite, one worker per core
     python3 tests/run.py -j 4 test_pstack_pair
-    python3 tests/run.py -k rotate            # tests whose id contains "rotate"
+    python3 tests/run.py -k rotate            # tests whose id contains "rotate", case ignored
     python3 tests/run.py --timeout 300   # fail a test that runs longer (default 1200 s, or $PSTACK_TEST_TIMEOUT_S)
 
 Every test process starts with a `jq` first on PATH that prints `jq was started`
@@ -139,6 +139,13 @@ def run_one(test_id, timeout=0, *, cwd=here, env=None):
         )
 
 
+def selected(ids, keyword):
+    """The test ids that contain keyword, case ignored, so `-k evidence` selects EvidenceKeepTests. A module that failed to import is a _FailedTest
+    whatever the keyword, so it runs and fails instead of vanishing from the selection."""
+    word = keyword.casefold()
+    return [i for i in ids if word in i.casefold() or '._FailedTest.' in i]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suites', nargs='*', default=SUITES)
@@ -152,10 +159,11 @@ def main():
     )
     ap.add_argument('--slowest', type=int, default=8)
     args = ap.parse_args()
-    # A module that failed to import is a _FailedTest whatever the keyword, so it runs and fails instead of vanishing from the selection.
-    ids = [
-        i for i in test_ids(args.suites) if args.keyword in i or '._FailedTest.' in i
-    ]
+    ids = selected(test_ids(args.suites), args.keyword)
+    if args.keyword and not ids:
+        # A brief's Verify that names a keyword no test id holds would otherwise pass with nothing run.
+        print(f'no test id contains {args.keyword!r} (case ignored)', file=sys.stderr)
+        return 1
     start = time.monotonic()
     failed, times = [], []
     with (
