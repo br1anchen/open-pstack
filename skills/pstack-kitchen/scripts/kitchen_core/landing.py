@@ -180,7 +180,7 @@ def manifest_warning(store, verified_base, current_base, head=''):
         return ''
     root = repo_root(store)
     if is_ancestor(root, current_base, verified_base) and is_ancestor(
-        root, verified_base, head or 'HEAD'
+        root, verified_base, head or landing_head(store)
     ):
         return ''
     listed = git.run(
@@ -211,11 +211,21 @@ def landing_field(store, key):
     return field(store, 'landing', key)
 
 
+def landing_head(store):
+    """The commit land-check judges: the HEAD of the worktree the command runs in when that is a worktree of the store's repository (a scratch
+    worktree the master rebased the stack in), else the HEAD of pair.json's git_root."""
+    root = repo_root(store)
+    common = ('rev-parse', '--path-format=absolute', '--git-common-dir')
+    here = git.out(os.getcwd(), *common)
+    at = os.getcwd() if here and here == git.out(root, *common) else root
+    return git.out(at, 'rev-parse', 'HEAD') or ''
+
+
 def current_landing_base(store, announce=True):
     """Where the stack at HEAD leaves trunk now (the recorded landing parent, else the merge-base with trunk), or nothing. A recorded parent that
     is no longer an ancestor is said on stderr, unless `announce` is false."""
     root = repo_root(store)
-    head = git.run(root, 'rev-parse', 'HEAD', quiet=True).stdout.rstrip('\n')
+    head = landing_head(store)
     parent = landing_field(store, 'parent')
     if parent:
         pc = commit_of(root, parent) or ''
@@ -230,7 +240,7 @@ def current_landing_base(store, announce=True):
     trunk = trunk_ref(root)
     if not trunk:
         return ''
-    found = git.run(root, 'merge-base', trunk, 'HEAD', quiet=True)
+    found = git.run(root, 'merge-base', trunk, head, quiet=True)
     return found.stdout.rstrip('\n') if found.returncode == 0 else ''
 
 
@@ -596,10 +606,15 @@ def say_landing_verification(
             )
         else:
             say(f'landing verification: {verdict.status} ({landing_verdict})\n')
+        head = landing_head(store)
         if verdict_head_rev:
-            if is_ancestor(root, verdict_head_rev, 'HEAD'):
+            if is_ancestor(root, verdict_head_rev, head):
                 counted = git.run(
-                    root, 'rev-list', '--count', f'{verdict_head_rev}..HEAD', quiet=True
+                    root,
+                    'rev-list',
+                    '--count',
+                    f'{verdict_head_rev}..{head}',
+                    quiet=True,
                 ).stdout.rstrip('\n')
                 behind = counted or '0'
                 try:
@@ -752,7 +767,7 @@ def formal_pass(store, say):
     if not os.path.isfile(os.path.join(store, 'pair.json')):
         return []
     root = repo_root(store)
-    head = git.run(root, 'rev-parse', 'HEAD', quiet=True).stdout.rstrip('\n')
+    head = landing_head(store)
     if not head:
         return []
     base = current_landing_base(store, announce=False)

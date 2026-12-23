@@ -15282,6 +15282,50 @@ esac
         )
         self.assertIn('land-check: pass', out)
 
+    def test_land_check_from_a_worktree_judges_that_worktrees_head(self):
+        """The master rebased the stack in a scratch worktree and the main checkout still holds the old branch: land-check run there judges the
+        rebased tip, not the main checkout's HEAD."""
+        init, heads = self.two_unit_stack()
+        old_head = self.git('rev-parse', 'HEAD')
+        scratch = Path(self.tmp.name) / 'onto-trunk'
+        self.git('worktree', 'add', '-q', '--detach', str(scratch), init)
+
+        def in_scratch(*args):
+            return subprocess.run(
+                ['git', '-C', str(scratch), *args],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout.strip()
+
+        (scratch / 'docs').mkdir(exist_ok=True)
+        (scratch / 'docs/trunk.md').write_text('# trunk moved\n')
+        in_scratch('add', '-A')
+        in_scratch('commit', '-q', '-m', 'trunk moved')
+        trunk = in_scratch('rev-parse', 'HEAD')
+        in_scratch('cherry-pick', *heads)
+        tip = in_scratch('rev-parse', 'HEAD')
+        landing = self.store / 'verdicts/landing-v1.md'
+        landing.parent.mkdir(exist_ok=True)
+        landing.write_text(
+            f'# Verdict\n\nstatus: clean\nunits: landing\nrange: {trunk[:9]}..{tip[:9]}\n\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        self.assertEqual(self.git('rev-parse', 'HEAD'), old_head)
+        result = subprocess.run(
+            [str(self.script), 'land-check', str(self.store)],
+            cwd=scratch,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, out)
+        self.assertNotIn("not in HEAD's history", out)
+        self.assertIn('land-check: pass', out)
+
     def stack_on_a_new_trunk(self, init, shas):
         """The commits cherry-picked onto a moved trunk, with a clean landing verdict over exactly that range."""
         self.git('checkout', '-q', '-b', 'landing', init)
