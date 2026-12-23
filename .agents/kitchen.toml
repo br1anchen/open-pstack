@@ -75,7 +75,12 @@ verify = "gates"
 sample = 0.0
 
 [escalate]
-paths = [".agents/kitchen.toml"]
+# How verifiers start on every mux, and the contract every mux backend implements: a change there reaches Herdr, Rex and Amp at once.
+paths = [
+    ".agents/kitchen.toml",
+    "skills/pstack-kitchen/scripts/kitchen_core/verify_launch.py",
+    "skills/pstack-pair/scripts/pstack_core/mux/base.py",
+]
 manifests = ["sources.json", "pyproject.toml", "uv.lock"]
 max_diff_lines = 600
 
