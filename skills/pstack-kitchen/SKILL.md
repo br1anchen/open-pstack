@@ -340,7 +340,13 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
 - Nothing waits. `spawn`, `dispatch`, `discuss`, `consult` and `verify` send
   and return (exit 4 while the answer is not on file); end your turn. A
   role's `finish` or `notify` messages the master's thread with its own
-  bundle, and the master runs that sync, then the next command.
+  bundle, and the master runs that sync, then the next command. A role still
+  in its bootstrap turn, such as a consultant just started or a sidekick the
+  round just rotated, gets a plan or brief at once; it waits behind that turn.
+  A role that ends its turn without a message wakes nobody: when `wait` finds
+  no report and the sidekick's thread last showed its step's gates running, it
+  prints `sidekick: idle with step unrecorded: ...` with the steer to rerun
+  `kitchen.sh step`.
 - A role's `finish` and `notify` always send the file as a message to the
   master's thread, whatever the master is doing: the message queues behind its
   turn, carries the store bundle with the file (under the git store the file
