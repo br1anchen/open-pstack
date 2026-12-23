@@ -16,7 +16,7 @@ from .gates import require_not_paused
 from .mux import DEVNULL, STALLED, TIMEOUT, amp
 from .panes import agent_status, await_file, require_mux
 from .review import require_filled
-from .send import require_fresh_session, submit_typed
+from .send import never_started, require_fresh_session, submit_typed
 from .store import (
     event,
     field,
@@ -26,6 +26,7 @@ from .store import (
     now,
     pair_file,
     read,
+    read_flag,
     read_text,
     revision,
     update,
@@ -118,9 +119,20 @@ class PlanRound:
     deferred: str
 
 
+def queues_behind_bootstrap(store, role, name):
+    """Whether a message to the role waits behind its bootstrap turn and is read after READY: a mux that queues messages (Amp threads) and a
+    role whose thread exists and has not settled READY, such as a consultant just started or a sidekick the plan round just rotated."""
+    return (
+        mux.get().queues_messages
+        and read_flag(store, f'{role}.bootstrap_pending') is True
+        and not never_started(name)
+    )
+
+
 def plan_round_for(store, seq, plan):
     """The PlanRound of a plan: a role whose answer is newer than the plan file is not asked again, an idle or done role gets the plan, a role that is
-    absent or blocked ends the round, and a busy sidekick is deferred while a busy consultant ends it."""
+    absent or blocked ends the round, and a busy sidekick is deferred while a busy consultant ends it. A role still in its bootstrap turn gets the
+    plan where it waits behind that turn (queues_behind_bootstrap)."""
     send, wait_on, deferred, answered = [], [], '', []
     # Advice the consultant sent while this master was in a turn is taken from its thread, so the round sees it answered.
     sys.stdout.write(pull_sent(store, 'consultant'))
@@ -131,7 +143,7 @@ def plan_round_for(store, seq, plan):
             wait_on.append(role)
             continue
         status = agent_status(name)
-        if status in ('idle', 'done'):
+        if status in ('idle', 'done') or queues_behind_bootstrap(store, role, name):
             send.append(role)
         elif status == 'absent':
             raise AgentNotLive(

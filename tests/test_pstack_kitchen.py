@@ -21156,6 +21156,32 @@ class AmpKitchenTests(KitchenScriptTests):
                 any('PLAN' in m for m in self.thread_messages(thread)), thread
             )
 
+    def test_a_plan_round_right_after_the_consultant_starts_queues_the_plan_behind_both_bootstraps(
+        self,
+    ):
+        """A consultant just started and a sidekick the round rotates are both in their bootstrap turns; each gets the plan, which waits behind
+        that turn, instead of the round refusing a working consultant after it already rotated the sidekick."""
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        self.run_sh(
+            'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
+            '--', '--model', 'c/one', code=4,
+        )  # fmt: skip
+        consultant, fresh = amp_thread(2), amp_thread(3)
+        self.set_state(consultant, 'working', '2999-01-01T00:00:00.000Z')
+        self.set_state(fresh, 'working', '2999-01-01T00:00:00.000Z')
+        plan = self.store / 'plans/002-api.md'
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text('# Plan 002: api\n\nrisk: escalated\n')
+        out = self.run_sh(
+            'discuss', str(self.store), str(plan), '--timeout', '1', code=4
+        )
+        self.assertNotIn('wait for it before a plan round', out)
+        self.assertNotIn('deferred', out)
+        for thread in (consultant, fresh):
+            self.assertEqual(
+                sum('PLAN' in m for m in self.thread_messages(thread)), 1, thread
+            )
+
     def test_status_exports_each_role_thread_once(self):
         sidekick, consultant = amp_thread(1), amp_thread(2)
         self.run_sh(
