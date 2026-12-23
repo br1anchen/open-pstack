@@ -44,8 +44,8 @@ def state_ledger(store, abort=False):
 
 def sync_state(store, push, files=None):
     """Merges the repo's ledger and timings with origin's state branch (kitchen.py state-sync), and returns the line that says how it went ('' for
-    a repo with no origin, which has nowhere to sync to). `files` names the state files to sync, both by default. A failure leaves the files on this
-    machine and never fails the command."""
+    a run that names no state branch or a repo with no origin, which have nowhere to sync to). `files` names the state files to sync, both by
+    default. A failure leaves the files on this machine and never fails the command."""
     k = kpy.kitchen_py
     try:
         r = k.state_sync(
@@ -55,13 +55,15 @@ def sync_state(store, push, files=None):
         )
     except (k.KitchenError, subprocess.SubprocessError, OSError) as e:
         r = {'synced': False, 'why': str(e).strip().split(chr(10))[-1]}
-    return '' if r.get('why') == 'no origin remote' else k.state_sync_text(r)
+    quiet = r.get('why') in (k.STATE_OFF, k.STATE_NO_ORIGIN)
+    return '' if quiet else k.state_sync_text(r)
 
 
 def push_role_state(store):
     """The line for a role handing work back under Amp threads, where its gates ran on an orb of its own: it publishes the timings that orb recorded
     to origin's state branch, so the master's `verify` can size the next verifier from them. Only the timings travel, never the ledger, which the
-    master owns. Herdr, Rex and subagents share the master's state directory, so nothing is pushed there ('')."""
+    master owns. Herdr, Rex and subagents share the master's state directory, so nothing is pushed there (''),
+    nor in a run that names no state branch."""
     if not mux.get().remote_roles:
         return ''
     return sync_state(store, push=True, files=('timings.tsv',))

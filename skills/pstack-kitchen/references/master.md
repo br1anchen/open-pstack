@@ -268,8 +268,9 @@ pausing, approval dialogs, Devin sessions, waits, and recovery.
    Gaps in the kitchen itself (a command, message, default or document of
    pstack-kitchen that cost the run time or a wake) are not repo classes.
    Write them from [the feedback template](feedback-template.md) and file
-   them: `kitchen.sh feedback <store> <file>`. It opens the report as a GitHub
-   issue in open-pstack and prints its URL, then says whether a maintainer
+   them: `kitchen.sh feedback <store> <file>`. When
+   `PSTACK_KITCHEN_FEEDBACK_REPO` names a repository it also opens the report as
+   a GitHub issue there and prints its URL. It then says whether a maintainer
    session or the human was told. A run with no such gap says so with
    `kitchen.sh feedback <store> --none <why>`. `close` refuses until one of the
    two is on record, with or without `--force`. Keep each gap as you meet it

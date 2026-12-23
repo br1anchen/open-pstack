@@ -876,6 +876,7 @@ class ClassifyTests(KitchenTests):
             ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
         )
         self.git('remote', 'add', 'origin', str(origin))
+        self.env['PSTACK_KITCHEN_STATE_BRANCH'] = 'kitchen-state'
         head = 'ts\trun\tkind\tclass\tdetail\tunit\tarea\tfinding\tmatch\n'
 
         def machine(name, ledger, timings):
@@ -914,11 +915,30 @@ class ClassifyTests(KitchenTests):
         # The run's own machine republishes its rows for that run; once origin agrees there is nothing to push.
         self.assertIn('pushed', self.run_kitchen('state-sync'))
         self.assertNotIn('pushed', self.run_kitchen('state-sync'))
-        self.env['PSTACK_KITCHEN_STATE_BRANCH'] = 'none'
-        self.assertIn(
-            'not synced (PSTACK_KITCHEN_STATE_BRANCH=none)',
-            self.run_kitchen('state-sync'),
+
+    def test_state_sync_publishes_nothing_until_a_branch_is_named(self):
+        origin = Path(self.tmp.name) / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
         )
+        self.git('remote', 'add', 'origin', str(origin))
+        d = Path(self.run_kitchen('statedir').strip())
+        (d / 'timings.tsv').write_text('30\tweb\tbehavioral\n')
+        for branch in (None, 'none'):
+            if branch:
+                self.env['PSTACK_KITCHEN_STATE_BRANCH'] = branch
+            self.assertIn(
+                'not synced (PSTACK_KITCHEN_STATE_BRANCH names no branch)',
+                self.run_kitchen('state-sync'),
+            )
+        heads = subprocess.run(
+            ['git', 'ls-remote', '--heads', str(origin)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(heads.stdout, '')
 
     def test_state_sync_of_the_timings_alone_leaves_the_branchs_ledger_byte_identical(
         self,
@@ -929,6 +949,8 @@ class ClassifyTests(KitchenTests):
             ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
         )
         self.git('remote', 'add', 'origin', str(origin))
+        named = {'PSTACK_KITCHEN_STATE_BRANCH': 'kitchen-state'}
+        self.env.update(named)
         head = 'ts\trun\tkind\tclass\tdetail\tunit\tarea\tfinding\tmatch\n'
 
         def branch(name):
@@ -946,7 +968,9 @@ class ClassifyTests(KitchenTests):
 
         def role_push(d, timings):
             (d / 'timings.tsv').write_text(timings)
-            with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(t / 'state-role')}):
+            with mock.patch.dict(
+                os.environ, {'XDG_STATE_HOME': str(t / 'state-role'), **named}
+            ):
                 return kitchen.state_sync(
                     kitchen.Invocation(str(self.repo)), files=('timings.tsv',)
                 )
@@ -13484,6 +13508,7 @@ esac
         return (self.fake / 'calls.log').read_text()
 
     def test_feedback_files_the_report_behind_a_header(self):
+        self.env['PSTACK_KITCHEN_FEEDBACK_REPO'] = 'br1anchen/open-pstack'
         out, path = self.file_feedback()
         self.assertEqual(path.parent, self.feedback_dir() / 'inbox')
         text = path.read_text()
@@ -13509,7 +13534,7 @@ esac
             'delivered: notification for the human (no maintainer is registered)', out
         )
         self.assertEqual(list(self.feedback_dir().glob('.filing-*')), [])
-        # The report becomes an issue in open-pstack, and its URL goes into the header and the events.
+        # The report becomes an issue in the named repository, and its URL goes into the header and the events.
         self.assertIn('issue: https://github.com/br1anchen/open-pstack/issues/1\n', out)
         self.assertEqual(
             (self.fake / 'gh-issues/1.title').read_text(),
@@ -13545,9 +13570,21 @@ esac
             'kitchen feedback: demo (chenchess): dispatch hid the rotation (+1 more)\n',
         )
 
+    def test_feedback_opens_no_issue_until_a_repository_is_named(self):
+        for repo in (None, 'none'):
+            if repo:
+                self.env['PSTACK_KITCHEN_FEEDBACK_REPO'] = repo
+            out, path = self.file_feedback()
+            self.assertIn(
+                'issue: none (PSTACK_KITCHEN_FEEDBACK_REPO names no repository)\n', out
+            )
+            self.assertNotIn('issue:', path.read_text())
+        self.assertFalse((self.fake / 'gh-issues').exists())
+
     def test_an_issue_gh_cannot_open_leaves_the_report_filed_with_the_command_to_open_it(
         self,
     ):
+        self.env['PSTACK_KITCHEN_FEEDBACK_REPO'] = 'br1anchen/open-pstack'
         (self.fake / 'gh-fail').write_text('HTTP 401: Bad credentials\n')
         out, path = self.file_feedback()
         self.assertIn(
@@ -21596,13 +21633,15 @@ class AmpKitchenTests(KitchenScriptTests):
             self.as_thread(verifier, 'notify', str(self.store), str(packet)),
         )
 
-    def state_origin(self, row=None):
-        """A bare origin for the repo, and (with row) one timing row in the state directory the roles on this machine record into."""
+    def state_origin(self, row=None, branch='kitchen-state'):
+        """A bare origin for the repo, the state branch the run names ('' for none), and (with row) one timing row in the state directory the roles on this machine record into."""
         origin = Path(self.tmp.name) / 'origin.git'
         subprocess.run(
             ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
         )
         self.git('remote', 'add', 'origin', str(origin))
+        if branch:
+            self.env['PSTACK_KITCHEN_STATE_BRANCH'] = branch
         if row:
             state_dir = Path(
                 subprocess.run(
@@ -21664,7 +21703,11 @@ class AmpKitchenTests(KitchenScriptTests):
     def push_state_from_another_orb(self, rows):
         """Rows another orb recorded, on origin's state branch and nowhere in this machine's state directory."""
         with mock.patch.dict(
-            os.environ, {'XDG_STATE_HOME': str(Path(self.tmp.name) / 'state-orb')}
+            os.environ,
+            {
+                'XDG_STATE_HOME': str(Path(self.tmp.name) / 'state-orb'),
+                'PSTACK_KITCHEN_STATE_BRANCH': 'kitchen-state',
+            },
         ):
             d = kitchen.state_dir(kitchen.repo_root(str(self.repo)))
             (d / 'timings.tsv').write_text(rows)
@@ -21738,6 +21781,21 @@ class AmpKitchenTests(KitchenScriptTests):
             self.branch_file(origin, 'timings.tsv'),
             '1\tapp\tfast\tsidekick\tpass\t30\n',
         )
+
+    def test_a_run_that_names_no_state_branch_pushes_and_pulls_nothing(self):
+        origin = self.state_origin(branch='')
+        rows = ''.join(
+            f'{n}\tapp\tbehavioral\tverifier\tpass\t600\n' for n in range(1, 4)
+        )
+        self.assertTrue(self.push_state_from_another_orb(rows)['pushed'])
+        out = self.verify_started('001')
+        self.assertIn('3 x 0m gates (none measured)', out)
+        self.assertNotIn('state:', out)
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(amp_thread(2), 'notify', str(self.store), str(verdict))
+        self.assertNotIn('state:', out)
+        self.assertEqual(self.branch_file(origin, 'timings.tsv'), rows)
 
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')

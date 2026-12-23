@@ -40,7 +40,6 @@ from .ledger import counters, retro_line
 
 USAGE_FILE = 'usage: kitchen.sh feedback <store> <file> | <store> --none <why>'
 USAGE_FEEDBACK = 'usage: kitchen.sh feedback <store> <file> | <store> --none <why> | --inbox | --close <id> <commit|none> <note>'
-DEFAULT_ISSUE_REPO = 'br1anchen/open-pstack'
 USAGE_CLOSE = 'usage: kitchen.sh feedback --close <id> <commit|none> <note>'
 USAGE_MAINTAINER = 'usage: kitchen.sh maintainer on [--pane ID] | off | status'
 LOCK_TRIES = 100
@@ -347,8 +346,9 @@ def deliver_report(fb, path):
 
 
 def issue_repo():
-    """The GitHub repository a filed report becomes an issue in: $PSTACK_KITCHEN_FEEDBACK_REPO, else open-pstack; '' when that is `none`."""
-    repo = os.environ.get('PSTACK_KITCHEN_FEEDBACK_REPO', DEFAULT_ISSUE_REPO).strip()
+    """The GitHub repository a filed report becomes an issue in: $PSTACK_KITCHEN_FEEDBACK_REPO; '' when that is unset or `none`,
+    since an issue publishes the report to everyone who can read that repository."""
+    repo = os.environ.get('PSTACK_KITCHEN_FEEDBACK_REPO', '').strip()
     return '' if repo in ('', 'none') else repo
 
 
@@ -365,7 +365,9 @@ def open_issue(path, run, repo):
     or '' when the issue could not be opened (the report stays in the inbox, and the line says how to open it by hand)."""
     target = issue_repo()
     if not target:
-        sys.stdout.write('issue: none (PSTACK_KITCHEN_FEEDBACK_REPO=none)\n')
+        sys.stdout.write(
+            'issue: none (PSTACK_KITCHEN_FEEDBACK_REPO names no repository)\n'
+        )
         return ''
     titles = gap_titles(path)
     more = f' (+{len(titles) - 1} more)' if len(titles) > 1 else ''

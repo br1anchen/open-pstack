@@ -4805,12 +4805,14 @@ def statedir(inv: Invocation) -> str:
 
 STATE_FILES = ('ledger.tsv', TIMINGS)
 STATE_TRIES = 3
+STATE_OFF = 'PSTACK_KITCHEN_STATE_BRANCH names no branch'
+STATE_NO_ORIGIN = 'no origin remote'
 
 
 def state_branch() -> str:
-    """The origin branch the repo's ledger and timings live on between machines: $PSTACK_KITCHEN_STATE_BRANCH, else kitchen-state; '' when
-    that is `none`."""
-    name = os.environ.get('PSTACK_KITCHEN_STATE_BRANCH', 'kitchen-state').strip()
+    """The origin branch the repo's ledger and timings live on between machines: $PSTACK_KITCHEN_STATE_BRANCH; '' when that is unset or
+    `none`, since the branch publishes the runs to everyone who can read the repo."""
+    name = os.environ.get('PSTACK_KITCHEN_STATE_BRANCH', '').strip()
     return '' if name in ('', 'none') else name
 
 
@@ -4846,20 +4848,20 @@ def state_sync(
     inv: Invocation, push: bool = True, files: tuple[str, ...] = STATE_FILES
 ) -> dict:
     """Merges the repo's ledger and timings with the copies on origin's state branch, and with push publishes the merge, so the next run on
-    another machine (an orb) starts from every run before it. Without an origin, or with the branch set to none, the files stay on this
+    another machine (an orb) starts from every run before it. Without an origin, or with no branch named, the files stay on this
     machine. A push that loses a race fetches and merges again. Only the named files are read, written and replaced on the branch; every
     other entry of the tip's tree is carried through, so a role that names only the timings leaves the ledger untouched."""
     root = repo_root(inv.root)
     branch = state_branch()
     d = state_dir(root)
     if not branch:
-        return {'synced': False, 'why': 'PSTACK_KITCHEN_STATE_BRANCH=none'}
+        return {'synced': False, 'why': STATE_OFF}
     if subprocess.run(
         ['git', '-C', str(root), 'remote', 'get-url', 'origin'],
         capture_output=True,
         check=False,
     ).returncode:
-        return {'synced': False, 'why': 'no origin remote'}
+        return {'synced': False, 'why': STATE_NO_ORIGIN}
     ref = f'refs/pstack/state/{branch}'
     for _ in range(STATE_TRIES):
         listed = subprocess.run(

@@ -113,7 +113,7 @@ The detail behind step 6 of [master.md](master.md).
      the floor; `verify` prints the parts (`deadline 97m: 3 x 20m gates + 10m
      setup, x1.38 for load 22 on 16 cores`; when the floor decides, `deadline
      90m (floor 90m: 45m + 15m x 3 more profiles): 3 x 0m gates (none
-     measured), ...` for four profiles) and `--timeout MIN` overrides it. Under Amp threads the gates ran on the roles' orbs: each role pushes the timings it recorded to origin's `kitchen-state` branch when it finishes or notifies
+     measured), ...` for four profiles) and `--timeout MIN` overrides it. Under Amp threads the gates ran on the roles' orbs: when `PSTACK_KITCHEN_STATE_BRANCH` names a branch (opt-in), each role pushes the timings it recorded to that branch of origin when it finishes or notifies
      (timings only, never the ledger), and `verify` pulls the branch first, whatever `--timeout` says, so the deadline and the packet's gate medians read measured times; a failed
      pull prints a `state:` line and the deadline reads only this machine's rows. A verifier orb whose push loses three races loses its rows, since the orb ends with the verification. `verify` refuses (exit 5) before it records or
      starts anything when `[resources].min_free_gib` is set and this machine's free disk is under it and the verifier runs here

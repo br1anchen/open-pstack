@@ -224,11 +224,11 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   `heavy`) lifts the `--orb-size` an Amp-threads verifier entry names to the largest size the touched profiles need, and `verify` prints `orb: the verifier's --orb-size
   a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large`. A size is raised, never lowered or added: an entry that names none gets a warning
   and its arguments back.
-- A role's gates run on its own orb, so the timings they record stay on that orb. When a role finishes or notifies, it pushes those timings to origin's
-  `kitchen-state` branch (the line `state: origin kitchen-state merged (timings.tsv N rows); pushed <sha>` or `state: not synced (<why>)`), and
+- A role's gates run on its own orb, so the timings they record stay on that orb. When `PSTACK_KITCHEN_STATE_BRANCH` names a branch (opt-in, on every orb of
+  the run), a role that finishes or notifies pushes those timings to that branch of origin (with `kitchen-state`, the line `state: origin kitchen-state merged (timings.tsv N rows); pushed <sha>` or `state: not synced (<why>)`), and
   `verify` pulls the branch before it sizes a verifier, so the deadline and the packet's gate medians read measured times. A role pushes timings only,
   never the ledger, which the master owns. A push that fails or loses its three races prints a `state:` line and never fails the command; a
-  verifier orb ends with its verification, so the rows of a push that lost are gone. Under Herdr, Rex and subagents the roles share the master's
+  verifier orb ends with its verification, so the rows of a push that lost are gone. With no branch named nothing is pushed or pulled. Under Herdr, Rex and subagents the roles share the master's
   state directory and nothing is pushed.
 - A connected Claude subscription serves `anthropic/*` models and a ChatGPT
   subscription serves `openai/*`; every other provider bills Amp credits.
@@ -765,11 +765,13 @@ its children may do beyond these shared rules.
 `kitchen.sh feedback <store> <file>` files the master's gaps (from [the
 template](references/feedback-template.md)) into the host inbox,
 `${XDG_STATE_HOME:-$HOME/.local/state}/pstack/feedback/`, behind a header it
-writes, and opens the report as a GitHub issue with `gh issue create` in
-`$PSTACK_KITCHEN_FEEDBACK_REPO` (default `br1anchen/open-pstack`; `none` opens
-none). The issue's URL goes into the report's header (`issue:`) and the run's
-events; when gh cannot open it, the line says why and gives the command to
-open it by hand. A maintainer session registered with `kitchen.sh maintainer on` gets
+writes. Opening the report as a GitHub issue is opt-in: set
+`PSTACK_KITCHEN_FEEDBACK_REPO` to an `owner/repo` and `feedback` also runs
+`gh issue create` there; unset or `none`, the report stays on the host. The
+issue holds the run and repo names and the whole report: anyone who can read
+that repository can read them. The issue's URL goes into the report's header
+(`issue:`) and the run's events; when gh cannot open it, the line says why and
+gives the command to open it by hand. A maintainer session registered with `kitchen.sh maintainer on` gets
 `pstack-kitchen FEEDBACK <path>` and works as [references/maintainer.md](references/maintainer.md)
 says; with none live, the human gets a notification. `feedback --inbox` lists
 open reports and `feedback --close` retires one.
@@ -852,9 +854,9 @@ Beside the runs, on the host: `pstack/feedback/inbox/<date>-<repo>-<run>[-k].md`
 `feedback/done/` (closed ones, with a Closed block) and `feedback/maintainer.json` (the registered
 maintainer), all written by `kitchen.sh feedback` and `maintainer`.
 
-The repo's ledger and timings travel between machines on the branch `kitchen-state` of the work
-repository's origin (`$PSTACK_KITCHEN_STATE_BRANCH`; `none` keeps them on the machine).
-`kitchen.py state-sync [--no-push]` merges the branch's copies into this machine's and pushes the
+The repo's ledger and timings stay on the machine unless `PSTACK_KITCHEN_STATE_BRANCH` names a branch
+(such as `kitchen-state`): they then travel between machines on that branch of the work repository's
+origin. It is opt-in, and `none` is the same as unset. With a branch named, `kitchen.py state-sync [--no-push]` merges the branch's copies into this machine's and pushes the
 merge: the ledger keeps this machine's rows for each run it holds and the branch's rows for every
 other run, and timings are the union of the rows by time. `init` pulls, `retro` pulls before it
 counts and pushes after, and `close` pushes, so a run on a fresh orb starts from every run before it.
