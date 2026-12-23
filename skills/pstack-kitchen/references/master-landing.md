@@ -85,15 +85,27 @@ The detail behind step 8 of [master.md](master.md).
    `--parent` must be an ancestor of the head (also with `--base`, which still
    wins for the call) and is recorded only once the scratch worktree exists,
    `--parent none` clears it, and land-check reports a recorded parent that is
-   no longer an ancestor of HEAD. The landing packet's `Stack` and `Goals` hold only the units the range
+   no longer an ancestor of HEAD. land-check judges the HEAD of the worktree
+   it runs in when that is a worktree of the store's repository, so a stack
+   rebased in a scratch worktree is checked there without moving the main
+   checkout; it also warns of every line the stack adds that names a commit
+   this repository holds outside the tip's history (`warning: <file>:<line>
+   names commit <sha>, which is not in <tip>'s history (rebased away?)`), a
+   sha a rebase left behind. A `sync` whose bundle comes from a role still at
+   the pre-rebase head keeps the rebase here (`kept <sha>: it holds <role>'s
+   <sha> rebased ...; nothing to take`) and offers no recipe that would undo
+   it. The landing packet's `Stack` and `Goals` hold only the units the range
    contains, and land-check's `covered:` uses the same test: a unit landed before
    the verdict's base is neither (`land-check: note: unit NNN landed before the
    base of landing verdict ...; verify it on its own`). `verify --landing --head REV` proves that commit or branch
    instead of HEAD (the scratch checks out REV, the base comes from the same
    rule against REV, and the verdict's `range:` ends at REV); land-check
    counts that verdict for the units whose heads, or patch-ids, it holds. A unit rebased or cherry-picked into the stack counts as
-   covered when every commit of its range has a patch-id among the stack's
-   and no later stack commit reverts it (a commit with the patch-id of the
+   covered when every commit of its range has a patch-id among the stack's,
+   or, where a rebase's conflict changed its patch, the author, author date
+   and subject of a stack commit (`covered: unit NNN (rebased as <short>, its
+   patch changed in the rebase)`; a unit's own verdict carries over a rebase
+   only by patch-id), and no later stack commit reverts it (a commit with the patch-id of the
    inverse of the unit's net change or of one of its commits), so a later edit of
    its lines keeps it covered and a revert uncovers it (`land-check: note: unit
    NNN's commits match by patch-id but <short> reverts them`) (`covered: unit NNN (rebased as <short>)`; a range that
