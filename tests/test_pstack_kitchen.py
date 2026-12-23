@@ -15282,6 +15282,24 @@ esac
         )
         self.assertIn('land-check: pass', out)
 
+    def test_land_check_warns_of_a_pre_rebase_sha_a_shipped_file_names(self):
+        init, heads = self.two_unit_stack()
+        self.land_on_new_trunk(init, heads)
+        rebased = self.git('rev-parse', 'HEAD~1')
+        self.write(
+            'docs/notes.md',
+            f'# Notes\n\nThe util change is {heads[0][:9]}.\nIts rebased commit is {rebased[:9]}.\nsha256 of the fixture: {"ab12" * 16}\n',
+        )
+        self.commit('notes')
+        out = self.run_sh('land-check', str(self.store))
+        self.assertIn(
+            f"warning: docs/notes.md:3 names commit {heads[0][:9]}, which is not in {self.git('rev-parse', 'HEAD')[:9]}'s history (rebased away?)",
+            out,
+        )
+        self.assertNotIn(f'names commit {rebased[:9]}', out)
+        self.assertEqual(out.count('names commit'), 1, out)
+        self.assertIn('land-check: pass', out)
+
     def test_land_check_from_a_worktree_judges_that_worktrees_head(self):
         """The master rebased the stack in a scratch worktree and the main checkout still holds the old branch: land-check run there judges the
         rebased tip, not the main checkout's HEAD."""

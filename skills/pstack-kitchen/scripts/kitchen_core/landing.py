@@ -761,6 +761,55 @@ def unverified_line(store, root, seq, brief, cover, path):
     return f'unverified: unit {seq}: its evidence is missing ({gone[0]}: {gone[1]}); {restore}{again}\n'
 
 
+SHA_TOKEN = re.compile(r'(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])')
+# A diff with more distinct hex tokens than this is not scanned past them: the check is a warning, never worth a slow land-check.
+SHA_TOKENS_MAX = 500
+
+
+def orphan_sha_warnings(store, base, head):
+    """One warning per line the stack base..head adds that names a commit this repository holds but head's history does not: a sha a rebase
+    left in a shipped file (spock: a spec and a skill cited three pre-rebase commits). A warning, since a file may name another branch's commit
+    on purpose."""
+    root = repo_root(store)
+    diff = (
+        git.out(root, 'diff', '-U0', '--no-color', '--no-ext-diff', base, head)
+        if base and head
+        else None
+    )
+    if not diff:
+        return []
+    named, path, line = [], '', 0
+    for text in diff.split('\n'):
+        if text.startswith('+++ '):
+            path = text[6:] if text.startswith('+++ b/') else ''
+        elif text.startswith('@@'):
+            found = re.search(r'\+([0-9]+)', text)
+            line = int(found.group(1)) if found else 0
+        elif text.startswith('+') and path:
+            named += [(path, line, t) for t in SHA_TOKEN.findall(text[1:])]
+            line += 1
+    tokens = list(dict.fromkeys(t for _, _, t in named))[:SHA_TOKENS_MAX]
+    if not tokens:
+        return []
+    checked = git.run(
+        root,
+        'cat-file',
+        '--batch-check',
+        stdin=''.join(f'{t}^{{commit}}\n' for t in tokens),
+        quiet=True,
+    ).stdout.split('\n')
+    orphans = {}
+    for token, answer in zip(tokens, checked, strict=False):
+        fields = answer.split(' ')
+        if fields[1:2] == ['commit'] and not is_ancestor(root, fields[0], head):
+            orphans[token] = fields[0]
+    return [
+        f"warning: {p}:{n} names commit {t}, which is not in {head[:9]}'s history (rebased away?); name it by its new sha or its subject\n"
+        for p, n, t in named
+        if t in orphans
+    ]
+
+
 def formal_pass(store, say):
     """The formal pass of land-check: one `formal: <id> pass ...` line per property the stack touched, `warn:` lines, and the problem lines (kitchen.py
     `formal_landing`, which reads the result files at HEAD and runs nothing). A repo with no formal manifest says nothing, and neither does a store with no pair.json."""
@@ -877,6 +926,11 @@ def land_check(store, say=out):
     say_landing_verification(
         store, root, verdict, landing_verdict, verdict_base_rev, verdict_head_rev, say
     )
+    if os.path.isfile(os.path.join(store, 'pair.json')):
+        for warning in orphan_sha_warnings(
+            store, current_landing_base(store, announce=False), landing_head(store)
+        ):
+            say(warning)
     problems += formal_pass(store, say)
     if problems:
         return problems
