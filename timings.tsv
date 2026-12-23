@@ -14,3 +14,5 @@
 1797980598	pstack	behavioral	verifier	pass	507.4	0.0	0.0	507.4
 1797981545	pstack	fast	sidekick	pass	762.9	0.0	0.0	763.0
 1797981567	pstack-docs	fast	sidekick	pass	21.5	0.0	0.0	21.6
+1798015241	-	setup	verifier	pass	0.7
+1798015686	pstack	behavioral	verifier	pass	439.3	0.0	0.0	439.3
