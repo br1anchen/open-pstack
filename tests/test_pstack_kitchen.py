@@ -15255,6 +15255,33 @@ esac
         )
         self.assertIn('land-check: pass', out)
 
+    def test_land_check_covers_a_unit_whose_patch_its_rebase_changed_by_author_date_and_subject(
+        self,
+    ):
+        """A rebase whose conflict changed unit 001's patch keeps its author, date and subject; the clean landing verdict proved that content at
+        the tip, so it covers the unit without a hand-edited head: line."""
+        init, heads = self.two_unit_stack()
+        self.git('checkout', '-q', '-b', 'landing', init)
+        self.write('docs/trunk.md', '# trunk moved\n')
+        trunk = self.commit('trunk moved')
+        self.git('cherry-pick', heads[0])
+        self.write('src/mod1.py', 'X = 1  # resolved against the moved trunk\n')
+        self.git('commit', '-q', '-a', '--amend', '--no-edit')
+        changed = self.git('rev-parse', 'HEAD')
+        self.git('cherry-pick', heads[1])
+        tip = self.git('rev-parse', 'HEAD')
+        landing = self.store / 'verdicts/landing-v1.md'
+        landing.parent.mkdir(exist_ok=True)
+        landing.write_text(
+            f'# Verdict\n\nstatus: clean\nunits: landing\nrange: {trunk[:9]}..{tip[:9]}\n\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        out = self.run_sh('land-check', str(self.store))
+        self.assertIn(
+            f'covered: unit 001 (rebased as {changed[:9]}, its patch changed in the rebase) by the clean landing verdict {landing}',
+            out,
+        )
+        self.assertIn('land-check: pass', out)
+
     def stack_on_a_new_trunk(self, init, shas):
         """The commits cherry-picked onto a moved trunk, with a clean landing verdict over exactly that range."""
         self.git('checkout', '-q', '-b', 'landing', init)
@@ -16238,7 +16265,7 @@ esac
         self.land_on_new_trunk(init, heads, squash=True)
         out = self.run_sh('land-check', str(self.store), code=2)
         self.assertIn(
-            "land-check: note: unit 001's head is not in the stack and its commits do not match by patch-id (squashed?); verify --landing covers it",
+            "land-check: note: unit 001's head is not in the stack and its commits match neither by patch-id nor by author, date and subject (squashed?); verify --landing covers it",
             out,
         )
         self.assertIn("land-check: note: unit 002's head is not in the stack", out)

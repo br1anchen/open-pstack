@@ -209,7 +209,8 @@ class RecordedUnit:
 
 class StackIndex:
     """The commits of <base>..<head> (merges left out), oldest first, with each one's patch-id at the default context and with none. It reads git
-    once, on first use, and caches only git's answers. A patch-id that two commits share belongs to the newer one."""
+    once, on first use, and caches only git's answers. A patch-id that two commits share belongs to the newer one, and so does an identity
+    (git.IDENTITY: author, author date and subject)."""
 
     def __init__(self, root, base, head):
         self.root, self.base, self.head = root, base, head
@@ -221,6 +222,7 @@ class StackIndex:
             {},
             {},
         )
+        self.by_identity = {}
 
     @classmethod
     def build(cls, root, base, head):
@@ -245,28 +247,32 @@ class StackIndex:
             self.id0_of[commit] = patch_id(self.root, commit, u0=True)
             if ident:
                 self.by_id[ident] = commit
+        self.by_identity = git.identities(self.root, f'{self.base}..{self.head}') or {}
         return self
 
 
 class Inclusion:
     """Where one unit stands against one stack. kind: 'direct' (its head is in the stack head and not in the base), 'ancestor' (its head is in the
-    base: landed before it), 'rebased' (every commit matches by patch-id; sha is the stack commit carrying its tip), 'reverted' (they match, and by,
+    base: landed before it), 'rebased' (every commit matches by patch-id, or by identity where the caller allows it; sha is the stack commit carrying
+    its tip, and changed says a commit matched only by identity), 'reverted' (they match, and by,
     a later stack commit, undoes them), 'merge' (its range holds a merge, which patch-ids do not cover) or 'missing'. reason is
     '', 'merge' or 'reverted'."""
 
-    def __init__(self, kind, sha='', by='', reason=''):
+    def __init__(self, kind, sha='', by='', reason='', changed=False):
         self.kind, self.sha, self.by, self.reason = kind, sha, by, reason
+        self.changed = changed
 
     @property
     def covered(self):
         return self.kind in ('direct', 'rebased')
 
 
-def rebased_in(unit, index):
+def rebased_in(unit, index, identity=False):
     """Whether the unit's commits were rebased into the stack. Every commit of the unit's range (its dispatch head to its head)
-    has a patch-id among the stack's, and no stack commit after the one matching the unit's head reverts the unit: has, with no context lines, the
-    patch-id of the inverse of the unit's net change or of one of its commits. A range that holds a merge is not matched; a unit with commits but
-    no net change is covered by its patch-ids alone."""
+    has a patch-id among the stack's, or with `identity` the identity of a stack commit (a rebase whose conflict changed the patch keeps it), and
+    no stack commit after the one matching the unit's head reverts the unit: has, with no context lines, the patch-id of the inverse of the
+    unit's net change or of one of its commits. A range that holds a merge is not matched; a unit with commits but no net change is covered by its
+    patch-ids alone."""
     root, base, head = unit.root, unit.base(), unit.head
     if not base or not index.base:
         return Inclusion('missing')
@@ -277,7 +283,12 @@ def rebased_in(unit, index):
     ):
         return Inclusion('merge', reason='merge')
     index.load()
-    undo, tip_id, ids = set(), '', 0
+    own = (
+        {c: i for i, c in (git.identities(root, f'{base}..{head}') or {}).items()}
+        if identity
+        else {}
+    )
+    undo, sha, ids, changed = set(), '', 0, False
     for commit in (
         c
         for c in git.run(
@@ -288,10 +299,14 @@ def rebased_in(unit, index):
         ident = patch_id(root, commit)
         if not ident:
             continue
-        if not index.by_id.get(ident):
+        match = index.by_id.get(ident)
+        if not match and own.get(commit):
+            match = index.by_identity.get(own[commit])
+            changed = changed or bool(match)
+        if not match:
             return Inclusion('missing')
         ids += 1
-        tip_id = tip_id or ident
+        sha = sha or match
         inverted = patch_id(root, commit, inverse=True, u0=True)
         if inverted:
             undo.add(inverted)
@@ -304,15 +319,15 @@ def rebased_in(unit, index):
     )
     if net:
         undo.add(net)
-    sha = index.by_id[tip_id]
     for later in index.commits[index.position[sha] + 1 :]:
         if index.id0_of[later] and index.id0_of[later] in undo:
             return Inclusion('reverted', by=later, reason='reverted')
-    return Inclusion('rebased', sha=sha)
+    return Inclusion('rebased', sha=sha, changed=changed)
 
 
 def inclusion(unit, index):
-    """Whether a unit is covered by a landing range: its head is in base..head, or its commits were rebased into it."""
+    """Whether a unit is covered by a landing range: its head is in base..head, or its commits were rebased into it. A landing verdict proves the
+    stack's content at its tip, so a commit whose patch a rebase changed counts by its identity here; a unit's own verdict does not (carried)."""
     if not unit.head:
         return Inclusion('missing')
     if is_ancestor(unit.root, unit.head, index.head):
@@ -321,7 +336,7 @@ def inclusion(unit, index):
             if is_ancestor(unit.root, unit.head, index.base)
             else Inclusion('direct')
         )
-    return rebased_in(unit, index)
+    return rebased_in(unit, index, identity=True)
 
 
 def stack_index(root, head, indexes=None):

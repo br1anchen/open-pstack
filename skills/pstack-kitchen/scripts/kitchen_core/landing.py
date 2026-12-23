@@ -251,7 +251,7 @@ def landing_unmatched_note(
     elif ubase and is_ancestor(root, head, ubase):
         note = f'unit {seq} is newer than landing verdict {landing_verdict}; verify --landing again'
     else:
-        note = f"unit {seq}'s head is not in the stack and its commits do not match by patch-id (squashed?); verify --landing covers it"
+        note = f"unit {seq}'s head is not in the stack and its commits match neither by patch-id nor by author, date and subject (squashed?); verify --landing covers it"
     return f'land-check: note: {note}\n'
 
 
@@ -524,8 +524,9 @@ def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
         newest = newest or found
         if found.covered and holds_later(held):
             if found.sha:
+                how = ', its patch changed in the rebase' if found.changed else ''
                 say(
-                    f'covered: unit {seq} (rebased as {found.sha[:9]}) by the clean landing verdict {held.path}\n'
+                    f'covered: unit {seq} (rebased as {found.sha[:9]}{how}) by the clean landing verdict {held.path}\n'
                 )
             else:
                 say(f'covered: unit {seq} by the clean landing verdict {held.path}\n')
