@@ -6498,6 +6498,9 @@ class CoreTests(unittest.TestCase):
         with_roles = lambda **roles: {**live, 'pair': {**live['pair'], **roles}}
         run = ['close', '{st}']
         cases = {
+            'a run with no feedback refuses, even with --force': dict(
+                live, args=run + ['--force'], events=''
+            ),
             'an idle run closes verifier, consultant and sidekick': dict(
                 live, args=run
             ),
@@ -6563,10 +6566,20 @@ class CoreTests(unittest.TestCase):
             'no pair.json': dict(args=run, nopair=True),
             'outside herdr': dict(live, args=run, noenv=True),
         }
+        # Every other case has filed its feedback, which close asks for first.
+        filed = '2026-01-01T00:00:00Z\t1\tmaster\tfeedback\t-\tnone: no gaps\n'
+        cases = {
+            name: spec if 'events' in spec else {**spec, 'events': filed}
+            for name, spec in cases.items()
+        }
         out = self.kitchen_cases(
             'close',
             cases,
             {
+                'a run with no feedback refuses, even with --force': (
+                    5,
+                    'pair.sh: the run has filed no kitchen feedback; file its gaps first (kitchen.sh feedback ',
+                ),
                 'an idle run closes verifier, consultant and sidekick': (
                     0,
                     'closed verifier v1 (p3)',
@@ -6627,6 +6640,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(
             idle['stdout'].splitlines(),
             [
+                'retro: run demo: 0 unit reports, 0 verified units (0 clean verdicts on the first try), 0 master wakes, 0 escalations, 0 failovers',
                 'closed verifier v1 (p3)',
                 'closed consultant c1 (p2)',
                 'closed sidekick s1 (p1)',
@@ -14789,24 +14803,31 @@ class CoreTests(unittest.TestCase):
         out = self.kitchen_cases('init', cases, expect)
         orders = lambda name: out[name]['files'].get('standing-orders.md', '')
         self.assertIn(
-            '16. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: pstack-review, ce-review (kitchen.toml review.self).',
+            '\n17. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: pstack-review, ce-review (kitchen.toml review.self).',
             orders('a kitchen with review.self and a landing mode'),
         )
         self.assertIn(
-            '17. Landing goes as far as `pr` (kitchen.toml landing.mode) and never merges.',
+            '\n18. Landing goes as far as `pr` (kitchen.toml landing.mode) and never merges.',
             orders('a kitchen with review.self and a landing mode'),
         )
+        # The appended orders continue the template's numbering, so no number is used twice.
+        numbers = re.findall(
+            r'(?m)^(\d+)\. ', orders('a kitchen with review.self and a landing mode')
+        )
+        self.assertEqual(len(numbers), len(set(numbers)), numbers)
         self.assertIn(
             '17. Landing goes as far as `commit` (kitchen.toml landing.mode)',
             orders('a re-init under a repo kitchen'),
         )
-        self.assertNotIn('16. Before', orders('a re-init under a repo kitchen'))
+        self.assertNotIn(
+            'Before reporting done', orders('a re-init under a repo kitchen')
+        )
         self.assertEqual(orders('orders that hold both lines already').count('kept'), 2)
         self.assertNotIn(
             'Landing goes as far as', orders('orders that hold both lines already')
         )
         self.assertEqual(orders('orders that hold one line').count('landing.mode'), 1)
-        self.assertIn('16. Before', orders('orders that hold one line'))
+        self.assertIn('\n18. Before', orders('orders that hold one line'))
         self.assertIn(
             'worktree: prepared with [scratch].setup (setup: ok (2 commands',
             out['a linked worktree with a setup']['stdout'],
@@ -21902,6 +21923,21 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class EvidenceOwnershipTests(unittest.TestCase):
+    def test_a_verdicts_evidence_is_the_verifiers_or_the_masters_and_the_verdict_keeps_its_rule(
+        self,
+    ):
+        evidence = gitstore.classify('verdicts/001-u-v1-evidence/verifier/shot.png')
+        self.assertEqual(evidence.label, 'verifier evidence kept beside its verdict')
+        self.assertEqual(evidence.roles, ('verifier', 'master'))
+        index = gitstore.classify('verdicts/001-u-v1-evidence/index.tsv')
+        self.assertEqual(index.label, evidence.label)
+        verdict = gitstore.classify('verdicts/001-u-v1.md')
+        self.assertNotEqual(verdict.label, evidence.label)
+        packet = gitstore.classify('verdicts/001-u-v1-packet.md')
+        self.assertEqual(packet.roles, ('master',))
+
+
 class BundleMergeTests(unittest.TestCase):
     """bundle.apply merges a store another orb sent against the bundle this side last sent it: each side keeps what only it changed."""
 
@@ -21930,16 +21966,76 @@ class BundleMergeTests(unittest.TestCase):
     def read(self, rel):
         return (self.store / rel).read_text()
 
-    def pack(self, name):
+    def test_evidence_kept_beside_a_verdict_travels_up_to_4_mib_and_other_files_still_stop_at_1_mib(
+        self,
+    ):
+        (self.store / 'verdicts/001-u-v1-evidence/verifier').mkdir(parents=True)
+        (self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png').write_bytes(
+            b'x' * (2 << 20)
+        )
+        (self.store / 'verdicts/001-u-v1-evidence/index.tsv').write_text('i\n')
+        (self.store / 'reports/big.bin').write_bytes(b'x' * (2 << 20))
+        (self.store / 'verdicts/001-u-v1-evidence/huge.png').write_bytes(
+            b'x' * ((4 << 20) + 1)
+        )
+        files, _ = self.bundle.store_files(str(self.store), evidence=True)
+        self.assertIn('verdicts/001-u-v1-evidence/verifier/shot.png', files)
+        self.assertIn('verdicts/001-u-v1-evidence/index.tsv', files)
+        self.assertNotIn('reports/big.bin', files)
+        self.assertNotIn('verdicts/001-u-v1-evidence/huge.png', files)
+
+    def pack(self, name, sender='m', branches=False):
         path = Path(self.tmp.name) / name
         self.bundle.pack(
             str(self.store),
             str(path),
-            {'name': 'm', 'thread': 'T-m'},
+            {'name': sender, 'thread': f'T-{sender}'},
             {'name': 's', 'pane': 'amp:1'},
             {},
+            branches=branches,
         )
         return str(path)
+
+    SHOT = 'verdicts/001-u-v1-evidence/verifier/shot.png'
+
+    def with_evidence(self):
+        self.write(
+            'pair.json',
+            json.dumps(
+                {
+                    'master': {'name': 'm', 'generation': 1},
+                    'sidekick': {'kind': 'amp'},
+                    'verifier': {'name': 'v'},
+                }
+            ),
+        )
+        (self.store / self.SHOT).parent.mkdir(parents=True)
+        (self.store / self.SHOT).write_bytes(b'x' * (2 << 20))
+
+    def test_only_the_verifiers_reply_and_a_hand_over_carry_evidence_and_the_others_list_it(
+        self,
+    ):
+        self.with_evidence()
+        for sender, branches, carried in (
+            ('m', False, False),
+            ('s', False, False),
+            ('v', False, True),
+            ('m', True, True),
+        ):
+            with self.subTest(sender=sender, branches=branches):
+                manifest, files, _ = self.bundle.read_bundle(
+                    self.pack(f'{sender}{branches}.tgz', sender, branches)
+                )
+                self.assertIn(self.SHOT, manifest['files'])
+                self.assertEqual(self.SHOT in files, carried)
+                self.assertIn('reports/001-x.md', files)
+
+    def test_a_masters_bundle_leaves_the_receivers_evidence_alone(self):
+        self.with_evidence()
+        incoming = self.pack('master.tgz')
+        (self.store / self.SHOT).write_bytes(b'redacted')
+        self.bundle.apply(incoming)
+        self.assertEqual((self.store / self.SHOT).read_bytes(), b'redacted')
 
     def test_each_side_keeps_its_own_changes_and_both_changes_go_to_the_sender_named_as_a_conflict(
         self,

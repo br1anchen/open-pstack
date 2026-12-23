@@ -5,6 +5,7 @@ kitchen.py is reached through kpy: `roster`, `validate`, `fleet` and `run_setup`
 process with a copy of the environment; none of them writes os.environ. test_setup_kpy_calls_leave_the_environment_alone pins that."""
 
 import os
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -35,6 +36,7 @@ from pstack_core.store import (
 from pstack_core.wait import end_with_parent
 
 from . import kpy
+from .ledger import sync_state
 from .units import has_pair, repo_root
 
 
@@ -129,16 +131,22 @@ def init(ctx, args):
             'kitchen: none valid in this repo; run pstack-kitchen-setup before dispatching\n'
         )
         return 0
+    if synced := sync_state(store, push=False):
+        sys.stdout.write(synced + '\n')
     text = read_text(orders)
+    # The appended orders continue the template's numbering.
+    n = max((int(m) for m in re.findall(r'(?m)^(\d+)\. ', text)), default=0)
     if 'kitchen.toml review.self' not in text and found.review_self:
+        n += 1
         with open(orders, 'a') as f:
             f.write(
-                f'16. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: {", ".join(found.review_self)} (kitchen.toml review.self).\n'
+                f'{n}. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: {", ".join(found.review_self)} (kitchen.toml review.self).\n'
             )
     if 'kitchen.toml landing.mode' not in text:
+        n += 1
         with open(orders, 'a') as f:
             f.write(
-                f'17. Landing goes as far as `{found.landing}` (kitchen.toml landing.mode) and never merges.\n'
+                f'{n}. Landing goes as far as `{found.landing}` (kitchen.toml landing.mode) and never merges.\n'
             )
     worktree_setup(ctx, store, found)
     return 0

@@ -37,8 +37,9 @@ import kitchen
 
 sys.path.insert(0, str(root / 'tests'))
 sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
-from kitchen_core import classify, master, verdict_ledger  # noqa: E402
+from kitchen_core import classify, evidence, master, verdict_ledger  # noqa: E402
 from kitchen_core import verify as verify_mod  # noqa: E402
+from kitchen_core import verify_launch as launch_mod  # noqa: E402
 from pstack_core import agents  # noqa: E402
 from pstack_core.store import Context  # noqa: E402
 
@@ -201,6 +202,274 @@ class KitchenTests(unittest.TestCase):
         return self.data('classify', '--base', self.base, '--head', head)
 
 
+class OrbFloorTests(unittest.TestCase):
+    """orb_floor raises the --orb-size an Amp-threads verifier names to what the touched profiles need, and changes nothing else."""
+
+    WEB = {'size': 'a1.large', 'profiles': ['web']}
+
+    def floor(self, kind, args, need, remote=True):
+        with mock.patch.object(
+            launch_mod.mux,
+            'get',
+            return_value=types.SimpleNamespace(remote_roles=remote),
+        ):
+            return launch_mod.orb_floor(kind, args, need)
+
+    def test_a_smaller_orb_size_is_raised_in_either_form_and_says_why(self):
+        for args, raised, have in (
+            (
+                ['--model', 'a/one', '--orb-size', 'a1.small'],
+                ['--model', 'a/one', '--orb-size', 'a1.large'],
+                'a1.small',
+            ),
+            (
+                ['--orb-size=a1.tiny', '--model', 'a/one'],
+                ['--orb-size=a1.large', '--model', 'a/one'],
+                'a1.tiny',
+            ),
+        ):
+            with self.subTest(args=args):
+                got, line = self.floor('amp', args, self.WEB)
+                self.assertEqual(got, raised)
+                self.assertEqual(
+                    line,
+                    f"orb: the verifier's --orb-size {have} is under a1.large, which profile web needs (min_orb_size); it starts at a1.large",
+                )
+
+    def test_an_entry_naming_no_orb_size_is_warned_and_never_given_one_and_several_profiles_are_named(
+        self,
+    ):
+        args = ['--model', 'a/one']
+        got, line = self.floor('amp', args, self.WEB)
+        self.assertEqual(got, args)
+        self.assertEqual(
+            line,
+            "orb: the verifier names no --orb-size, so it starts at the project's default size; profile web needs a1.large: name --orb-size in the roster's verifier entries",
+        )
+        need = {'size': 'a1.medium', 'profiles': ['cargo', 'web']}
+        _, line = self.floor('amp', ['--orb-size', 'a1.small'], need)
+        self.assertEqual(
+            line,
+            "orb: the verifier's --orb-size a1.small is under a1.medium, which profiles cargo, web need (min_orb_size); it starts at a1.medium",
+        )
+        _, line = self.floor('amp', args, need)
+        self.assertIn('profiles cargo, web need a1.medium:', line)
+
+    def test_an_orb_size_at_or_above_the_need_an_unknown_one_another_kind_no_need_or_no_orb_change_nothing(
+        self,
+    ):
+        for kind, args, need, remote in (
+            ('amp', ['--orb-size', 'a1.large'], self.WEB, True),
+            ('amp', ['--orb-size=a1.3xlarge'], self.WEB, True),
+            ('amp', ['--orb-size', 'a1.bigger'], self.WEB, True),
+            ('claude', ['--model', 'm', '--orb-size', 'a1.small'], self.WEB, True),
+            ('claude', ['--model', 'm'], self.WEB, True),
+            ('amp', ['--orb-size', 'a1.small'], None, True),
+            ('amp', ['--orb-size', 'a1.small'], self.WEB, False),
+            ('amp', ['--model', 'a/one'], self.WEB, False),
+        ):
+            with self.subTest(kind=kind, args=args, need=need, remote=remote):
+                self.assertEqual(self.floor(kind, args, need, remote), (args, ''))
+
+
+class EvidenceKeepTests(unittest.TestCase):
+    """evidence.keep copies what a verification left into verdicts/<stem>-evidence/ and says what it did not copy."""
+
+    START = 1_000_000
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        top = Path(tmp.name)
+        self.store, self.repo = top / 'store', top / 'repo'
+        self.scratch = top / 'scratch-real'
+        for d in (
+            self.store / 'scratch',
+            self.store / 'verdicts',
+            self.repo,
+            self.scratch,
+        ):
+            d.mkdir(parents=True, exist_ok=True)
+        (self.store / 'scratch/001-u-verify').symlink_to(self.scratch)
+        (self.store / 'pair.json').write_text(
+            json.dumps(
+                {
+                    'git_root': str(self.repo),
+                    'verifying': {'scratch': '001-u-verify', 'started': self.START},
+                }
+            )
+        )
+        self.verdict = str(self.store / 'verdicts/001-u-v1.md')
+        Path(self.verdict).write_text('status: clean\n')
+
+    def put(self, root, rel, data=b'x', mtime=None):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        stamp = mtime or self.START + 10
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def rows(self):
+        text = (self.store / 'verdicts/001-u-v1-evidence/index.tsv').read_text()
+        header, *lines = text.splitlines()
+        self.assertEqual(header, 'source\tkept\tbytes\tsha256\tnote')
+        return [line.split('\t') for line in lines]
+
+    def test_evidence_from_the_verifier_directory_and_both_artifact_folders_lands_under_its_own_prefix(
+        self,
+    ):
+        self.put(self.scratch, '.verifier/logs/run.txt', b'log')
+        self.put(self.scratch, '.amp/in/artifacts/a.png', b'scratch-shot')
+        self.put(self.repo, '.amp/in/artifacts/b.png', b'repo-shot')
+        written = evidence.keep(str(self.store), self.verdict)
+        base = 'verdicts/001-u-v1-evidence'
+        self.assertEqual(
+            sorted(written),
+            sorted(
+                f'{base}/{n}'
+                for n in (
+                    'verifier/logs/run.txt',
+                    'artifacts/a.png',
+                    'artifacts/b.png',
+                    'index.tsv',
+                )
+            ),
+        )
+        self.assertEqual(
+            (self.store / base / 'verifier/logs/run.txt').read_bytes(), b'log'
+        )
+        self.assertEqual(
+            (self.store / base / 'artifacts/b.png').read_bytes(), b'repo-shot'
+        )
+        self.assertEqual({r[4] for r in self.rows()}, {'kept'})
+
+    def test_an_artifact_saved_before_the_verification_started_is_not_copied(self):
+        self.put(self.repo, '.amp/in/artifacts/old.png', b'old', self.START - 5)
+        self.put(self.repo, '.amp/in/artifacts/new.png', b'new', self.START)
+        evidence.keep(str(self.store), self.verdict)
+        kept = self.store / 'verdicts/001-u-v1-evidence/artifacts'
+        self.assertEqual([p.name for p in kept.iterdir()], ['new.png'])
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_big_file_a_dotfile_and_a_symlink_are_listed_as_skipped_and_the_total_stays_under_8_mib(
+        self,
+    ):
+        self.put(self.scratch, '.verifier/big.bin', b'x' * (5 << 20))
+        self.put(self.scratch, '.verifier/.hidden', b'h')
+        self.put(self.scratch, '.verifier/sub/.cache/c', b'c')
+        (self.scratch / '.verifier/link').symlink_to('/etc/hostname')
+        for n in range(3):
+            self.put(self.scratch, f'.verifier/part{n}.bin', b'y' * (3 << 20))
+        evidence.keep(str(self.store), self.verdict)
+        notes = {Path(r[0]).name: r[4] for r in self.rows()}
+        self.assertEqual(notes['big.bin'], 'skipped: over 4 MiB')
+        self.assertEqual(notes['.hidden'], 'skipped: dotfile')
+        self.assertEqual(notes['.cache'], 'skipped: dotfile')
+        self.assertEqual(notes['link'], 'skipped: symlink')
+        kept = sorted(n for n, note in notes.items() if note == 'kept')
+        self.assertEqual(kept, ['part0.bin', 'part1.bin'])
+        self.assertEqual(notes['part2.bin'], 'skipped: over the 8 MiB total')
+        held = sum(
+            p.stat().st_size
+            for p in (self.store / 'verdicts/001-u-v1-evidence').rglob('*')
+            if p.is_file() and p.name != 'index.tsv'
+        )
+        self.assertLessEqual(held, 8 << 20)
+        self.assertFalse(
+            (self.store / 'verdicts/001-u-v1-evidence/verifier/link').exists()
+        )
+
+    def test_a_second_evidence_call_writes_nothing_and_a_store_copy_is_never_overwritten(
+        self,
+    ):
+        shot = self.put(self.scratch, '.verifier/shot.png', b'one')
+        first = evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(len(first), 2)
+        self.assertEqual(evidence.keep(str(self.store), self.verdict), [])
+        kept = self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png'
+        kept.write_bytes(b'redacted')
+        shot.write_bytes(b'two')
+        evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(kept.read_bytes(), b'redacted')
+
+    def test_the_evidence_index_describes_the_store_copy_when_the_source_changed_after_the_first_copy(
+        self,
+    ):
+        shot = self.put(self.scratch, '.verifier/shot.png', b'one')
+        evidence.keep(str(self.store), self.verdict)
+        first = self.rows()[0]
+        self.assertEqual(first[4], 'kept')
+        shot.write_bytes(b'second content')
+        evidence.keep(str(self.store), self.verdict)
+        (row,) = self.rows()
+        self.assertEqual(
+            (self.store / 'verdicts/001-u-v1-evidence/verifier/shot.png').read_bytes(),
+            b'one',
+        )
+        self.assertEqual(
+            (row[1], row[2], row[3], row[4]),
+            (
+                first[1],
+                '3',
+                hashlib.sha256(b'one').hexdigest(),
+                'kept (earlier copy; source changed)',
+            ),
+        )
+        evidence.keep(str(self.store), self.verdict)
+        self.assertEqual(self.rows(), [row])
+
+    def test_evidence_the_git_store_keeps_home_or_with_a_credential_line_is_listed_and_not_copied(
+        self,
+    ):
+        self.put(self.scratch, '.verifier/server.pid', b'123\n')
+        self.put(self.scratch, '.verifier/trace.tgz', b'tar')
+        token = 'gh' + 'p_' + 'a1' * 18
+        self.put(self.scratch, '.verifier/run.log', f'ok\nnote {token}\n'.encode())
+        self.put(self.scratch, '.verifier/blob.bin', b'\0' + token.encode())
+        self.put(self.scratch, '.verifier/clean.bin', b'\0\x01plain')
+        self.put(self.scratch, '.verifier/clean.log', b'all green\n')
+        evidence.keep(str(self.store), self.verdict)
+        notes = {Path(r[0]).name: r[4] for r in self.rows()}
+        self.assertEqual(
+            notes['server.pid'], 'skipped: stays home (pid, tmp, lock and bundle files)'
+        )
+        self.assertEqual(
+            notes['trace.tgz'], 'skipped: stays home (pid, tmp, lock and bundle files)'
+        )
+        self.assertEqual(
+            notes['run.log'], 'skipped: credential-shaped line 2 (github-token)'
+        )
+        self.assertEqual(
+            notes['blob.bin'], 'skipped: credential-shaped line 1 (github-token)'
+        )
+        self.assertEqual((notes['clean.bin'], notes['clean.log']), ('kept', 'kept'))
+        kept = self.store / 'verdicts/001-u-v1-evidence/verifier'
+        self.assertEqual(
+            sorted(p.name for p in kept.iterdir()), ['clean.bin', 'clean.log']
+        )
+
+    def test_a_packet_and_a_run_with_no_evidence_keep_nothing(self):
+        self.put(self.scratch, '.verifier/shot.png')
+        packet = str(self.store / 'verdicts/001-u-v1-packet.md')
+        self.assertEqual(evidence.keep(str(self.store), packet), [])
+        shutil.rmtree(self.scratch / '.verifier')
+        self.assertEqual(evidence.keep(str(self.store), self.verdict), [])
+        self.assertFalse((self.store / 'verdicts/001-u-v1-evidence').exists())
+
+    def test_files_with_the_same_name_from_two_artifact_folders_get_a_numbered_name(
+        self,
+    ):
+        self.put(self.scratch, '.amp/in/artifacts/s.png', b'a')
+        self.put(self.repo, '.amp/in/artifacts/s.png', b'b')
+        evidence.keep(str(self.store), self.verdict)
+        kept = self.store / 'verdicts/001-u-v1-evidence/artifacts'
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in kept.iterdir()},
+            {'s.png': b'a', 's-2.png': b'b'},
+        )
+
+
 class GlobTests(unittest.TestCase):
     def test_globs_cross_directories_only_with_double_star(self):
         cases = [
@@ -277,6 +546,122 @@ class SchemaTests(KitchenTests):
         self.assertEqual(kitchen.parse(base).playbook_target_tokens, 1500)
         base['playbooks'] = {'target_tokens': 400}
         self.assertEqual(kitchen.parse(base).playbook_target_tokens, 400)
+
+    def test_disk_floor_takes_a_number_of_gib_and_nothing_else(self):
+        for value in ('-1', '"20"', 'true', '[]', 'nan', 'inf', '-inf'):
+            with self.subTest(value=value):
+                self.write(
+                    '.agents/kitchen.toml',
+                    KITCHEN + f'\n[resources]\nmin_free_gib = {value}\n',
+                )
+                self.assertIn(
+                    'resources.min_free_gib: expected a number of GiB, 0 or more',
+                    self.run_kitchen('validate', code=1),
+                )
+        for value, floor in (('0', 0.0), ('20', 20.0), ('7.5', 7.5)):
+            with self.subTest(value=value):
+                base = tomllib.loads(KITCHEN)
+                base['resources'] = {'min_free_gib': tomllib.loads(f'v = {value}')['v']}
+                self.assertEqual(kitchen.parse(base).min_free_gib, floor)
+        self.assertEqual(kitchen.parse(tomllib.loads(KITCHEN)).min_free_gib, 0.0)
+
+    def test_disk_command_reports_the_free_disk_against_the_floor(self):
+        self.write(
+            '.agents/kitchen.toml', KITCHEN + '\n[resources]\nmin_free_gib = 20\n'
+        )
+        where = str(self.repo)
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '50'
+        self.assertEqual(
+            self.run_kitchen('--repo', where, 'disk').strip(),
+            f'disk: 50.0 GiB free at {where} (floor 20 GiB)',
+        )
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '12.44'
+        out = self.run_kitchen('--repo', where, 'disk', code=1)
+        self.assertEqual(
+            out.strip().splitlines(),
+            [
+                f'disk: 12.4 GiB free at {where}, under the 20 GiB floor ([resources].min_free_gib)',
+                'write an inconclusive verdict that names the disk now: gates run under the floor fail for want of space, not for the code',
+            ],
+        )
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '20'
+        self.assertIn('(floor 20 GiB)', self.run_kitchen('--repo', where, 'disk'))
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = 'lots'
+        self.assertIn(
+            'PSTACK_KITCHEN_FREE_GIB: expected a number of GiB',
+            self.run_kitchen('--repo', where, 'disk', code=1),
+        )
+
+    def test_disk_command_without_a_floor_says_so_and_exits_0(self):
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '1'
+        self.assertEqual(
+            self.run_kitchen('--repo', str(self.repo), 'disk').strip(),
+            f'disk: 1.0 GiB free at {self.repo} (no floor set)',
+        )
+
+    def test_disk_command_measures_the_given_path_or_its_nearest_existing_parent(self):
+        got = self.data(
+            '--repo', str(self.repo), 'disk', str(self.repo / 'no' / 'such')
+        )
+        self.assertEqual(got['path'], str(self.repo / 'no' / 'such'))
+        self.assertGreater(got['free_gib'], 0)
+
+    def test_orb_size_is_one_of_the_amp_sizes_and_defaults_from_heavy_behavioral_gates(
+        self,
+    ):
+        self.write(
+            '.agents/kitchen.toml',
+            KITCHEN.replace('sample = 0.2', 'sample = 0.2\nmin_orb_size = "huge"'),
+        )
+        self.assertIn(
+            'profile.app.min_orb_size: expected one of a1.tiny, a1.small, a1.medium, a1.large, a1.xxlarge, a1.3xlarge',
+            self.run_kitchen('validate', code=1),
+        )
+        for extra, want in (
+            ('', ''),
+            ('\nmin_orb_size = "a1.large"', 'a1.large'),
+            ('\nheavy = true', 'a1.medium'),
+            ('\nheavy = ["behavioral"]', 'a1.medium'),
+            ('\nheavy = ["landing"]', ''),
+            ('\nheavy = true\nmin_orb_size = "a1.small"', 'a1.small'),
+        ):
+            with self.subTest(extra=extra):
+                k = kitchen.parse(
+                    tomllib.loads(
+                        KITCHEN.replace('sample = 0.2', 'sample = 0.2' + extra)
+                    )
+                )
+                self.assertEqual(k.profiles['app'].min_orb_size, want)
+                self.assertEqual(k.profiles['docs'].min_orb_size, '')
+
+    def test_classify_reports_the_largest_orb_size_the_touched_profiles_ask_for(self):
+        toml = KITCHEN.replace(
+            'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.medium"'
+        ).replace('verify = "gates"', 'verify = "gates"\nmin_orb_size = "a1.large"')
+        self.write('.agents/kitchen.toml', toml)
+        self.commit('orb sizes')
+
+        def asked(files):
+            head = self.change(files)
+            return self.data(
+                'classify', '--base', self.git('rev-parse', 'HEAD~1'), '--head', head
+            )['min_orb_size']
+
+        self.assertEqual(
+            asked(
+                {
+                    'src/app.py': 'X = 2\n',
+                    'tests/test_app.py': 'y = 1\n',
+                    'docs/guide.md': '# G2\n',
+                }
+            ),
+            {'size': 'a1.large', 'profiles': ['docs']},
+        )
+        self.assertEqual(
+            asked({'src/util.py': 'X = 3\n', 'tests/test_app.py': 'z = 1\n'}),
+            {'size': 'a1.medium', 'profiles': ['app']},
+        )
+        self.assertIsNone(asked({'contracts/api.json': '{"a": 1}\n'}))
 
     def test_heavy_takes_true_false_or_a_list_of_stages(self):
         for value, stages in [
@@ -481,6 +866,119 @@ class ClassifyTests(KitchenTests):
         Path(main, 'ledger.tsv').unlink(missing_ok=True)
         self.run_kitchen('--repo', str(wt), 'statedir')
         self.assertTrue(Path(main, 'ledger.tsv').exists())
+
+    def test_state_sync_carries_the_ledger_and_timings_between_machines_through_origin(
+        self,
+    ):
+        t = Path(self.tmp.name)
+        origin = t / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        head = 'ts\trun\tkind\tclass\tdetail\tunit\tarea\tfinding\tmatch\n'
+
+        def machine(name, ledger, timings):
+            state = t / f'state-{name}'
+            self.env['XDG_STATE_HOME'] = str(state)
+            d = Path(self.run_kitchen('statedir').strip())
+            (d / 'ledger.tsv').write_text(head + ledger)
+            (d / 'timings.tsv').write_text(timings)
+            return d
+
+        a = machine('a', '1\tone\treject\tverify\tx\n', '30\tweb\tbehavioral\n')
+        self.assertRegex(
+            self.run_kitchen('state-sync'),
+            r'^state: origin kitchen-state merged \(ledger.tsv 1 rows, timings.tsv 1 rows\); pushed [0-9a-f]{9}\n$',
+        )
+        # Another machine with a stale copy of run one and a run of its own: its rows win for its runs, the other runs come from origin.
+        b = machine(
+            'b',
+            '1\tone\tstale\tverify\tx\n2\ttwo\tgate-fail\tweb\ty\n',
+            '10\tweb\tfast\n',
+        )
+        self.run_kitchen('state-sync')
+        self.assertEqual(
+            (b / 'ledger.tsv').read_text(),
+            head + '1\tone\tstale\tverify\tx\n2\ttwo\tgate-fail\tweb\ty\n',
+        )
+        self.assertEqual(
+            (b / 'timings.tsv').read_text(), '10\tweb\tfast\n30\tweb\tbehavioral\n'
+        )
+        self.env['XDG_STATE_HOME'] = str(t / 'state-a')
+        self.assertIn(' rows)\n', self.run_kitchen('state-sync', '--no-push'))
+        self.assertEqual(
+            (a / 'ledger.tsv').read_text(),
+            head + '2\ttwo\tgate-fail\tweb\ty\n1\tone\treject\tverify\tx\n',
+        )
+        # The run's own machine republishes its rows for that run; once origin agrees there is nothing to push.
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        self.assertNotIn('pushed', self.run_kitchen('state-sync'))
+        self.env['PSTACK_KITCHEN_STATE_BRANCH'] = 'none'
+        self.assertIn(
+            'not synced (PSTACK_KITCHEN_STATE_BRANCH=none)',
+            self.run_kitchen('state-sync'),
+        )
+
+    def test_state_sync_of_the_timings_alone_leaves_the_branchs_ledger_byte_identical(
+        self,
+    ):
+        t = Path(self.tmp.name)
+        origin = t / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        head = 'ts\trun\tkind\tclass\tdetail\tunit\tarea\tfinding\tmatch\n'
+
+        def branch(name):
+            return subprocess.run(
+                ['git', '--git-dir', str(origin), 'show', f'kitchen-state:{name}'],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout
+
+        def machine(name):
+            self.env['XDG_STATE_HOME'] = str(t / f'state-{name}')
+            return Path(self.run_kitchen('statedir').strip())
+
+        def role_push(d, timings):
+            (d / 'timings.tsv').write_text(timings)
+            with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(t / 'state-role')}):
+                return kitchen.state_sync(
+                    kitchen.Invocation(str(self.repo)), files=('timings.tsv',)
+                )
+
+        master = machine('master')
+        (master / 'ledger.tsv').write_text(head + '1\tone\tv1\tverify\tx\n')
+        self.run_kitchen('state-sync')
+        first = branch('ledger.tsv')
+        role = machine('role')
+        self.assertTrue(role_push(role, '30\tapp\tbehavioral\n')['pushed'])
+        self.assertEqual(branch('ledger.tsv'), first)
+        self.assertEqual(branch('timings.tsv'), '30\tapp\tbehavioral\n')
+        # The master reruns retro: the run's rows change on the branch while the role works on.
+        self.env['XDG_STATE_HOME'] = str(t / 'state-master')
+        (master / 'ledger.tsv').write_text(
+            head + '1\tone\tv2\tverify\tx\n2\ttwo\tv2\tverify\ty\n'
+        )
+        self.run_kitchen('state-sync')
+        second = branch('ledger.tsv')
+        self.assertIn('v2', second)
+        pushed = role_push(role, '30\tapp\tbehavioral\n40\tapp\tbehavioral\n')
+        self.assertTrue(pushed['pushed'])
+        self.assertEqual(pushed['rows'], {'timings.tsv': 2})
+        self.assertEqual(branch('ledger.tsv'), second)
+        self.assertEqual(
+            branch('timings.tsv'), '30\tapp\tbehavioral\n40\tapp\tbehavioral\n'
+        )
+        self.assertFalse((role / 'ledger.tsv').exists())
+        self.assertEqual(
+            kitchen.state_sync_text(pushed),
+            f'state: origin kitchen-state merged (timings.tsv 2 rows); pushed {pushed["pushed"][:9]}',
+        )
 
     def test_each_bare_repository_gets_its_own_statedir_and_keeps_the_shared_history(
         self,
@@ -3155,6 +3653,45 @@ class LibraryTests(KitchenTests):
         self.assertEqual(
             (left['minutes'], left['gate_seconds'], left['unmeasured']), (45, 300, [])
         )
+        self.assertEqual(kitchen.deadline_text(left)[:25], 'deadline 45m (floor 45m):')
+        self.silent()
+
+    def test_the_deadline_floor_grows_by_fifteen_minutes_for_each_profile_after_the_first(
+        self,
+    ):
+        inv = self.library()
+        for profiles, floor in (
+            (['a'], 45),
+            (['a', 'b'], 60),
+            (['a', 'b', 'c', 'd'], 90),
+        ):
+            got = kitchen.deadline(inv, profiles, False)
+            self.assertEqual((got['minutes'], got['floor']), (floor, floor), profiles)
+        four = kitchen.deadline(inv, ['a', 'b', 'c', 'd'], False)
+        self.assertTrue(
+            kitchen.deadline_text(four).startswith(
+                'deadline 90m (floor 90m: 45m + 15m x 3 more profiles): '
+            )
+        )
+        state_dir = Path(
+            subprocess.run(
+                [sys.executable, str(script), '--repo', str(self.repo), 'statedir'],
+                env=self.env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout.strip()
+        )
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / 'timings.tsv').write_text(
+            '2\ta\tbehavioral\tverifier\tpass\t1500\t5\t1200\t1500\n'
+            '3\tb\tbehavioral\tverifier\tpass\t1500\t5\t1200\t1500\n'
+        )
+        slow = kitchen.deadline(inv, ['a', 'b'], False)
+        self.assertEqual(slow['floor'], 60)
+        self.assertGreaterEqual(slow['minutes'], 150)
+        self.assertNotIn('floor', kitchen.deadline_text(slow))
         self.silent()
 
     def test_the_median_gate_time_is_over_the_last_ten_passing_runs_and_unmeasured_under_three_while_the_deadline_still_reads_the_maximum(
@@ -4243,6 +4780,7 @@ Load*VERIFY*)
   packet="${{2##* VERIFY }}"
   verdict="$(sed -n 's/^verdict: //p' "$packet")"
   units="$(sed -n 's/^units: //p' "$packet")"
+  scratch="$(sed -n 's/^scratch: //p' "$packet")"
   mode="$(cat "$FAKE/verdict-mode" 2>/dev/null || echo clean)"
   case "$mode" in slow | grace-writes) exit 0 ;; esac
   if [ "$mode" = prime-ratelimit ] && [ "$(cut -d' ' -f2 "$FAKE/agents/$1")" = prime-agent ]; then
@@ -4268,7 +4806,8 @@ Load*VERIFY*)
     printf '{{"type":"message","message":{{"role":"assistant","stopReason":"error","errorMessage":"Reached free model rate limit. Your limit will reset in 50 minutes (at 11:26 UTC)."}}}}\n' >>"$(cat "$FAKE/sessions/$1")"
     rm -f "$FAKE/agents/$1"; exit 0
   fi
-  case "$mode" in clean | swallow | ratelimit | ratelimit-live | prime-ratelimit) status=clean ;; inconclusive) status=inconclusive ;; *) status=reject ;; esac
+  [ "$mode" = evidence ] && {{ mkdir -p "$scratch/.verifier"; printf 'png-bytes' >"$scratch/.verifier/shot.png"; }}
+  case "$mode" in clean | evidence | swallow | ratelimit | ratelimit-live | prime-ratelimit) status=clean ;; inconclusive) status=inconclusive ;; *) status=reject ;; esac
   {{ printf '# Verdict\\n\\nstatus: %s\\nunits: %s\\n\\n## Findings\\n\\n' "$status" "$units"
      [ "$status" = reject ] && printf '1. Acceptance broke: add returns 0\\n'
      printf '\\n## Evidence\\n\\n'
@@ -4336,6 +4875,10 @@ esac
             for r in log.read_text().splitlines()
             if r.split('\t')[2:4] == ['master', 'wake']
         ]
+
+    def no_feedback(self):
+        """The run says it has no kitchen gap, which close asks for before it ends anything."""
+        self.run_sh('feedback', str(self.store), '--none', 'nothing to file')
 
     def run_sh(self, *args, code=0, timeout=120):
         before = self.wake_rows()
@@ -7253,6 +7796,18 @@ esac
         )
         self.assertIn('status: clean', out)
 
+    def test_a_brief_whose_slug_ends_in_a_digits_is_verified_by_its_own_report(
+        self,
+    ):
+        b = self.brief('001', 'joo-fixes-a1', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 32\n')
+        self.write('tests/test_app.py', 'x = 32\n')
+        self.done(b, self.commit('util'))
+        out = self.run_sh('verify', str(self.store), '001')
+        self.assertNotIn('has no report', out)
+        self.assertIn('verifier demo-verifier', out)
+
     def test_landing_verification_starts_where_the_stack_leaves_trunk(self):
         b = self.brief('001', 'util', ['src/**', 'tests/**'])
         self.dispatch(b)
@@ -7325,6 +7880,19 @@ esac
         self.assertIn('verify: pass (2 commands from the brief)', out)
         self.assertIn('exit 0', out)
         self.assertEqual(len(self.reported()), 1)
+
+    def test_finish_runs_every_fenced_block_of_the_briefs_verify_section(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.verify_block(
+            b, "test -f src/app.py\n```\n\n```bash\ngrep -q 'X = 2' src/util.py"
+        )
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 3\n')
+        self.done(b, self.commit('wrong value'))
+        report = str(self.store / 'reports' / b.name)
+        out = self.run_sh('finish', str(self.store), report, code=2)
+        self.assertIn('verify: FAIL (2 commands from the brief)', out)
+        self.assertEqual(self.reported(), [])
 
     def core_finish(self, report):
         """finish as the Python core runs it for the kitchen, past kitchen.sh's own Verify run."""
@@ -7861,6 +8429,44 @@ esac
         )
         self.assertIn('gate app behavioral', packet)
         self.assertIn('## Acceptance', packet)
+
+    def test_a_clean_verdict_keeps_the_verifiers_evidence_after_the_scratch_is_gone(
+        self,
+    ):
+        _, out = self.verify_app_unit('evidence', 0)
+        base = self.store / 'verdicts/001-util-v1-evidence'
+        self.assertEqual((base / 'verifier/shot.png').read_bytes(), b'png-bytes')
+        self.assertIn(
+            'evidence: kept 1 files (1 KiB) in verdicts/001-util-v1-evidence/', out
+        )
+        row = (base / 'index.tsv').read_text().splitlines()[1].split('\t')
+        self.assertEqual(
+            (row[1], row[4]),
+            ('verdicts/001-util-v1-evidence/verifier/shot.png', 'kept'),
+        )
+        self.assertEqual(list((self.store / 'scratch').iterdir()), [])
+
+    def test_a_packet_names_the_evidence_directory_and_where_the_verifier_keeps_evidence(
+        self,
+    ):
+        self.verify_app_unit('clean', 0)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertRegex(
+            packet,
+            rf'\nscratch: \S+\nevidence: {re.escape(str(self.store))}/verdicts/001-util-v1-evidence/\n',
+        )
+        self.assertIn(
+            'keep screenshots, logs and other evidence under `.verifier/`', packet
+        )
+        self.assertIn(
+            'a file you kept as `.verifier/x.png` is `<evidence dir>/verifier/x.png`, a screenshot you saved as `.amp/in/artifacts/y.png` is `<evidence dir>/artifacts/y.png`',
+            packet,
+        )
+        self.assertIn(
+            'A file the git store keeps on one machine (`.pid`, `.tmp`, `.lock`, `.tgz`) and a file with a credential-shaped line are not kept.',
+            packet,
+        )
+        self.assertFalse((self.store / 'verdicts/001-util-v1-evidence').exists())
 
     def test_a_verifier_trust_dialog_names_the_scratch_root_to_trust(self):
         Path(self.env['PSTACK_KITCHEN_ROSTER']).write_text(
@@ -9268,6 +9874,7 @@ esac
         self.assertNotIn('mcp', vstart)
 
     def test_close_ends_the_roles_and_closes_their_panes(self):
+        self.no_feedback()
         state = self.state()
         state['verifying'] = {'verdict': 'x', 'units': '001'}
         (self.store / 'pair.json').write_text(json.dumps(state))
@@ -9287,13 +9894,14 @@ esac
             'close\tsidekick:pi',
             (self.store / 'events.tsv').read_text().replace('\t-\t', '\t'),
         )
-        self.assertEqual(self.run_sh('close', str(self.store)), '')
+        self.assertRegex(self.run_sh('close', str(self.store)), r'^retro: [^\n]*\n$')
 
     def close_with_dialog(self, text, keys):
         self.env['PAIR_EXIT_POLL_S'] = '0'
         (self.fake / 'exit-dialog').mkdir(exist_ok=True)
         (self.fake / 'exit-dialog/demo-sidekick').write_text(text)
         pane = self.state()['sidekick']['pane_id']
+        self.no_feedback()
         self.assertIn(
             f'closed sidekick demo-sidekick ({pane})\n',
             self.run_sh('close', str(self.store)),
@@ -9322,6 +9930,7 @@ esac
         (self.fake / 'exit-stuck').mkdir()
         (self.fake / 'exit-stuck/demo-sidekick').write_text('2\n')
         pane = self.state()['sidekick']['pane_id']
+        self.no_feedback()
         self.assertIn(
             f'closed sidekick demo-sidekick ({pane})\n',
             self.run_sh('close', str(self.store)),
@@ -9340,6 +9949,7 @@ esac
             self.run_sh('rotate', str(self.store))
 
     def test_a_role_restarted_after_close_is_closed_again_by_the_next_close(self):
+        self.no_feedback()
         for how, roles in (
             ('spawn', ['sidekick']),
             ('consultant', ['consultant']),
@@ -10157,6 +10767,31 @@ esac
         self.assertIn('verifying: units 001 002 by claude', out)
         self.assertEqual(self.state()['verifying']['units'], '001 002')
 
+    def test_an_unread_inconclusive_closed_by_a_verify_of_its_units_starts_the_new_verification(
+        self,
+    ):
+        open_ = self.open_slow_verification()
+        self.written_verdict(open_, 'inconclusive')
+        out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+        self.assertIn(f'closed: {open_["verdict"]} (inconclusive)', out)
+        self.assertIn('001: verifying again now', out)
+        self.assertIn('verifying: units 001 by ', out)
+        again = self.state()['verifying']
+        self.assertNotEqual(again['verdict'], open_['verdict'])
+        # A landing after an unread inconclusive landing goes on the same way.
+        self.written_verdict(again, 'clean')
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        self.run_sh('verify', str(self.store), '--landing', '--every', '0', code=4)
+        landing = self.state()['verifying']
+        self.written_verdict(landing, 'inconclusive', units='landing')
+        out = self.run_sh(
+            'verify', str(self.store), '--landing', '--every', '0', code=4
+        )
+        self.assertIn(f'closed: {landing["verdict"]} (inconclusive)', out)
+        self.assertIn('landing: verifying again now', out)
+        self.assertTrue(self.state()['verifying']['verdict'].endswith('/landing-v2.md'))
+
     def test_an_unread_sampled_clean_closed_by_the_next_verify_prints_the_audit_line(
         self,
     ):
@@ -10284,8 +10919,8 @@ esac
     def test_verdict_ledger_records_a_verdict_the_next_verify_reads(
         self,
     ):
-        # A closed reject or inconclusive verdict ends the verify; a closed clean one goes on to start the next verification.
-        for status, code in (('reject', 2), ('clean', 4), ('inconclusive', 2)):
+        # A closed reject ends the verify; a closed clean or inconclusive one of the same unit goes on to start the next verification.
+        for status, code in (('reject', 2), ('clean', 4), ('inconclusive', 4)):
             with self.subTest(status):
                 shutil.rmtree(self.store, ignore_errors=True)
                 self.setUp()
@@ -10346,7 +10981,7 @@ esac
     def test_verdict_ledger_records_a_malformed_verdict_invalid(self):
         open_ = self.open_slow_verification()
         Path(open_['verdict']).write_text('status: Rejected\nunits: 001\n')
-        self.run_sh('verify', str(self.store), '001', '--every', '0', code=2)
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
         self.assertEqual(self.ledger_rows(), [('001', 'invalid')])
 
     def test_verdict_ledger_keeps_only_the_winners_row_when_a_wait_loses_the_close(
@@ -11340,7 +11975,11 @@ esac
         self.assertEqual(
             plain[0], 'export PSTACK_KITCHEN_ROLE=verifier PSTACK_KITCHEN_RUN=demo'
         )
-        self.assertIn(' gate app behavioral ', plain[1])
+        self.assertRegex(
+            plain[1],
+            r'^python3 \S+kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
+        )
+        self.assertIn(' gate app behavioral ', plain[2])
         self.assertFalse(any(' setup' in line for line in plain))
 
     def test_the_unit_packet_puts_setup_ahead_of_the_gates(self):
@@ -11351,9 +11990,13 @@ esac
             block[0], 'export PSTACK_KITCHEN_ROLE=verifier PSTACK_KITCHEN_RUN=demo'
         )
         self.assertRegex(
-            block[1], r'^python3 \S+kitchen\.py --repo \S+/001-util-verify setup$'
+            block[1],
+            r'^python3 \S+kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
         )
-        self.assertIn(' gate app behavioral ', block[2])
+        self.assertRegex(
+            block[2], r'^python3 \S+kitchen\.py --repo \S+/001-util-verify setup$'
+        )
+        self.assertIn(' gate app behavioral ', block[3])
 
     def test_every_packet_states_the_write_rule_and_master_only_verify_lines_stay_out(
         self,
@@ -11631,7 +12274,7 @@ esac
                 'python3 K --repo S ',
                 re.sub(r'--base [0-9a-f]+', '--base BASE', l),
             )
-            for l in block[1:]
+            for l in block[2:]
         ]
         self.assertEqual(
             gates,
@@ -11656,7 +12299,7 @@ esac
                 'python3 K --repo S ',
                 re.sub(r'--base [0-9a-f]+', '--base BASE', l),
             )
-            for l in self.prove_block(self.store / 'verdicts/landing-v1-packet.md')[1:]
+            for l in self.prove_block(self.store / 'verdicts/landing-v1-packet.md')[2:]
         ]
         self.assertEqual(
             gates,
@@ -12279,9 +12922,13 @@ esac
         self.verify_landing()
         block = self.prove_block(self.store / 'verdicts/landing-v1-packet.md')
         self.assertRegex(
-            block[1], r'^python3 \S+kitchen\.py --repo \S+/000-landing-verify setup$'
+            block[1],
+            r'^python3 \S+kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
         )
-        self.assertIn(' gate app behavioral ', block[2])
+        self.assertRegex(
+            block[2], r'^python3 \S+kitchen\.py --repo \S+/000-landing-verify setup$'
+        )
+        self.assertIn(' gate app behavioral ', block[3])
 
     def standing_line(self):
         """A line of the test store's standing-orders.md that no other part of a packet repeats."""
@@ -12855,13 +13502,81 @@ esac
         )
         self.assertRegex(
             text,
-            r'filed: \d{4}-\d\d-\d\dT[\d:]+Z\nstatus: open\n\n## Gaps\n\n### 1\. dispatch hid the rotation',
+            r'filed: \d{4}-\d\d-\d\dT[\d:]+Z\nstatus: open\nissue: \S+\n\n## Gaps\n\n### 1\. dispatch hid the rotation',
         )
         self.assertIn('feedback\t', (self.store / 'events.tsv').read_text())
         self.assertIn(
             'delivered: notification for the human (no maintainer is registered)', out
         )
         self.assertEqual(list(self.feedback_dir().glob('.filing-*')), [])
+        # The report becomes an issue in open-pstack, and its URL goes into the header and the events.
+        self.assertIn('issue: https://github.com/br1anchen/open-pstack/issues/1\n', out)
+        self.assertEqual(
+            (self.fake / 'gh-issues/1.title').read_text(),
+            'kitchen feedback: demo (repo): dispatch hid the rotation\n',
+        )
+        self.assertIn('## Gaps', (self.fake / 'gh-issues/1.md').read_text())
+        self.assertIn(
+            'status: open\nissue: https://github.com/br1anchen/open-pstack/issues/1\n',
+            path.read_text(),
+        )
+        self.assertIn(
+            '\tfeedback-issue\t-\thttps://github.com/br1anchen/open-pstack/issues/1',
+            (self.store / 'events.tsv').read_text(),
+        )
+
+    def test_feedback_names_the_origin_repo_and_honours_the_issue_repo_setting(self):
+        subprocess.run(
+            ['git', 'remote', 'add', 'origin', 'git@github.com:o/chenchess.git'],
+            cwd=self.repo,
+            check=True,
+            timeout=60,
+        )
+        self.env['PSTACK_KITCHEN_FEEDBACK_REPO'] = 'o/kitchen'
+        out, path = self.file_feedback(
+            self.GAP.replace(
+                '## What worked', '### 2. second gap\n\nx\n\n## What worked'
+            )
+        )
+        self.assertIn('# Kitchen feedback: demo (chenchess)\n', path.read_text())
+        self.assertIn('issue: https://github.com/o/kitchen/issues/1\n', out)
+        self.assertEqual(
+            (self.fake / 'gh-issues/1.title').read_text(),
+            'kitchen feedback: demo (chenchess): dispatch hid the rotation (+1 more)\n',
+        )
+
+    def test_an_issue_gh_cannot_open_leaves_the_report_filed_with_the_command_to_open_it(
+        self,
+    ):
+        (self.fake / 'gh-fail').write_text('HTTP 401: Bad credentials\n')
+        out, path = self.file_feedback()
+        self.assertIn(
+            'issue: not opened in br1anchen/open-pstack (HTTP 401: Bad credentials); open it by hand: '
+            'gh issue create --repo br1anchen/open-pstack --title ',
+            out,
+        )
+        self.assertIn(f'--body-file {path}\n', out)
+        self.assertNotIn('issue:', path.read_text())
+        self.assertIn('delivered: notification for the human', out)
+
+    def test_close_refuses_until_the_run_files_feedback_or_says_it_has_none(self):
+        out = self.run_sh('close', str(self.store), '--force', code=5)
+        self.assertIn('the run has filed no kitchen feedback', out)
+        self.assertIn(
+            f' <file>, from references/feedback-template.md), or say there were none: kitchen.sh feedback {self.store} --none <why>',
+            out,
+        )
+        self.assertNotIn('\tclose\t', (self.store / 'events.tsv').read_text())
+        self.assertIn(
+            'feedback: none filed (no kitchen gaps)',
+            self.run_sh('feedback', str(self.store), '--none', 'no kitchen gaps'),
+        )
+        out = self.run_sh('close', str(self.store))
+        self.assertIn('retro: run demo: 0 unit reports', out)
+        self.assertIn(
+            '\tfeedback\t-\tnone: no kitchen gaps',
+            (self.store / 'events.tsv').read_text(),
+        )
 
     def test_a_file_without_a_gap_files_nothing(self):
         out = self.run_sh(
@@ -13278,6 +13993,78 @@ esac
             (self.store / 'verdicts/001-u1-v1-packet.md').read_text()
             if False
             else next((self.store / 'verdicts').glob('001-*-packet.md')).read_text(),
+        )
+
+    def declare_disk_floor(self, gib=20):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(toml.read_text() + f'\n[resources]\nmin_free_gib = {gib}\n')
+        self.commit('declare a disk floor')
+
+    def disk_unit(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 7\n')
+        self.write('tests/test_app.py', 'x = 7\n')
+        self.done(b, self.commit('util'))
+        (self.fake / 'verdict-mode').write_text('slow')
+
+    def test_verify_refuses_under_the_disk_floor_before_it_records_or_starts_anything(
+        self,
+    ):
+        self.declare_disk_floor()
+        self.disk_unit()
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '5'
+        scratch_root = Path(self.env['XDG_STATE_HOME']) / 'pstack/scratch'
+        out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=5)
+        self.assertIn(
+            f'verify: 5.0 GiB free at {scratch_root}, under the 20 GiB floor ([resources].min_free_gib); free disk space, then run verify again',
+            out,
+        )
+        self.assertFalse(self.state().get('verifying'))
+        self.assertEqual(list(scratch_root.glob('**/*verify*')), [])
+        self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
+
+    def test_a_verifier_packet_records_the_free_disk_and_runs_the_disk_command_first(
+        self,
+    ):
+        self.declare_disk_floor()
+        self.declare_setup()
+        self.disk_unit()
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '50'
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+        packet = next((self.store / 'verdicts').glob('001-*-packet.md')).read_text()
+        self.assertRegex(
+            packet,
+            r'deadline: \d+m from now\ndisk: 50\.0 GiB free at \S+ \(floor 20 GiB\)\n\n',
+        )
+        commands = packet.split('## Prove', 1)[1].split('```bash\n', 1)[1].splitlines()
+        self.assertTrue(commands[0].startswith('export PSTACK_KITCHEN_ROLE=verifier'))
+        first = next(c for c in commands if ' --repo ' in c)
+        self.assertRegex(
+            first,
+            r'kitchen\.py --repo \S+ disk # first: exit 1 means write an inconclusive verdict that names the disk now$',
+        )
+        self.assertLess(
+            commands.index(first),
+            next(i for i, c in enumerate(commands) if c.endswith(' setup')),
+        )
+
+    def test_a_landing_packet_records_the_free_disk_too(self):
+        self.declare_disk_floor()
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 5\n')
+        self.write('tests/test_app.py', 'x = 5\n')
+        self.done(b, self.commit('util'))
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '50'
+        self.run_sh('verify', str(self.store), '--timeout', '60', '001')
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', init)
+        self.run_sh('verify', str(self.store), '--timeout', '60', '--landing')
+        landing = (self.store / 'verdicts/landing-v1-packet.md').read_text()
+        self.assertRegex(
+            landing,
+            r'deadline: \d+m from now\ndisk: 50\.0 GiB free at \S+ \(floor 20 GiB\)\n\n',
         )
 
     def test_the_load_factor_is_capped_and_a_setup_row_is_ignored_without_declared_setup(
@@ -20270,6 +21057,7 @@ class AmpKitchenTests(KitchenScriptTests):
             '--', '--model', 'c/one', code=4,
         )  # fmt: skip
         self.snooze_rows((consultant, 'consultant'))
+        self.no_feedback()
         before = self.store_snapshot()
         out = self.run_sh('close', str(self.store), '--force', code=5)
         self.assertIn(
@@ -20657,6 +21445,274 @@ class AmpKitchenTests(KitchenScriptTests):
             if '\tmaster\tfailover\t' in line and 'verifier:' in line
         ]
 
+    def test_verify_under_the_disk_floor_still_starts_under_amp_and_the_packet_names_the_masters_disk(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(toml.read_text() + '\n[resources]\nmin_free_gib = 20\n')
+        self.commit('declare a disk floor')
+        self.env['PSTACK_KITCHEN_FREE_GIB'] = '5'
+        out = self.verify_started('001')
+        self.assertNotIn('under the 20 GiB floor ([resources].min_free_gib);', out)
+        self.assertTrue(self.state().get('verifying'))
+        packet = next((self.store / 'verdicts').glob('001-*-packet.md')).read_text()
+        self.assertRegex(
+            packet,
+            r"disk: 5\.0 GiB free at \S+, under the 20 GiB floor \(\[resources\]\.min_free_gib\) \(measured on the master's machine\)\n\n",
+        )
+
+    def orb_roster(self, size):
+        roster = Path(self.tmp.name) / 'orb-roster.toml'
+        words = '"--model", "a/one"' + (f', "--orb-size", "{size}"' if size else '')
+        roster.write_text(
+            f'[sidekick]\nkind = "amp"\nargs = ["--model", "s/one"]\n[verifier]\nkind = "amp"\nargs = [{words}]\n'
+        )
+        self.env['PSTACK_KITCHEN_ROSTER'] = str(roster)
+
+    def verifier_start_line(self):
+        started = [
+            line
+            for line in (self.fake / 'amp.log').read_text().splitlines()
+            if '--title demo-verifier' in line and ' -ox ' in line
+        ]
+        self.assertEqual(len(started), 1, started)
+        return started[0]
+
+    def test_an_amp_verifier_starts_at_the_orb_size_the_profile_needs_and_says_why(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.large"'
+            )
+        )
+        self.commit('app needs a large orb')
+        self.orb_roster('a1.small')
+        out = self.verify_started('001')
+        self.assertIn(
+            "orb: the verifier's --orb-size a1.small is under a1.large, which profile app needs (min_orb_size); it starts at a1.large\n",
+            out,
+        )
+        line = self.verifier_start_line()
+        self.assertIn('--orb-size a1.large', line)
+        self.assertNotIn('a1.small', line)
+        self.assertIn(
+            '\torb-size\t',
+            (self.store / 'events.tsv').read_text(),
+        )
+        self.assertIn('a1.small->a1.large', (self.store / 'events.tsv').read_text())
+
+    def test_an_amp_verifier_entry_naming_no_orb_size_is_warned_and_started_unchanged_with_no_event(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.large"'
+            )
+        )
+        self.commit('app needs a large orb')
+        self.orb_roster('')
+        out = self.verify_started('001')
+        self.assertIn(
+            "orb: the verifier names no --orb-size, so it starts at the project's default size; profile app needs a1.large: name --orb-size in the roster's verifier entries\n",
+            out,
+        )
+        self.assertNotIn('--orb-size', self.verifier_start_line())
+        self.assertNotIn('orb-size', (self.store / 'events.tsv').read_text())
+
+    def test_an_amp_verifier_already_at_the_needed_orb_size_is_left_alone_in_silence(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nmin_orb_size = "a1.large"'
+            )
+        )
+        self.commit('app needs a large orb')
+        self.orb_roster('a1.xxlarge')
+        out = self.verify_started('001')
+        self.assertNotIn('orb:', out)
+        self.assertIn('--orb-size a1.xxlarge', self.verifier_start_line())
+        self.assertNotIn('orb-size', (self.store / 'events.tsv').read_text())
+
+    def test_notify_of_a_verdict_keeps_the_evidence_and_says_so_before_its_last_line(
+        self,
+    ):
+        self.verify_started('001')
+        verifier = amp_thread(2)
+        scratch = self.store / 'scratch/001-util-verify'
+        (scratch / '.verifier').mkdir()
+        (scratch / '.verifier/shot.png').write_bytes(b'png')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(verifier, 'notify', str(self.store), str(verdict))
+        lines = out.strip().splitlines()
+        self.assertTrue(
+            lines[-1].startswith('pstack-file: verdicts/001-util-v1.md '), out
+        )
+        self.assertIn(
+            'evidence: kept 1 files (1 KiB) in verdicts/001-util-v1-evidence/',
+            lines[:-1],
+        )
+        self.assertEqual(
+            (
+                self.store / 'verdicts/001-util-v1-evidence/verifier/shot.png'
+            ).read_bytes(),
+            b'png',
+        )
+        # A notify of the packet, which has no evidence, prints no evidence line.
+        packet = self.store / 'verdicts/001-util-v1-packet.md'
+        self.assertNotIn(
+            'evidence: kept',
+            self.as_thread(verifier, 'notify', str(self.store), str(packet)),
+        )
+
+    def state_origin(self, row=None):
+        """A bare origin for the repo, and (with row) one timing row in the state directory the roles on this machine record into."""
+        origin = Path(self.tmp.name) / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        if row:
+            state_dir = Path(
+                subprocess.run(
+                    [sys.executable, str(script), '--repo', str(self.repo), 'statedir'],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=60,
+                ).stdout.strip()
+            )
+            (state_dir / 'timings.tsv').write_text(row)
+        return origin
+
+    def branch_file(self, origin, name):
+        shown = subprocess.run(
+            ['git', '--git-dir', str(origin), 'show', f'kitchen-state:{name}'],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return shown.stdout if shown.returncode == 0 else None
+
+    def test_a_verifiers_notify_pushes_the_timings_its_orb_recorded_to_the_state_branch(
+        self,
+    ):
+        row = '1\tapp\tbehavioral\tverifier\tpass\t600\n'
+        origin = self.state_origin(row)
+        self.verify_started('001')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(amp_thread(2), 'notify', str(self.store), str(verdict))
+        self.assertRegex(
+            out,
+            r'state: origin kitchen-state merged \(timings.tsv 1 rows\); pushed [0-9a-f]{9}\n',
+        )
+        self.assertEqual(self.branch_file(origin, 'timings.tsv'), row)
+        # only the timings travel: the branch holds no ledger a role could have reverted
+        self.assertIsNone(self.branch_file(origin, 'ledger.tsv'))
+        self.assertTrue(out.strip().splitlines()[-1].startswith('pstack-file: '), out)
+
+    def test_a_sidekicks_finish_pushes_the_timings_state_but_a_refused_finish_pushes_nothing(
+        self,
+    ):
+        row = '1\tapp\tfast\tsidekick\tpass\t30\n'
+        origin = self.state_origin(row)
+        sidekick = amp_thread(1)
+        self.set_state(AMP_MASTER, 'tool_use')
+        ready = self.store / 'reports/000-ready.md'
+        ready.write_text('# Report 000: ready\n\nstatus: nonsense\nhead: r1\n')
+        self.as_thread(sidekick, 'finish', str(self.store), str(ready), code=2)
+        self.assertIsNone(self.branch_file(origin, 'timings.tsv'))
+        ready.write_text('# Report 000: ready\n\nstatus: done\nhead: r1\n')
+        out = self.as_thread(sidekick, 'finish', str(self.store), str(ready))
+        self.assertIn('state: origin kitchen-state merged (timings.tsv 1 rows)', out)
+        self.assertEqual(self.branch_file(origin, 'timings.tsv'), row)
+
+    def push_state_from_another_orb(self, rows):
+        """Rows another orb recorded, on origin's state branch and nowhere in this machine's state directory."""
+        with mock.patch.dict(
+            os.environ, {'XDG_STATE_HOME': str(Path(self.tmp.name) / 'state-orb')}
+        ):
+            d = kitchen.state_dir(kitchen.repo_root(str(self.repo)))
+            (d / 'timings.tsv').write_text(rows)
+            return kitchen.state_sync(kitchen.Invocation(str(self.repo)))
+
+    def test_verify_pulls_the_state_branch_first_so_the_deadline_and_the_packet_read_measured_gate_times(
+        self,
+    ):
+        self.state_origin()
+        rows = ''.join(
+            f'{n}\tapp\tbehavioral\tverifier\tpass\t600\n' for n in range(1, 4)
+        )
+        self.assertTrue(self.push_state_from_another_orb(rows)['pushed'])
+        out = self.verify_started('001')
+        self.assertIn('deadline 45m (floor 45m): 3 x 10m gates,', out)
+        self.assertNotIn('none measured', out)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertIn('# median 10m 0s over 3 runs', packet)
+        self.assertNotIn('state:', out)
+
+    def test_verify_with_a_timeout_still_pulls_the_state_branch_for_the_packets_gate_medians(
+        self,
+    ):
+        self.state_origin()
+        rows = ''.join(
+            f'{n}\tapp\tbehavioral\tverifier\tpass\t600\n' for n in range(1, 4)
+        )
+        self.push_state_from_another_orb(rows)
+        out = self.verify_started('001', '--timeout', '30')
+        self.assertIn('deadline 30m (--timeout)', out)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertIn('# median 10m 0s over 3 runs', packet)
+
+    def test_verify_with_an_unreachable_state_branch_says_so_and_still_starts_the_verifier(
+        self,
+    ):
+        origin = self.state_origin()
+        self.git('remote', 'set-url', 'origin', str(origin.parent / 'gone.git'))
+        out = self.verify_started('001')
+        self.assertIn('state: not synced (origin unreachable', out)
+        self.assertIn('3 x 0m gates (none measured)', out)
+
+    def test_an_unreachable_origin_says_the_state_did_not_sync_and_the_report_is_still_sent(
+        self,
+    ):
+        origin = self.state_origin('1\tapp\tfast\tsidekick\tpass\t30\n')
+        self.git('remote', 'set-url', 'origin', str(origin.parent / 'gone.git'))
+        self.set_state(AMP_MASTER, 'tool_use')
+        ready = self.store / 'reports/000-ready.md'
+        ready.write_text('# Report 000: ready\n\nstatus: done\nhead: r1\n')
+        out = self.as_thread(amp_thread(1), 'finish', str(self.store), str(ready))
+        self.assertIn('state: not synced (origin unreachable', out)
+        self.assertIn(f'pstack-kitchen REPORT {ready}', out)
+        self.assertEqual(len(self.thread_messages(AMP_MASTER)), 1)
+
+    def test_a_role_notify_pushes_state_under_amp_threads_and_nothing_on_a_shared_machine(
+        self,
+    ):
+        origin = self.state_origin('1\tapp\tfast\tsidekick\tpass\t30\n')
+        self.set_state(AMP_MASTER, 'tool_use')
+        ready = self.store / 'reports/000-ready.md'
+        ready.write_text('# Report 000: ready\n\nstatus: done\nhead: r1\n')
+        out = self.as_thread(
+            amp_thread(1), 'notify', str(self.store), str(ready), mux='subagents'
+        )
+        self.assertNotIn('state:', out)
+        self.assertIsNone(self.branch_file(origin, 'timings.tsv'))
+        out = self.as_thread(amp_thread(1), 'notify', str(self.store), str(ready))
+        self.assertIn('state: origin kitchen-state merged (timings.tsv 1 rows)', out)
+        self.assertEqual(
+            self.branch_file(origin, 'timings.tsv'),
+            '1\tapp\tfast\tsidekick\tpass\t30\n',
+        )
+
     def test_a_routine_verifier_steps_down_its_chain_on_failed_preflights(self):
         self.role_chain_roster('verifier')
         (self.fake / 'amp-preflight-fail').write_text('a/one\nb/two\n')
@@ -21033,6 +22089,20 @@ class AmpKitchenTests(KitchenScriptTests):
                 before + 1,
             )
 
+    def test_a_message_quotes_only_header_fields_above_the_first_section(self):
+        sidekick = amp_thread(1)
+        self.set_state(AMP_MASTER, 'tool_use')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text(
+            '# Verdict\n\nstatus: clean\nunits: 001-util\n\n'
+            '## Evidence\n\nhead: cardTop -153.38 boxTop -120\n'
+        )
+        self.as_thread(sidekick, 'notify', str(self.store), str(verdict))
+        message = self.thread_messages(AMP_MASTER)[-1]
+        self.assertIn('status: clean\nunits: 001-util\nsha256: ', message)
+        self.assertNotIn('cardTop', message)
+
     def test_the_same_file_is_sent_again_only_when_its_content_changed(self):
         sidekick = amp_thread(1)
         self.set_state(AMP_MASTER, 'tool_use')
@@ -21076,6 +22146,113 @@ class AmpKitchenTests(KitchenScriptTests):
         out = self.run_sh('verify', str(self.store), '--wait', code=None)
         self.assertNotIn('pending sync', out)
         self.assertIn(f'verdict: {verdict}', out)
+
+    def ran_in(self, thread, out):
+        """What a command printed in a role's thread, which that thread's export holds as the command's tool result."""
+        d = self.fake / 'amp-tool-output'
+        d.mkdir(exist_ok=True)
+        with open(d / thread, 'a') as f:
+            f.write(out)
+
+    def verdict_sent_by_a_busy_masters_verifier(self, tail=1):
+        """The verifier of 001 sent its verdict while the master was in a turn and ended its own: the master's orb lacks the file, and the verifier's
+        thread holds the last `tail` lines notify printed. (the verdict path, its text, the file line.)"""
+        self.verify_started('001')
+        verifier = amp_thread(2)
+        self.set_state(AMP_MASTER, 'tool_use')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        text = (
+            '# Verdict\n\nstatus: clean\nunits: 001-util\n\n## Evidence\n\n'
+            + 'gates ran green\n' * 300
+        )
+        verdict.write_text(text)
+        out = self.as_thread(verifier, 'notify', str(self.store), str(verdict))
+        lines = out.strip().splitlines()
+        self.assertTrue(
+            lines[-1].startswith('pstack-file: verdicts/001-util-v1.md '), out
+        )
+        self.ran_in(verifier, '\n'.join(lines[-tail:]) + '\n')
+        verdict.unlink()
+        self.set_state(verifier, 'idle', '2026-01-01T00:00:00.000Z')
+        return verdict, text, lines[-1]
+
+    def test_a_verdict_sent_while_the_master_is_in_a_turn_is_pulled_from_the_verifier_thread(
+        self,
+    ):
+        """notify's last line carries the verdict, so a `| tail -1` keeps it; verify --wait takes it from the verifier's thread while the
+        message waits behind the master's turn, and that message's sync later keeps the same file."""
+        verdict, text, _ = self.verdict_sent_by_a_busy_masters_verifier()
+        out = self.run_sh('verify', str(self.store), '--wait', code=None)
+        self.assertIn('pulled: verdicts/001-util-v1.md from the verifier thread', out)
+        self.assertIn(f'verdict: {verdict}', out)
+        self.assertNotIn('pending sync', out)
+        self.assertEqual(verdict.read_text(), text)
+        bundle = sorted(
+            (self.fake / 'amp-threads' / AMP_MASTER).glob('*-pstack-demo-master.tgz'),
+            key=lambda p: int(p.name.split('-', 1)[0]),
+        )[-1]
+        self.run_sh('sync', str(bundle))
+        self.assertEqual(verdict.read_text(), text)
+
+    def test_a_pulled_line_whose_digest_does_not_match_is_left_for_the_sync(self):
+        verdict, _, line = self.verdict_sent_by_a_busy_masters_verifier(tail=0)
+        rel, digest = line.split()[1:3]
+        self.ran_in(amp_thread(2), line.replace(digest, '0' * 12) + '\n')
+        out = self.run_sh('verify', str(self.store), '--wait', code=4)
+        self.assertNotIn('pulled:', out)
+        self.assertIn(f'pending sync: verifier sent {verdict}', out)
+        self.assertFalse(verdict.exists())
+
+    def test_advice_sent_while_the_master_is_in_a_turn_is_pulled_from_the_consultant_thread(
+        self,
+    ):
+        self.run_sh(
+            'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
+            '--', '--model', 'c/one', code=4,
+        )  # fmt: skip
+        consultant = amp_thread(2)
+        self.set_state(AMP_MASTER, 'tool_use')
+        advice = self.store / 'advice/001-util-c1.md'
+        advice.parent.mkdir(exist_ok=True)
+        advice.write_text(
+            '# Advice\n\nstatus: answered\n\n## Answer\n\nKeep the seam.\n'
+        )
+        out = self.as_thread(consultant, 'notify', str(self.store), str(advice))
+        self.ran_in(consultant, out.strip().splitlines()[-1] + '\n')
+        advice.unlink()
+        out = self.run_sh('advice', str(self.store))
+        self.assertIn('pulled: advice/001-util-c1.md from the consultant thread', out)
+        # The path stays alone on stdout, which run_sh puts first.
+        self.assertTrue(out.startswith(f'{advice}\npulled: '), out)
+        self.assertIn('Keep the seam.', advice.read_text())
+
+    def test_a_plan_answer_the_consultant_sent_during_the_masters_turn_counts_in_the_next_round(
+        self,
+    ):
+        consultant = amp_thread(2)
+        self.run_sh(
+            'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
+            '--', '--model', 'c/one', code=4,
+        )  # fmt: skip
+        plan = self.store / 'plans/001-api.md'
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text('# Plan 001: api\n\nrisk: escalated\n')
+        self.run_sh('discuss', str(self.store), str(plan), '--timeout', '1', code=None)
+        sent = sum('PLAN' in m for m in self.thread_messages(consultant))
+        self.set_state(AMP_MASTER, 'tool_use')
+        advice = self.store / 'advice/001-api.md'
+        advice.parent.mkdir(exist_ok=True)
+        advice.write_text('# Advice\n\nstatus: answered\n\n## Answer\n\nAgree.\n')
+        out = self.as_thread(consultant, 'notify', str(self.store), str(advice))
+        self.ran_in(consultant, out.strip().splitlines()[-1] + '\n')
+        advice.unlink()
+        out = self.run_sh(
+            'discuss', str(self.store), str(plan), '--timeout', '1', code=None
+        )
+        self.assertIn('pulled: advice/001-api.md from the consultant thread', out)
+        self.assertEqual(
+            sum('PLAN' in m for m in self.thread_messages(consultant)), sent
+        )
 
     def test_a_report_already_sent_to_the_master_is_pending_sync_for_its_wait(self):
         sidekick = amp_thread(1)
@@ -21572,6 +22749,7 @@ class AmpKitchenTests(KitchenScriptTests):
         self.sync_notified(consultant, ready)
         self.set_state(consultant, 'idle', '2999-01-01T00:00:00.000Z')
         self.set_state(amp_thread(1), 'idle', '2999-01-01T00:00:00.000Z')
+        self.no_feedback()
         out = self.run_sh('close', str(self.store), '--force', code=None)
         self.assertIn(f'archived {consultant} (consultant)', out)
         self.assert_archived_and_logged(consultant, 'consultant')
@@ -21839,27 +23017,22 @@ class AmpKitchenTests(KitchenScriptTests):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         self.set_state(old, 'idle', '2999-01-01T00:00:00.000Z')
         b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
-        out = self.merged('dispatch', str(self.store), str(b), code=4)
-        self.assertRegex(
-            self.last_line(out), r'^archive: 0 archived, 0 kept, \d+ in use$'
-        )
-        # The command sweeps before and after its rotation check: each thread still counts and prints once (the old thread kept, one thread in use; before the
-        # sweep deduped by thread this printed 2 kept and 2 in use).
+        # The dispatch sweeps before and after its rotation check: each thread still counts and prints once (the old thread kept, the new one in
+        # use; before the sweep deduped by thread this printed 2 kept and 2 in use).
         out = self.merged('dispatch', str(self.store), str(b), code=None)
         self.assertEqual(self.last_line(out), 'archive: 0 archived, 1 kept, 1 in use')
         self.assertEqual(len(re.findall(rf'(?m)^kept {old}: ', out)), 1)
+        self.assertEqual(len(re.findall(r'(?m)^archive: ', out)), 1)
         ready.write_text('status: done\n')
-        out = self.merged('dispatch', str(self.store), str(b), code=None)
+        out = self.merged('threads', str(self.store), '--archive')
         self.assertIn(f'archived {old} (sidekick)', out)
-        self.assertRegex(
-            self.last_line(out), r'^archive: 1 archived, 0 kept, \d+ in use$'
-        )
         self.assertEqual(len(re.findall(r'(?m)^archive: ', out)), 1)
         out = self.merged('threads', str(self.store))
         self.assertRegex(
             self.last_line(out), r'^archive: 0 archived, 0 kept, \d+ in use$'
         )
         self.set_state(new, 'tool_use')
+        self.no_feedback()
         out = self.merged('close', str(self.store), '--force', code=None)
         self.assertRegex(
             self.last_line(out), r'^archive: 0 archived, 1 kept, \d+ in use$'
@@ -22047,7 +23220,8 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertEqual(anchor['previous'], [AMP_MASTER])
         self.assertEqual(anchor['title'], title)
         self.assertEqual(
-            (self.fake / 'amp-renamed').read_text(), f'{master2}\t{title}\n'
+            (self.fake / 'amp-renamed').read_text(),
+            f'{AMP_MASTER}\t{title} [pstack: handed to {master2}]\n{master2}\t{title}\n',
         )
         self.assertIn(
             f'anchor: {master2} is the run\'s top-level anchor "{title}"; run kitchen.sh nest {self.store}',
@@ -22062,6 +23236,38 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn(f'under {AMP_MASTER}', '\n'.join(listed))
         self.assertNotIn((master2, 'master', AMP_MASTER, 'pending'), self.nest_rows())
 
+    def test_a_role_whose_orb_still_names_the_old_master_notifies_the_thread_it_handed_to(
+        self,
+    ):
+        """A role's orb learns of a new master only from a message; until then its notify reads the old master's thread title, which
+        rotate-master marked, and sends to the new master instead of waking the old one."""
+        role_home = Path(self.tmp.name) / 'role-orb'
+        (role_home / 'pstack/amp').mkdir(parents=True)
+        shutil.copy(
+            Path(self.env['XDG_STATE_HOME']) / 'pstack/amp/registry.json',
+            role_home / 'pstack/amp/registry.json',
+        )
+        _, master2 = self.take_master_after_rotation()
+        before = len(self.thread_messages(AMP_MASTER))
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(
+            amp_thread(1), 'notify', str(self.store), str(verdict),
+            env={'XDG_STATE_HOME': str(role_home)},
+        )  # fmt: skip
+        self.assertIn(
+            f'master demo-master handed the run to {master2}; sending there', out
+        )
+        self.assertEqual(len(self.thread_messages(AMP_MASTER)), before)
+        self.assertTrue(
+            self.thread_messages(master2)[-1].startswith(
+                f'pstack-kitchen REPORT {verdict}\n'
+            )
+        )
+        registry = json.loads((role_home / 'pstack/amp/registry.json').read_text())
+        self.assertEqual(registry['agents']['demo-master']['thread'], master2)
+
     def test_take_master_saves_the_anchor_title_init_could_not_read(self):
         pair = self.state()
         pair['anchor']['title'] = ''
@@ -22069,8 +23275,10 @@ class AmpKitchenTests(KitchenScriptTests):
         (self.fake / f'amp-title-{AMP_MASTER}').write_text('Run anchor\n')
         out, master2 = self.take_master_after_rotation()
         self.assertEqual(self.state()['anchor']['title'], 'Run anchor')
+        # rotate-master read the title before it marked its own thread handed over, so the new master takes the plain title.
         self.assertEqual(
-            (self.fake / 'amp-renamed').read_text(), f'{master2}\tRun anchor\n'
+            (self.fake / 'amp-renamed').read_text(),
+            f'{AMP_MASTER}\tRun anchor [pstack: handed to {master2}]\n{master2}\tRun anchor\n',
         )
         self.assertIn('top-level anchor "Run anchor"', out)
 
@@ -22189,6 +23397,7 @@ class AmpKitchenTests(KitchenScriptTests):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         sidekick = amp_thread(1)
         self.set_state(sidekick, 'tool_use')
+        self.no_feedback()
         out = self.run_sh('close', str(self.store), '--force', code=None)
         self.assertIn(f'kept {sidekick}: ', out)
         self.assertFalse((self.fake / 'amp-archived').exists())
@@ -22783,6 +23992,80 @@ class AmpKitchenTests(KitchenScriptTests):
         out = self.finish_unit('002', 'two', ['src/**', 'tests/**'], 'src/two.py')
         self.assertNotIn('rotate:', out)
         self.assertEqual(self.rotate_events(), [])
+
+    def fix_of_unit_one(self, report_branch):
+        """Unit 001 done (its report names `report_branch`), escalated, then revise's fix brief for it in another area: 002-one-fix, playbook
+        review-fix, whose Context names 001's brief."""
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        self.previous_brief_header('risk: routine', 'risk: escalated')
+        report = self.store / 'reports/001-one.md'
+        report.write_text(report.read_text() + f'branch: {report_branch}\n')
+        b = self.brief(
+            '002', 'one-fix', ['docs/**'], playbook='review-fix', verify=['true']
+        )
+        b.write_text(
+            b.read_text().replace(
+                '## Context\n',
+                f'## Context\n\n- original brief: {self.store}/briefs/001-one.md\n',
+                1,
+            )
+        )
+        return b
+
+    def test_a_fix_brief_for_the_unit_just_done_on_its_branch_keeps_the_sidekick_thread(
+        self,
+    ):
+        branch = self.git('branch', '--show-current')
+        b = self.fix_of_unit_one(branch)
+        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
+        self.assertIn(
+            f'kept: the amp sidekick keeps its session for this fix (fix of 001-one on {branch}, context 10%)',
+            out,
+        )
+        self.assertIn('pstack-kitchen BRIEF', self.thread_messages(amp_thread(1))[-1])
+        self.assertEqual((self.fake / 'amp-started').read_text(), '1')
+
+    def test_a_fix_brief_to_a_snoozed_sidekick_it_keeps_prints_only_the_refusal(self):
+        sidekick = amp_thread(1)
+        b = self.fix_of_unit_one(self.git('branch', '--show-current'))
+        self.set_state(sidekick, 'idle', '2999-01-01T00:00:00.000Z')
+        self.snooze_rows((sidekick, 'sidekick'))
+        out = self.merged('dispatch', str(self.store), str(b), code=5)
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+        self.assertIn(f'snoozed: {sidekick} is snoozed', out)
+
+    def test_a_fix_brief_whose_unit_reported_another_branch_rotates_the_sidekick(
+        self,
+    ):
+        b = self.fix_of_unit_one('elsewhere')
+        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
+        self.assertIn('rotate: risk escalated/routine\n', out)
+        self.assertNotIn('kept:', out)
+        self.assertEqual((self.fake / 'amp-started').read_text(), '2')
+
+    def test_a_sidekick_thread_that_never_started_is_started_again_by_spawn(self):
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        b = self.brief('002', 'two', ['docs/**'], verify=['true'])
+        (self.fake / 'amp-ox-fail').write_text(
+            'POST /spawn-with-message: 500 callback_timed_out\n'
+        )
+        out = self.run_sh('dispatch', str(self.store), str(b), code=3)
+        self.assertIn(
+            f'sidekick thread was never created; `kitchen.sh spawn {self.store} --kind amp` starts it again',
+            out,
+        )
+        (self.fake / 'amp-ox-fail').unlink()
+        out = self.run_sh('dispatch', str(self.store), str(b), code=5)
+        self.assertIn(
+            f'the amp sidekick thread was never created (its start failed); run spawn {self.store} to start it again',
+            out,
+        )
+        out = self.run_sh('spawn', str(self.store), '--kind', 'amp', code=4)
+        self.assertIn('has no thread (its start failed); starting it again', out)
+        self.assertIn('take the sidekick role', self.thread_messages(amp_thread(2))[0])
+        self.ready_path().write_text('status: done\n')
+        self.run_sh('dispatch', str(self.store), str(b), code=None)
+        self.assertIn('pstack-kitchen BRIEF', self.thread_messages(amp_thread(2))[-1])
 
     def set_master_context(self, percent, compacted=0):
         """What `amp threads context` reports for the master's thread: percent of its window used and its compaction count."""
@@ -23546,20 +24829,25 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('needs a fresh session', out)
         self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
 
-    def test_a_dispatch_after_a_rotation_is_sent_once_the_new_thread_is_ready(self):
+    def test_a_dispatch_that_rotates_queues_the_brief_behind_the_new_threads_bootstrap(
+        self,
+    ):
+        # One dispatch starts the new thread and sends the brief, which Amp holds until the bootstrap turn ends with READY.
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
-        out = self.run_sh('dispatch', str(self.store), str(b), code=4)
+        self.set_state(amp_thread(2), 'working', '2999-01-01T00:00:00.000Z')
+        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
         self.assertIn(
-            f'rotated: a new sidekick thread is starting; run dispatch {b} again after its READY',
+            'rotated: a new sidekick thread is starting; this brief waits in its queue and is read after its READY',
             out,
         )
-        self.assertNotIn('rotating the sidekick before this brief failed', out)
-        self.assertEqual(self.briefs_in(amp_thread(2)), [])
+        self.assertNotIn('again after its READY', out)
+        self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
+        self.assertEqual(self.state()['dispatch']['brief'], str(b))
         self.assertIs(self.state()['sidekick']['rotation_required'], False)
+        # The READY that follows settles the bootstrap without another send.
         (self.store / 'reports/000-ready.md').write_text('status: done\n')
-        out = self.run_sh('dispatch', str(self.store), str(b), code=None)
-        self.assertNotIn('needs a fresh session', out)
+        self.run_sh('status', str(self.store))
         self.assertEqual(len(self.briefs_in(amp_thread(2))), 1)
 
     def test_the_first_send_only_dispatch_after_ready_waits_out_the_ready_turn_and_sends(
@@ -23567,7 +24855,7 @@ class AmpKitchenTests(KitchenScriptTests):
     ):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         b = self.brief('002', 'guide', ['docs/**'], verify=['python3 -c 1'])
-        self.run_sh('dispatch', str(self.store), str(b), code=4)
+        self.run_sh('rotate', str(self.store), code=4)
         (self.store / 'reports/000-ready.md').write_text('status: done\n')
         self.set_state(amp_thread(1), 'idle', '2999-01-01T00:00:00.000Z')
         # The new thread's turn that wrote READY has not ended: the fake reports it idle from its Nth export on.
@@ -24689,6 +25977,7 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self,
     ):
         self.git('push', '-q', 'origin', 'HEAD:refs/heads/main')
+        self.no_feedback()
         out = self.run_sh('close', str(self.store))
         run_id = json.loads((self.store / 'pair.json').read_text())['run_id']
         tag = f'kitchen-archive/demo-{run_id}'
@@ -26380,6 +27669,38 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self.assertIn(f'verdict: {self.store}/verdicts/001-util-v1.md', out)
         self.assertNotIn('past its deadline', out)
         self.assertNotIn('no verdict at', out)
+
+    def test_under_git_a_verdicts_evidence_is_published_with_the_verdict(self):
+        self.verify_started('001')
+        clone, orb_store = self.role_orb('verifier')
+        state = json.loads((Path(orb_store) / 'pair.json').read_text())
+        shot = Path(orb_store) / 'scratch' / state['verifying']['scratch']
+        (shot / '.verifier').mkdir(parents=True)
+        (shot / '.verifier/shot.png').write_bytes(b'x' * (2 << 20))
+        (shot / '.verifier/server.pid').write_text('77\n')
+        (shot / '.verifier/blob.bin').write_bytes(
+            b'\0' + ('gh' + 'p_' + 'a1' * 18).encode()
+        )
+        verdict = Path(orb_store) / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_orb(
+            clone, 'notify', str(orb_store), str(verdict), thread=amp_thread(2)
+        )
+        self.assertIn(
+            'evidence: kept 1 files (2048 KiB) in verdicts/001-util-v1-evidence/', out
+        )
+        tree = self.remote_git('ls-tree', '-r', '--name-only', 'kitchen/demo').split()
+        self.assertIn('verdicts/001-util-v1.md', tree)
+        self.assertIn('verdicts/001-util-v1-evidence/verifier/shot.png', tree)
+        self.assertIn('verdicts/001-util-v1-evidence/index.tsv', tree)
+        self.assertNotIn('verdicts/001-util-v1-evidence/verifier/server.pid', tree)
+        self.assertNotIn('verdicts/001-util-v1-evidence/verifier/blob.bin', tree)
+        index = self.remote_git(
+            'show', 'kitchen/demo:verdicts/001-util-v1-evidence/index.tsv'
+        )
+        pid_row = next(l for l in index.splitlines() if '/server.pid\t' in l)
+        self.assertIn('\tskipped: stays home (', pid_row)
 
     def test_rotate_master_take_master_and_a_dispatch_say_when_freshness_is_unknown(
         self,

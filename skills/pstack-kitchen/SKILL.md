@@ -218,6 +218,18 @@ kind = "amp"
 args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
 ```
 
+- A verifier's evidence (the files it keeps under `.verifier/` and the screenshots it saves under `.amp/in/artifacts/` during the verification) is copied into
+  `verdicts/<verdict stem>-evidence/` when it notifies, so it travels with the verifier's reply in the store bundle, or with the verdict's commit under the git store. The master's later bundles do not carry it (a master hand-over does).
+- A verifier entry's `--orb-size` is a floor the profiles can raise: a profile's `min_orb_size` (`a1.medium` when its behavioral gates are
+  `heavy`) lifts the `--orb-size` an Amp-threads verifier entry names to the largest size the touched profiles need, and `verify` prints `orb: the verifier's --orb-size
+  a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large`. A size is raised, never lowered or added: an entry that names none gets a warning
+  and its arguments back.
+- A role's gates run on its own orb, so the timings they record stay on that orb. When a role finishes or notifies, it pushes those timings to origin's
+  `kitchen-state` branch (the line `state: origin kitchen-state merged (timings.tsv N rows); pushed <sha>` or `state: not synced (<why>)`), and
+  `verify` pulls the branch before it sizes a verifier, so the deadline and the packet's gate medians read measured times. A role pushes timings only,
+  never the ledger, which the master owns. A push that fails or loses its three races prints a `state:` line and never fails the command; a
+  verifier orb ends with its verification, so the rows of a push that lost are gone. Under Herdr, Rex and subagents the roles share the master's
+  state directory and nothing is pushed.
 - A connected Claude subscription serves `anthropic/*` models and a ChatGPT
   subscription serves `openai/*`; every other provider bills Amp credits.
   Order each chain Claude subscription, ChatGPT subscription, then an
@@ -340,6 +352,13 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   looks in the master's thread for that role's message; one found prints
   `pending sync: <role> sent <file> at <time>; run pair.sh sync from that
   message` and nothing is rewritten.
+- A verdict or advice need not wait for that turn to end. With the local
+  store, `notify` prints it last as one `pstack-file: <path> <digest> <data>`
+  line (the file gzipped in base64, up to 64 KiB), which a `| tail` keeps.
+  `verify --wait`, `discuss` and `advice` read the role thread's export for
+  that line, take a file the store lacks when its digest matches, and print
+  `pulled: <path> from the <role> thread`; the message's sync later keeps the
+  same file. A report still waits for its message, which carries its commits.
 - A role thread the store no longer uses is archived by the master, as soon as
   that is safe, and each archive is logged (`decisions.tsv` phase `archive`, an
   `archive` event) with its thread id: a replaced sidekick or consultant once
@@ -415,7 +434,12 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   turn ends: `amp threads continue -ox` queues it, and the CLI has no way to
   steer a running turn. So a role whose thread is in a turn reads `working`
   (its `lastKnownAgentState` from `amp threads export`): `dispatch` and a plan
-  round refuse it instead of queueing behind it. A `steer` for it (with
+  round refuse it instead of queueing behind it. The one exception is a
+  sidekick thread still in its bootstrap turn: a dispatch or plan round that
+  rotates the sidekick sends at once, the message waits behind the bootstrap,
+  and the new thread reads it after its READY
+  (`rotated: a new sidekick thread is starting; this brief waits in its queue
+  and is read after its READY`), so the master sends once. A `steer` for it (with
   `--interrupt` too, since there is no Esc) is a relay, because the master's
   own `send_thread_message` does reach a busy thread between tool calls.
   `stop` to a working Amp role is relayed the same way and needs the same `relay-done`.
@@ -453,7 +477,11 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   something:
   - The sidekick keeps its thread across consecutive routine units in the
     same profiles: `dispatch` prints `kept: the amp sidekick keeps its
-    session for this routine unit (<profiles>, context N%)`. It rotates when
+    session for this routine unit (<profiles>, context N%)`. It also keeps
+    it for the fix brief `revise` wrote for the unit it just finished, whatever
+    its risk or profiles, when that unit's report names the branch the work
+    tree is on: `kept: ... for this fix (fix of <unit> on <branch>, context
+    N%)`. Otherwise it rotates when
     the next unit is escalated, its profiles differ, or the thread has used
     `PAIR_REUSE_CONTEXT_PCT` (50) percent of its context window or compacted
     (`amp threads context`, read once per decision). Every rotation, a manual
@@ -466,7 +494,11 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
     time and print nothing. A new sidekick generation starts with
     `rotation_required` cleared, so the next dispatch is sent once its READY is
     in. A rotation or failover archives the role's
-    thread; its next prompt starts a fresh one.
+    thread; its next prompt starts a fresh one. A start whose first prompt
+    fails (an Amp 500 such as `callback_timed_out`) leaves the role with no
+    thread: the failure says `sidekick thread was never created`, `dispatch`
+    refuses with the same words, and `kitchen.sh spawn <store>` starts the
+    sidekick again in its place.
   - The verifier stays fresh: each verification starts a new verifier
     thread, which sends its verdict back with `kitchen.sh notify`; run
     `verify --wait` after its sync. Only one verifier thread is live: a
@@ -489,9 +521,12 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
     `rotate-master` and `take-master` clear it. `rotate-master`
     starts the next master as a new thread, on `--model` or this thread's
     own mode, with the bundle and the master prompt; its `take-master` takes
-    the run over there. No human step is needed. A role's reply that still
-    reaches the old master's thread names a sync that forwards it to the new
-    one.
+    the run over there. No human step is needed. `rotate-master` appends
+    `[pstack: handed to <thread>]` to its own thread's title, and a role's
+    `notify` that still names the old master reads that title and sends to the
+    new one (`master <name> handed the run to <thread>; sending there`). A
+    reply that reaches the old master's thread anyway names a sync that
+    forwards it to the new one.
     `rotate-master` also keeps the host roster it reads (`PSTACK_KITCHEN_ROSTER`
     or `~/.config/pstack/kitchen.toml`) as `sessions/master-g<n>-roster.toml` and
     names it in `pair.json` `.master.previous.roster`, so the next master's
@@ -724,10 +759,18 @@ its children may do beyond these shared rules.
 `kitchen.sh feedback <store> <file>` files the master's gaps (from [the
 template](references/feedback-template.md)) into the host inbox,
 `${XDG_STATE_HOME:-$HOME/.local/state}/pstack/feedback/`, behind a header it
-writes. A maintainer session registered with `kitchen.sh maintainer on` gets
+writes, and opens the report as a GitHub issue with `gh issue create` in
+`$PSTACK_KITCHEN_FEEDBACK_REPO` (default `br1anchen/open-pstack`; `none` opens
+none). The issue's URL goes into the report's header (`issue:`) and the run's
+events; when gh cannot open it, the line says why and gives the command to
+open it by hand. A maintainer session registered with `kitchen.sh maintainer on` gets
 `pstack-kitchen FEEDBACK <path>` and works as [references/maintainer.md](references/maintainer.md)
 says; with none live, the human gets a notification. `feedback --inbox` lists
 open reports and `feedback --close` retires one.
+
+`kitchen.sh feedback <store> --none <why>` records that the run had no gap to
+file. `close` refuses (exit 5, even with `--force`) until the run filed a report
+or recorded `--none`, prints the retro's summary line, and then ends the roles.
 
 ## When the master wakes
 
@@ -802,6 +845,16 @@ Under Amp threads `retro` adds one `sidekick cost <label>: $X over N threads` li
 Beside the runs, on the host: `pstack/feedback/inbox/<date>-<repo>-<run>[-k].md` (open reports),
 `feedback/done/` (closed ones, with a Closed block) and `feedback/maintainer.json` (the registered
 maintainer), all written by `kitchen.sh feedback` and `maintainer`.
+
+The repo's ledger and timings travel between machines on the branch `kitchen-state` of the work
+repository's origin (`$PSTACK_KITCHEN_STATE_BRANCH`; `none` keeps them on the machine).
+`kitchen.py state-sync [--no-push]` merges the branch's copies into this machine's and pushes the
+merge: the ledger keeps this machine's rows for each run it holds and the branch's rows for every
+other run, and timings are the union of the rows by time. `init` pulls, `retro` pulls before it
+counts and pushes after, and `close` pushes, so a run on a fresh orb starts from every run before it.
+Under Amp threads a role's `notify` syncs only `timings.tsv` with origin's state branch (`kitchen.py`'s `state_sync` with `files`): the branch's other files are carried through unchanged.
+A repo with no origin syncs nothing and says nothing. The branch holds run names, units, areas and
+findings: anyone who can read the repository can read them.
 
 The repo's ledger, across runs, is `ledger.tsv` in `kitchen.py statedir`; `timings.tsv` beside it
 records each gate's run time (column 6), its slot waits and its wall seconds (columns 7 to 9; rows from older builds stop at 7), which `kitchen.py timing` reads.

@@ -16,11 +16,12 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
-from pstack_core import git
+from pstack_core import git, mux
 from pstack_core.commands.report import require_pair
-from pstack_core.commands.scratch import make_scratch
+from pstack_core.commands.scratch import make_scratch, scratch_root
 from pstack_core.errors import (
     BadRevision,
     CloseHeld,
@@ -48,6 +49,7 @@ from . import kpy, verdict_ledger
 from . import verify_state as vs
 from .classify import brief_kitchen, kitchen_snapshot
 from .landing import latest_landing_verdict, manifest_warning
+from .ledger import sync_state
 from .units import (
     Verdict,
     brief_or_nothing,
@@ -65,6 +67,8 @@ from .verify_launch import (
     choose_verifier,
     deliver_packet,
     launch_verifier,
+    orb_floor,
+    orb_size_of,
     pin_evidence,
     record_start,
     verifier_identity,
@@ -296,7 +300,7 @@ def verdict_paths(store, landing, allunits):
 
 def deadline_minutes(store, root, data, o):
     """The deadline in minutes: --timeout, else 3 x the slowest recent passing behavioral gates, plus the last recorded setup run when the repo
-    declares one, scaled by the machine's load at the start (capped at 3x), and never under 45 minutes. The parts are printed. A landing also gets
+    declares one, scaled by the machine's load at the start (capped at 3x), and never under 45 minutes plus 15 for each behavioral profile after the first. The parts are printed. A landing also gets
     3 x the touched profiles' measured landing commands, and a fixed ten minutes for each that has no measured run."""
     if o.timeout_m is not None:
         out(f'deadline {o.timeout_m}m (--timeout)\n')
@@ -360,10 +364,51 @@ def refuse_after_reject(store, units):
             )
 
 
+def refuse_under_disk_floor(c):
+    """A verifier on this machine under the repo's free-disk floor fails for want of space, not for the code, so refuse before anything is recorded or
+    started. A gates-mode verdict starts no verifier, and under Amp threads the verifier's orb is its own: the packet's first command checks that one."""
+    floor = c.data.get('min_free_gib') or 0
+    if floor <= 0 or c.mode == 'gates' or mux.get().remote_roles:
+        return
+    kitchen = kpy.kitchen_py
+    root = scratch_root()
+    free = kpy.call(kitchen.free_gib, Path(root))
+    if free < floor:
+        raise ToolFailed(
+            5,
+            f'verify: {free:.1f} GiB free at {root}, under the {kitchen.disk_floor_text(floor)} floor ([resources].min_free_gib); '
+            'free disk space, then run verify again',
+        )
+
+
+def chosen_verifier(store, root, c, brief, o):
+    """(entry, kind, arguments) of the verifier (choose_verifier), its Amp `--orb-size` raised to what the touched profiles need (orb_floor), the
+    reason printed and, when the arguments changed, logged. A provider-stop retry calls `verify` again and so comes through here too: the roster's fallback entries get the same
+    floor."""
+    entry, kind, args_list = choose_verifier(store, root, c.cls, o)
+    raised, line = orb_floor(kind, args_list, c.data.get('min_orb_size'))
+    if line:
+        out(f'{line}\n')
+    if raised != args_list:
+        change = f'{orb_size_of(args_list)}->{orb_size_of(raised)}'
+        event(store, 'master', 'orb-size', brief, change)
+    return entry, kind, raised
+
+
+def pulled_deadline_minutes(store, root, data, o):
+    """The deadline in minutes, sized from the freshest timings. Under Amp threads the gates ran on the roles' orbs and their timings reach this machine
+    only through origin's state branch, so it is pulled first and the deadline and the packet's gate medians read it, whatever --timeout says. Says so when the
+    pull failed."""
+    if mux.get().remote_roles:
+        pulled = sync_state(store, push=False)
+        if pulled.startswith('state: not synced'):
+            out(f'{pulled}\n')
+    return deadline_minutes(store, root, data, o)
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
-    data = c.data
     last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
     if c.mode == 'gates':
         refuse_after_reject(store, [u for u in allunits if u not in o.covered])
@@ -379,9 +424,10 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         vs.handoff_due(store, landing=o.landing)
         return 0
     # The verifier is chosen first, so a bad entry (a model id its agent refuses) exits with the earlier verifier untouched; that one, if still running, is then stopped or this call refuses.
-    entry, kind, args_list = choose_verifier(store, root, c.cls, o)
+    refuse_under_disk_floor(c)
+    entry, kind, args_list = chosen_verifier(store, root, c, brief, o)
     vs.stop_old_verifiers(ctx, store)
-    timeout_m = deadline_minutes(store, root, data, o)
+    timeout_m = pulled_deadline_minutes(store, root, c.data, o)
     scratch_id = '000-landing-verify' if o.landing else f'{last}-{slug}-verify'
     v = SimpleNamespace(
         ctx=ctx,
@@ -396,7 +442,7 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         head=c.head,
         cls=c.cls,
         risk=c.risk,
-        data=data,
+        data=c.data,
         verdict=verdict,
         packet=packet,
         timeout_m=timeout_m,
@@ -473,7 +519,7 @@ def verify(ctx, args):
         raise Die('name at least one unit NNN, or --landing')
     if o.landing and o.units:
         raise Die('--landing verifies the whole stack; name no units')
-    close_unread(ctx, store, o.covered)
+    close_unread(ctx, store, o.covered, ['landing'] if o.landing else o.units)
     if read(store, 'verifying.verdict'):
         packet = read(store, 'verifying.packet')
         if vs.start_failed(packet):
@@ -587,9 +633,12 @@ def close_wait(ctx, store, say):
         return WaiterOutcome(rc, waiter.status)
 
 
-def close_unread(ctx, store, covers=()):
+def close_unread(ctx, store, covers=(), named=()):
     """A verdict written but never read closes the verification it belonged to; the new one starts after it. A verdict that is not clean stops
-    the call there, unless the call names every one of its units with --covers: that is the fix verified with the units it fixes."""
+    the call there, unless the call names every one of its units with --covers: that is the fix verified with the units it fixes; or the verdict
+    is inconclusive or invalid and the call names every one of its units (as units or --covers), or is a landing after a landing: that is the
+    master verifying again.
+    named is the call's units, or ['landing'] for --landing."""
     open_verdict = read(store, 'verifying.verdict')
     if not (
         open_verdict
@@ -614,12 +663,26 @@ def close_unread(ctx, store, covers=()):
             warn(f'closing the unread verdict {open_verdict} failed:\n{closed}\n')
             raise ToolFailed(closed_rc if closed_rc > 0 else 5)
     out(f'closed: {open_verdict} ({closed_status})\n{closed}\n')
-    # A verdict that is not clean is the master's to act on before another verification starts; a call that covers all its units has acted.
+    # A verdict that is not clean is the master's to act on before another verification starts; a call that covers all its units has acted,
+    # and so has one that names again every unit of an inconclusive or invalid one. A reject is read first.
     fixed = closed_units and all(u.isdigit() and u in covers for u in closed_units)
+    kind = (
+        Waiter.verdict_status(open_verdict)[1]
+        if closed_status == CLOSED_BY_ANOTHER_CALL
+        else closed_status.split(' ')[0]
+    )
+    again = (
+        closed_rc == 2
+        and kind in ('inconclusive', 'invalid')
+        and closed_units
+        and all(u in (*named, *covers) for u in closed_units)
+    )
     if closed_rc != 0 and fixed:
         out(
             f'--covers {" ".join(closed_units)}: verifying the fix with the units it fixes now\n'
         )
+    elif closed_rc != 0 and again:
+        out(f'{" ".join(closed_units)}: verifying again now\n')
     elif closed_rc != 0:
         wake(ctx, store, closed_brief, f'verify:{closed_status.split(" ")[0]}')
         raise ToolFailed(closed_rc)

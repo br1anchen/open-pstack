@@ -392,9 +392,17 @@ def unit_name(path):
     return name[:-3] if name.endswith('.md') and name != '.md' else name
 
 
+def report_unit(path):
+    """The unit whose report a sent file asks for: an answer, answers/NNN-<slug>-a<k>.md, asks for the report of the brief NNN-<slug> it answers;
+    any other file, a brief whose own slug ends in -a<k> among them, for its own."""
+    if os.path.basename(os.path.dirname(path)) == 'answers':
+        return re.sub(r'-a[0-9]+$', '', unit_name(path))
+    return unit_name(path)
+
+
 def expected_report(store, brief):
-    """The report a message asks for: reports/<NNN-slug>.md, where an answer's -a<k> suffix names the brief it answers."""
-    return f'{store}/reports/{re.sub(r"-a[0-9]+$", "", unit_name(brief))}.md'
+    """The report a message asks for: reports/<report_unit>.md."""
+    return f'{store}/reports/{report_unit(brief)}.md'
 
 
 def suffix_number(name, letters):

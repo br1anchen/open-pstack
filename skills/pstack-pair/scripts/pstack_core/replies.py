@@ -17,6 +17,7 @@ from .store import (
     names,
     peek,
     read_text,
+    report_unit,
     revision,
     revisions,
     suffix_number,
@@ -125,7 +126,7 @@ def fresh_reply(ctx, store):
     sent = sent_field(store, 'file')
     if not sent:
         return None
-    unit = re.sub(r'-a[0-9]+$', '', unit_name(sent))
+    unit = report_unit(sent)
     floor = sent_epoch(store)
     reports = os.path.join(glob.escape(store), 'reports')
     candidates = [
@@ -194,7 +195,7 @@ def withheld_report(ctx, store):
     sent = sent_field(store, 'file')
     if not sent:
         return None
-    report = f'{store}/reports/{re.sub(r"-a[0-9]+$", "", unit_name(sent))}.md'
+    report = expected_report(store, sent)
     floor = sent_epoch(store)
     if not (os.path.isfile(report) and file_mtime(report) >= floor):
         return None

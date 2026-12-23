@@ -36,6 +36,14 @@ from typing import Any, NamedTuple, TypedDict, TypeGuard
 CONFIG = '.agents/kitchen.toml'
 STAGES = ('fast', 'behavioral', 'landing')
 VERIFY_MODES = ('gates', 'batch', 'unit')  # cheapest first
+ORB_SIZES = (
+    'a1.tiny',
+    'a1.small',
+    'a1.medium',
+    'a1.large',
+    'a1.xxlarge',
+    'a1.3xlarge',
+)  # Amp orb sizes, smallest first
 VERIFY_KINDS = ('sidekick', 'master')
 LANDING_MODES = ('commit', 'branch', 'stack', 'pr')
 NAME = re.compile(r'^[a-z][a-z0-9-]*$')
@@ -85,6 +93,7 @@ class Profile:
     heavy: frozenset[str]
     wrap: str | None
     retry_under_load: bool = True
+    min_orb_size: str = ''
     path_res: list[re.Pattern] = field(default_factory=list)
     test_res: list[re.Pattern] = field(default_factory=list)
 
@@ -122,6 +131,7 @@ class Kitchen:
     generated: list[Generated] = field(default_factory=list)
     playbook_target_tokens: int = 1500
     landing_plan: str = ''
+    min_free_gib: float = 0.0
 
 
 def _check_keys(table: dict, where: str, allowed: set[str]) -> None:
@@ -148,6 +158,17 @@ def _int(value, where: str, minimum: int = 0) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
         raise KitchenError(f'{where}: expected an integer >= {minimum}')
     return value
+
+
+def _gib(value, where: str) -> float:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise KitchenError(f'{where}: expected a number of GiB, 0 or more')
+    return float(value)
 
 
 def _bool(value, where: str) -> bool:
@@ -213,6 +234,7 @@ def parse(data: dict) -> Kitchen:
                 'heavy',
                 'wrap',
                 'retry_under_load',
+                'min_orb_size',
             },
         )
         wrap = p.get('wrap')
@@ -234,6 +256,7 @@ def parse(data: dict) -> Kitchen:
         require_tests = _bool(p.get('require_tests', False), f'{where}.require_tests')
         if require_tests and not tests:
             raise KitchenError(f'{where}: require_tests needs tests globs')
+        heavy = _heavy_stages(p.get('heavy', False), f'{where}.heavy')
         profiles[name] = Profile(
             name=name,
             paths=paths,
@@ -243,10 +266,17 @@ def parse(data: dict) -> Kitchen:
             require_tests=require_tests,
             verify=_choice(p.get('verify', 'batch'), f'{where}.verify', VERIFY_MODES),
             sample=float(sample),
-            heavy=_heavy_stages(p.get('heavy', False), f'{where}.heavy'),
+            heavy=heavy,
             wrap=wrap,
             retry_under_load=_bool(
                 p.get('retry_under_load', True), f'{where}.retry_under_load'
+            ),
+            min_orb_size=(
+                _choice(p['min_orb_size'], f'{where}.min_orb_size', ORB_SIZES)
+                if 'min_orb_size' in p
+                else 'a1.medium'
+                if 'behavioral' in heavy
+                else ''
             ),
             path_res=[glob_regex(g) for g in paths],
             test_res=[glob_regex(g) for g in tests],
@@ -379,7 +409,7 @@ def parse(data: dict) -> Kitchen:
     coverage = data.get('coverage', {})
     _check_keys(coverage, 'coverage', {'ignore'})
     resources = data.get('resources', {})
-    _check_keys(resources, 'resources', {'max_parallel_heavy'})
+    _check_keys(resources, 'resources', {'max_parallel_heavy', 'min_free_gib'})
     scratch = data.get('scratch', {})
     _check_keys(scratch, 'scratch', {'setup'})
     run = data.get('run', {})
@@ -411,6 +441,7 @@ def parse(data: dict) -> Kitchen:
             playbooks.get('target_tokens', 1500), 'playbooks.target_tokens', 1
         ),
         landing_plan=landing.get('plan', ''),
+        min_free_gib=_gib(resources.get('min_free_gib', 0), 'resources.min_free_gib'),
     )
 
 
@@ -829,13 +860,27 @@ def classify(
         'files': files,
         'outside': outside or [],
         'bookkeeping': not changed and bool(outside),
+        'min_orb_size': min_orb_size(profiles),
         'scratch_setup': kitchen.scratch_setup,
+        'min_free_gib': kitchen.min_free_gib,
         'landing_plan': kitchen.landing_plan,
         'security': security,
     }
 
 
 QUEUE_STALE_S = 60
+
+
+def min_orb_size(profiles: list[Profile]) -> dict | None:
+    """The largest orb size the profiles ask for, and the profiles that ask for it (sorted); None when none asks."""
+    asked = [p for p in profiles if p.min_orb_size]
+    if not asked:
+        return None
+    size = max((p.min_orb_size for p in asked), key=ORB_SIZES.index)
+    return {
+        'size': size,
+        'profiles': sorted(p.name for p in asked if p.min_orb_size == size),
+    }
 
 
 def acquire_slot(lock_dir: Path, prefix: str, slots: int, on_wait=None):
@@ -1217,7 +1262,14 @@ def deadline_text(r: dict) -> str:
         if r['factor'] > 1
         else f', load {r["load1"]:g} on {r["cores"]} cores'
     )
-    floor = f' (floor {r["floor"]}m)' if r['minutes'] == r['floor'] else ''
+    floor = ''
+    if r['minutes'] == r['floor']:
+        more = r['profiles'] - 1
+        floor = (
+            f' (floor {r["floor"]}m: 45m + 15m x {more} more profile{"s" if more > 1 else ""})'
+            if more > 0
+            else f' (floor {r["floor"]}m)'
+        )
     return f'deadline {r["minutes"]}m{floor}: {gate}{setup}{load}'
 
 
@@ -1281,18 +1333,40 @@ def host_load() -> tuple[float, int]:
         return 0.0, os.cpu_count() or 1
 
 
+def free_gib(path: Path) -> float:
+    """Free disk in GiB at the nearest existing ancestor of `path`, to one decimal; PSTACK_KITCHEN_FREE_GIB overrides it (tests)."""
+    raw = os.environ.get('PSTACK_KITCHEN_FREE_GIB')
+    if raw:
+        try:
+            value = float(raw)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError
+            return round(value, 1)
+        except ValueError:
+            raise KitchenError(
+                'PSTACK_KITCHEN_FREE_GIB: expected a number of GiB, such as "31.2"'
+            ) from None
+    near = path.absolute()
+    while not near.exists() and near != near.parent:
+        near = near.parent
+    return round(shutil.disk_usage(near).free / 2**30, 1)
+
+
 def verify_deadline(root: Path, profiles: list[str], with_setup: bool) -> dict:
     """The default verifier deadline in minutes and the parts it came from:
-    max(45, ceil((3 x gate seconds + setup seconds) x min(3, max(1, load1 / cores)) / 60))."""
+    max(45 + 15 x (profiles - 1), ceil((3 x gate seconds + setup seconds) x min(3, max(1, load1 / cores)) / 60)),
+    with the profile count never under one."""
     gates = gate_timing(root, profiles, 'behavioral')
     setup = (setup_timing(root) or 0.0) if with_setup else 0.0
     load1, cores = host_load()
     factor = min(3.0, max(1.0, load1 / cores))
     raw = (3 * gates['seconds'] + setup) * factor / 60
-    minutes = max(45, math.ceil(raw))
+    floor = 45 + 15 * max(0, len(profiles) - 1)
+    minutes = max(floor, math.ceil(raw))
     return {
         'minutes': minutes,
-        'floor': 45,
+        'floor': floor,
+        'profiles': len(profiles),
         'gate_seconds': gates['seconds'],
         'setup_seconds': setup,
         'setup_measured': setup_timing(root) is not None if with_setup else None,
@@ -1523,10 +1597,11 @@ def output_summary(log: Path) -> dict:
 
 
 def brief_verify_commands(brief: Path) -> list[str]:
-    """The brief's ## Verify block as the commands finish reruns. A command ends
-    where bash reads a complete one, so a continued line, a heredoc, or a loop
-    is one command; blank and comment lines are skipped. A block of `none`, or
-    no Verify section, has none; text outside a fenced block is refused."""
+    """The commands of every fenced block in the brief's ## Verify section, in
+    order, as finish reruns them. A command ends where bash reads a complete
+    one, so a continued line, a heredoc, or a loop is one command; blank and
+    comment lines are skipped. A block of `none` has none, as has no Verify
+    section; a section with text and no fenced block is refused."""
     lines = brief.read_text().splitlines()
     headings = playbooks_module().section_headings(lines)
     try:
@@ -1535,35 +1610,41 @@ def brief_verify_commands(brief: Path) -> list[str]:
         return []
     end = next((i for i in headings if i >= start), len(lines))
     section = lines[start:end]
-    opens = [i for i, x in enumerate(section) if x.startswith('```')]
-    if not opens:
+    if not any(x.startswith('```') for x in section):
         if '\n'.join(section).strip().strip('"`').lower() in ('', 'none'):
             return []
         raise KitchenError(f'{brief}: the Verify section has text outside a ``` block')
-    close = next(
-        (i for i in range(opens[0] + 1, len(section)) if section[i].startswith('```')),
-        len(section),
-    )
-    block = section[opens[0] + 1 : close]
-    if (
-        '\n'.join(x for x in block if not x.lstrip().startswith('#'))
-        .strip()
-        .strip('"`')
-        .lower()
-        == 'none'
-    ):
-        return []
-    commands, chunk = [], []
-    for line in block:
-        chunk.append(line)
-        if all(not x.strip() or x.lstrip().startswith('#') for x in chunk):
-            chunk = []
+    blocks, i = [], 0
+    while i < len(section):
+        if section[i].startswith('```'):
+            close = next(
+                (j for j in range(i + 1, len(section)) if section[j].startswith('```')),
+                len(section),
+            )
+            blocks.append(section[i + 1 : close])
+            i = close
+        i += 1
+    commands = []
+    for block in blocks:
+        if (
+            '\n'.join(x for x in block if not x.lstrip().startswith('#'))
+            .strip()
+            .strip('"`')
+            .lower()
+            == 'none'
+        ):
             continue
-        if _complete('\n'.join(chunk)):
+        chunk = []
+        for line in block:
+            chunk.append(line)
+            if all(not x.strip() or x.lstrip().startswith('#') for x in chunk):
+                chunk = []
+                continue
+            if _complete('\n'.join(chunk)):
+                commands.append('\n'.join(chunk).strip())
+                chunk = []
+        if chunk:
             commands.append('\n'.join(chunk).strip())
-            chunk = []
-    if chunk:
-        commands.append('\n'.join(chunk).strip())
     return commands
 
 
@@ -2500,9 +2581,23 @@ def build_revs() -> dict[str, str]:
 
 
 def repo_label(git_root: str) -> str:
-    """The repo's name, not its worktree's: a bare repo's common dir is its own name."""
+    """The repo's name, not its worktree's: origin's repository name (an orb checks every repo out as `repo`), else the checkout's own name,
+    where a bare repo's common dir is its own name."""
     if not git_root:
         return ''
+    url = subprocess.run(
+        ['git', '-C', git_root, 'remote', 'get-url', 'origin'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    name = (
+        re.split(r'[/:]', url.stdout.strip().rstrip('/'))[-1]
+        if url.returncode == 0
+        else ''
+    )
+    if name.removesuffix('.git'):
+        return name.removesuffix('.git')
     r = subprocess.run(
         [
             'git',
@@ -4669,9 +4764,205 @@ def deadline(inv: Invocation, profiles: list[str], with_setup: bool = False) -> 
     return verify_deadline(repo_root(inv.root), profiles, with_setup)
 
 
+def disk_reading(path: Path, floor: float) -> dict:
+    """The free disk at `path` against `floor` GiB (0 when none)."""
+    return {'path': str(path), 'free_gib': free_gib(path), 'floor': floor}
+
+
+def disk(inv: Invocation, path: Path | None = None) -> dict:
+    """The free disk at `path` (default: the repo's root) against the kitchen's [resources].min_free_gib floor."""
+    root, kitchen, _ = open_kitchen(inv)
+    return disk_reading(path or root, kitchen.min_free_gib)
+
+
+def disk_floor_text(floor: float) -> str:
+    return f'{floor:g} GiB'
+
+
+def disk_under(r: dict) -> bool:
+    return r['floor'] > 0 and r['free_gib'] < r['floor']
+
+
+def disk_text(r: dict) -> str:
+    head = f'disk: {r["free_gib"]:.1f} GiB free at {r["path"]}'
+    if disk_under(r):
+        return f'{head}, under the {disk_floor_text(r["floor"])} floor ([resources].min_free_gib)'
+    if r['floor'] > 0:
+        return f'{head} (floor {disk_floor_text(r["floor"])})'
+    return f'{head} (no floor set)'
+
+
+DISK_UNDER_ADVICE = (
+    'write an inconclusive verdict that names the disk now: gates run under the '
+    'floor fail for want of space, not for the code'
+)
+
+
 def statedir(inv: Invocation) -> str:
     """The repo's kitchen state directory."""
     return str(state_dir(repo_root(inv.root)))
+
+
+STATE_FILES = ('ledger.tsv', TIMINGS)
+STATE_TRIES = 3
+
+
+def state_branch() -> str:
+    """The origin branch the repo's ledger and timings live on between machines: $PSTACK_KITCHEN_STATE_BRANCH, else kitchen-state; '' when
+    that is `none`."""
+    name = os.environ.get('PSTACK_KITCHEN_STATE_BRANCH', 'kitchen-state').strip()
+    return '' if name in ('', 'none') else name
+
+
+def merge_state(name: str, remote: str, local: str) -> str:
+    """One state file from the branch's copy and this machine's. The ledger keeps this machine's rows for every run it holds (a rerun of retro
+    replaces a run's rows) and the branch's rows for the other runs; timings are the union of the rows, oldest first."""
+    if not remote.strip():
+        return local
+    if not local.strip():
+        return remote
+    if name == 'ledger.tsv':
+        mine = [ln for ln in local.splitlines()[1:] if ln]
+        runs = {(ln.split('\t') + [''])[1] for ln in mine}
+        theirs = [
+            ln
+            for ln in remote.splitlines()[1:]
+            if ln and (ln.split('\t') + [''])[1] not in runs
+        ]
+        return (
+            '\t'.join(LEDGER_HEAD) + '\n' + ''.join(f'{ln}\n' for ln in theirs + mine)
+        )
+    seen: set[str] = set()
+    rows = []
+    for ln in remote.splitlines() + local.splitlines():
+        if ln and ln not in seen:
+            seen.add(ln)
+            rows.append(ln)
+    rows.sort(key=lambda ln: int(f) if (f := ln.split('\t')[0]).isdigit() else 0)
+    return ''.join(f'{ln}\n' for ln in rows)
+
+
+def state_sync(
+    inv: Invocation, push: bool = True, files: tuple[str, ...] = STATE_FILES
+) -> dict:
+    """Merges the repo's ledger and timings with the copies on origin's state branch, and with push publishes the merge, so the next run on
+    another machine (an orb) starts from every run before it. Without an origin, or with the branch set to none, the files stay on this
+    machine. A push that loses a race fetches and merges again. Only the named files are read, written and replaced on the branch; every
+    other entry of the tip's tree is carried through, so a role that names only the timings leaves the ledger untouched."""
+    root = repo_root(inv.root)
+    branch = state_branch()
+    d = state_dir(root)
+    if not branch:
+        return {'synced': False, 'why': 'PSTACK_KITCHEN_STATE_BRANCH=none'}
+    if subprocess.run(
+        ['git', '-C', str(root), 'remote', 'get-url', 'origin'],
+        capture_output=True,
+        check=False,
+    ).returncode:
+        return {'synced': False, 'why': 'no origin remote'}
+    ref = f'refs/pstack/state/{branch}'
+    for _ in range(STATE_TRIES):
+        listed = subprocess.run(
+            ['git', '-C', str(root), 'ls-remote', '--heads', 'origin', branch],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if listed.returncode:
+            return {
+                'synced': False,
+                'why': f'origin unreachable: {listed.stderr.strip()}',
+            }
+        tip = listed.stdout.split('\t')[0] if listed.stdout.strip() else ''
+        if tip:
+            git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/{branch}:{ref}')
+        merged, changed = {}, False
+        for name in files:
+            remote = git(root, 'show', f'{ref}:{name}', check=False) if tip else ''
+            path = d / name
+            with ledger_lock(path):
+                local = path.read_text() if path.exists() else ''
+                merged[name] = merge_state(name, remote, local)
+                if merged[name] != local:
+                    tmp = path.with_name(path.name + '.tmp')
+                    tmp.write_text(merged[name])
+                    tmp.replace(path)
+            changed = changed or merged[name] != remote
+        rows = {
+            n: max(len(t.splitlines()) - (n == 'ledger.tsv'), 0)
+            for n, t in merged.items()
+        }
+        if not push or not changed:
+            return {'synced': True, 'branch': branch, 'pushed': '', 'rows': rows}
+        entries = (
+            [
+                f'{ln}\n'
+                for ln in git(root, 'ls-tree', ref).splitlines()
+                if ln.split('\t', 1)[-1] not in files
+            ]
+            if tip
+            else []
+        )
+        for name, text in merged.items():
+            if text:
+                blob = subprocess.run(
+                    ['git', '-C', str(root), 'hash-object', '-w', '--stdin'],
+                    input=text,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                entries.append(f'100644 blob {blob}\t{name}\n')
+        tree = subprocess.run(
+            ['git', '-C', str(root), 'mktree'],
+            input=''.join(entries),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        commit = git(
+            root,
+            '-c',
+            'user.name=pstack-kitchen',
+            '-c',
+            'user.email=pstack-kitchen@localhost',
+            'commit-tree',
+            tree,
+            *(('-p', tip) if tip else ()),
+            '-m',
+            f'kitchen state: {root.name} at {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}',
+        ).strip()
+        pushed = subprocess.run(
+            [
+                'git',
+                '-C',
+                str(root),
+                'push',
+                '--quiet',
+                '--no-verify',
+                'origin',
+                f'{commit}:refs/heads/{branch}',
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if pushed.returncode == 0:
+            return {'synced': True, 'branch': branch, 'pushed': commit, 'rows': rows}
+    return {
+        'synced': False,
+        'why': f'push to {branch} lost {STATE_TRIES} races: {pushed.stderr.strip()}',
+    }
+
+
+def state_sync_text(r: dict) -> str:
+    if not r['synced']:
+        return f'state: not synced ({r["why"]}); the ledger and timings stay on this machine'
+    counts = ', '.join(f'{n} {rows} rows' for n, rows in r['rows'].items())
+    tail = f'; pushed {r["pushed"][:9]}' if r['pushed'] else ''
+    return f'state: origin {r["branch"]} merged ({counts}){tail}'
 
 
 MAINTAINERS = (
@@ -6089,7 +6380,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="the verifier packet's Lessons section for these briefs (no repo needed)",
     )
     lp.add_argument('briefs', type=Path, nargs='+')
+    dk = sub.add_parser(
+        'disk',
+        help='free disk against [resources].min_free_gib; exit 1 when under the floor',
+    )
+    dk.add_argument('path', type=Path, nargs='?')
     sub.add_parser('statedir', help="this repo's kitchen state directory")
+    ss = sub.add_parser(
+        'state-sync',
+        help="merge the repo's ledger and timings with origin's state branch, and push the merge",
+    )
+    ss.add_argument('--no-push', action='store_true')
     pbs = sub.add_parser(
         'playbooks', help='the map of pstack playbook parts to kitchen roles'
     )
@@ -6279,7 +6580,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == 'statedir':
             print(statedir(inv))
             return 0
+        if args.cmd == 'state-sync':
+            print(state_sync_text(state_sync(inv, push=not args.no_push)))
+            return 0
         root = repo_root(args.repo)
+        if args.cmd == 'disk':
+            r = disk(inv, args.path)
+            under = disk_under(r)
+            emit(
+                {**r, 'under': under},
+                args.json,
+                disk_text(r) + (f'\n{DISK_UNDER_ADVICE}' if under else ''),
+            )
+            return 1 if under else 0
         if args.cmd == 'timing' and args.deadline:
             r = deadline(inv, args.profiles, args.with_setup)
             emit(r, args.json, deadline_text(r))

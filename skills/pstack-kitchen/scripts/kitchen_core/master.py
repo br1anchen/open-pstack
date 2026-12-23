@@ -64,7 +64,9 @@ from pstack_core.store import (
 from pstack_core.variant import load_skill_variant
 
 from . import kpy
+from .feedback import feedback_given
 from .landing import playbooks
+from .ledger import counters, retro_line, sync_state
 from .verify_wait import warn_unreviewed
 
 
@@ -217,6 +219,12 @@ def close(ctx, args):
         args[1:], Spec(flags=('--force',), slots={'--force': 0}, unknown='collect')
     ).present('--force')
     pair_file(store)
+    if not feedback_given(store):
+        raise Die(
+            f'the run has filed no kitchen feedback; file its gaps first (kitchen.sh feedback {store} <file>, '
+            f'from references/feedback-template.md), or say there were none: kitchen.sh feedback {store} --none <why>',
+            5,
+        )
     if not force:
         if field(store, 'verifying', 'verdict'):
             raise Die(
@@ -235,6 +243,9 @@ def close(ctx, args):
             for role in ('verifier', 'consultant', 'sidekick')
         ),
     )
+    sys.stdout.write(f'retro: {retro_line(store, counters(store))}\n')
+    if synced := sync_state(store, push=True):
+        sys.stdout.write(synced + '\n')
     failed = False
     for role in ('verifier', 'consultant', 'sidekick'):
         if not close_role(store, role):
@@ -729,6 +740,8 @@ def hand_to_next_thread(ctx, store, handoff, model):
     gen_n = master_generation(store, '')
     next_gen = gen_n + 1
     temp = f'{read(store, "slug")}-master-g{next_gen}'
+    # Read before this thread's title says it handed over, so the next master takes the anchor's own title.
+    nest.anchor_title(store)
     roster = snapshot_roster(store, next_gen)
     try:
         # The events this master wrote so far are in the file of its generation, which it may publish only until the hand-over changes it.
@@ -764,6 +777,7 @@ def hand_to_next_thread(ctx, store, handoff, model):
         lambda doc: member(doc, 'master').__setitem__('pane_id', m.thread_pane(thread)),
     )
     m.hand_over(name, temp)
+    mark_handed(m.own_thread(), thread)
     event(store, 'master', 'handoff', '-', f'generation:{gen_n}')
     event(store, 'master', 'spawn', '-', f'amp:generation:{next_gen}')
     publish_master(store)
@@ -779,6 +793,20 @@ def hand_to_next_thread(ctx, store, handoff, model):
         'thread names a sync that forwards it there\n'
     )
     return 0
+
+
+def mark_handed(own, thread):
+    """This thread's title says the run went to `thread`, so a role whose notify still names it sends there (follow_master). A rename that failed
+    is a warning: such a reply wakes this thread, whose sync forwards it."""
+    if not own:
+        return
+    renamed, why = amp.rename_thread(
+        own, amp.handed_title(amp.thread_title(own), thread)
+    )
+    if not renamed:
+        sys.stderr.write(
+            f'warn: amp threads rename {own} failed: {why}; a role reply that reaches this thread is forwarded by its sync\n'
+        )
 
 
 def rotate_master(ctx, args):

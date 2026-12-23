@@ -286,6 +286,24 @@ class KitchenVariant(TrioVariant):
 
             record_skill_build(ctx, words[1])
 
+    def before_notify(self, ctx, store, file):
+        """A verdict sent to the master takes its evidence with it: the verifier's `.verifier/` files and the screenshots it saved are copied beside
+        the verdict (verdicts/<stem>-evidence/) before the bundle is packed or the branch published. Under Amp threads every hand-back, whatever
+        the file, first pushes the role's gate timings to origin's state branch and prints how that went."""
+        load_kitchen_core()
+        from kitchen_core import ledger
+
+        if line := ledger.push_role_state(store):
+            print(line)
+        if os.path.dirname(file) != f'{store}/verdicts' or file.endswith('-packet.md'):
+            return []
+        from kitchen_core import evidence
+
+        written = evidence.keep(store, file)
+        for line in evidence.summary(store, file):
+            print(line)
+        return written
+
     def status_lines(self, store):
         """`verified-step: NNN since hh:mm` for each unit stepped after a clean verdict that no later verdict has replaced."""
         load_kitchen_core()

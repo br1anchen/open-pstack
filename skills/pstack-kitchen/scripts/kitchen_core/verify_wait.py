@@ -46,7 +46,7 @@ from pstack_core.store import (
     read_text,
     wake,
 )
-from pstack_core.wait import pending_line
+from pstack_core.wait import pending_line, pull_sent
 
 from . import verdict_ledger
 from . import verify_state as vs
@@ -416,6 +416,9 @@ class Waiter:
                 self.sleep(env_float('KITCHEN_VERIFY_POLL_S', 10))
                 vs.verification_still_open(store, verdict)
                 fresh = gitstore.refreshed(store)
+            if not os.path.isfile(verdict):
+                # A verdict sent while this master was in a turn is taken from the verifier's thread; its message arrives after the turn.
+                self.say(pull_sent(store, 'verifier'))
             if os.path.isfile(verdict) and header_field(verdict, 'status'):
                 break
             state = agent_status(name)

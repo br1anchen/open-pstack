@@ -118,8 +118,8 @@ def warn_unplanned_escalation(brief):
 
 def keeps_session_for(store, brief):
     """Whether the sidekick would keep its session for brief once classify has stamped it, asked without stamping anything: the kitchen classifies the
-    brief's Scope, and session_decision reads the risk and profiles that classification gives. A brief or kitchen that cannot be classified here is
-    not said to keep it; the guard in the send refuses it later."""
+    brief's Scope, and session_decision reads the risk and profiles that classification gives, written ahead of the brief's own lines. A brief or
+    kitchen that cannot be classified here is not said to keep it; the guard in the send refuses it later."""
     globs = scope_entries(brief, 'may')
     cfg = brief_kitchen(brief)
     try:
@@ -135,6 +135,7 @@ def keeps_session_for(store, brief):
         stamped = Path(tmp, 'brief.md')
         stamped.write_text(
             f'risk: {data.get("risk") or ""}\nprofiles: {", ".join(data["profiles"])}\n'
+            + Path(brief).read_text(encoding='utf-8', errors='replace')
         )
         return bool(session_decision(store, str(stamped))[0])
 

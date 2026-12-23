@@ -48,24 +48,32 @@ def report(ctx, args):
 
 def quoted_header(file):
     """The lines of the file the master can act on before it syncs: its status, brief, head and units, and a digest of its content, so a file
-    rewritten under the same path is a message of its own."""
+    rewritten under the same path is a message of its own. A field is read from the header, above the first `## ` heading, so a body line that
+    opens with `head: ` is not quoted."""
     with open(file, 'rb') as f:
-        digest = hashlib.sha256(f.read()).hexdigest()[:12]
-    lines = [
-        f'{key}: {header_field(file, key)}'
-        for key in ('status', 'brief', 'head', 'units')
-        if header_field(file, key)
-    ]
+        data = f.read()
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    keys = ('status', 'brief', 'head', 'units')
+    found = {}
+    for line in data.decode('utf-8', errors='replace').split('\n'):
+        if line.startswith('## '):
+            break
+        key = next((k for k in keys if line.startswith(f'{k}:')), None)
+        if key and key not in found:
+            found[key] = line[len(key) + 1 :].lstrip(' \t\n\r\f\v').removesuffix('\r')
+    lines = [f'{key}: {found[key]}' for key in keys if found.get(key)]
     return '\n'.join([*lines, f'sha256: {digest}'])
 
 
 def send_to_master(ctx, store, word, file, master, status):
     """A backend whose roles keep copies of the store sends every file as a message to the master's thread, where it queues behind a turn: a
-    file only left in the sender's copy never reaches the master."""
+    file only left in the sender's copy never reaches the master. A verdict or advice is also printed as one last line (file_line), from which
+    the master takes it before the message arrives."""
     text = f'{ctx.skill} {word} {file}\n{quoted_header(file)}'
     reply = mux.get().prompt(master, text, stdout=DEVNULL, stderr=None)
     if reply.code:
         return reply.code
+    line = mux.get().file_line(store, file)
     if mux.get().skipped:
         print(
             f'not sent again: {file} is still pending for master {master}; it reads it when its turn ends'
@@ -74,6 +82,9 @@ def send_to_master(ctx, store, word, file, master, status):
         print(
             f'sent {word} {file} to master {master} (was {status}); it reads it when its turn ends'
         )
+    # Last, so a `| tail` keeps it: the master's verify --wait or discuss takes the file from here while this message waits behind its turn.
+    if line:
+        print(line)
     return 0
 
 
@@ -87,10 +98,18 @@ def notify(ctx, args):
         raise Die(f'file not found: {file}')
     word = 'ADVICE' if file.startswith(f'{store}/advice/') else 'REPORT'
     require_pair(ctx, store)
+    travelling = ctx.variant.before_notify(ctx, store, file)
     on_git = gitstore.is_git(store)
     role = gitstore.owner_role(os.path.relpath(file, store)) if on_git else ''
     if on_git and role:
-        publish_terminal(store, role, file, word.lower(), header_field(file, 'status'))
+        publish_terminal(
+            store,
+            role,
+            file,
+            word.lower(),
+            header_field(file, 'status'),
+            travelling,
+        )
     else:
         event(
             store,
@@ -100,6 +119,10 @@ def notify(ctx, args):
             header_field(file, 'status'),
         )
     master = field(store, 'master', 'name')
+    if mux.get().remote_roles:
+        moved = mux.get().follow_master(master)
+        if moved:
+            print(f'master {master} handed the run to {moved}; sending there')
     status = agent_status(master)
     if mux.get().remote_roles:
         return send_to_master(ctx, store, word, file, master, status)
@@ -128,7 +151,7 @@ def notify(ctx, args):
     return 0
 
 
-def publish_terminal(store, role, file, name, status):
+def publish_terminal(store, role, file, name, status, travelling=()):
     """The terminal publication of a role's report or advice under git (A7): its code first (A5), then the file, its event row and the drain
     receipts in one commit, and no store write after it. A refused publication leaves no receipt on the remote and no receipt that only waits in
     the tree for another command to publish. A push the remote refused keeps the commit with the row, so the retry writes no row again and the
@@ -141,7 +164,7 @@ def publish_terminal(store, role, file, name, status):
     receipts = []
     try:
         receipts = amp_routing.drain(store, role, file, extra, code)
-        gitstore.publish_role(store, role, [file, *extra, *receipts])
+        gitstore.publish_role(store, role, [file, *extra, *travelling, *receipts])
     except Exception:
         if os.path.relpath(log, store) in gitstore.dirty(store):
             if before is None:

@@ -84,6 +84,13 @@ def record_sent(store, file, kind, now=None):
     )
 
 
+def never_started(name):
+    """Whether the role's Amp thread was never created: its start registered the name, and the first prompt, which creates the thread, failed
+    (an Amp 500 such as callback_timed_out). Only a mux that queues messages starts a thread with its first prompt."""
+    m = mux.get()
+    return m.queues_messages and not m.role_thread(name)
+
+
 def require_fresh_session(store):
     sidekick = peek(load(store), 'sidekick')
     kind = text_at(sidekick, 'kind')
@@ -97,6 +104,14 @@ def require_fresh_session(store):
     ):
         settle_ready(store, 'sidekick')
         return
+    if sidekick.get('bootstrap_pending') is True and not rotation_required(store):
+        if never_started(text_at(sidekick, 'name')):
+            raise FreshSessionRequired(
+                f'the {kind} sidekick thread was never created (its start failed); run spawn {store} to start it again. The queue is preserved.'
+            )
+        if mux.get().queues_messages:
+            # The message waits behind the bootstrap turn and is read after READY.
+            return
     if rotation_required(store) or sidekick.get('bootstrap_pending') is True:
         raise FreshSessionRequired(
             f'the {kind} sidekick needs a fresh session or a successful bootstrap before another task; inspect READY and run pair.sh rotate '
@@ -180,7 +195,12 @@ def send_message(ctx, store, file, kind, now=None):
     require_fresh_session(store)
     status = agent_status(name)
     if status == 'working' and not took_a_brief(pair):
-        status = wait_out_ready_turn(name)
+        # A thread still in its bootstrap turn reads the queued message after its READY; one past READY is waited out.
+        bootstrapping = (
+            mux.get().queues_messages
+            and peek(load(store), 'sidekick').get('bootstrap_pending') is True
+        )
+        status = 'idle' if bootstrapping else wait_out_ready_turn(name)
     if status not in ('idle', 'done'):
         if status == 'absent':
             raise AgentNotLive(

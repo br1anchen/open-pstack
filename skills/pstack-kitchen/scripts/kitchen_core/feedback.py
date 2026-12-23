@@ -4,6 +4,8 @@ import glob
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import time
@@ -22,6 +24,7 @@ from pstack_core.panes import agent_session
 from pstack_core.replies import file_mtime
 from pstack_core.store import (
     event,
+    events,
     field,
     header_field,
     json_type,
@@ -35,8 +38,9 @@ from pstack_core.store import (
 
 from .ledger import counters, retro_line
 
-USAGE_FILE = 'usage: kitchen.sh feedback <store> <file>'
-USAGE_FEEDBACK = 'usage: kitchen.sh feedback <store> <file> | --inbox | --close <id> <commit|none> <note>'
+USAGE_FILE = 'usage: kitchen.sh feedback <store> <file> | <store> --none <why>'
+USAGE_FEEDBACK = 'usage: kitchen.sh feedback <store> <file> | <store> --none <why> | --inbox | --close <id> <commit|none> <note>'
+DEFAULT_ISSUE_REPO = 'br1anchen/open-pstack'
 USAGE_CLOSE = 'usage: kitchen.sh feedback --close <id> <commit|none> <note>'
 USAGE_MAINTAINER = 'usage: kitchen.sh maintainer on [--pane ID] | off | status'
 LOCK_TRIES = 100
@@ -342,7 +346,82 @@ def deliver_report(fb, path):
     return 0
 
 
+def issue_repo():
+    """The GitHub repository a filed report becomes an issue in: $PSTACK_KITCHEN_FEEDBACK_REPO, else open-pstack; '' when that is `none`."""
+    repo = os.environ.get('PSTACK_KITCHEN_FEEDBACK_REPO', DEFAULT_ISSUE_REPO).strip()
+    return '' if repo in ('', 'none') else repo
+
+
+def gap_titles(path):
+    return [
+        re.sub(r'^### (\d+\.\s*)?', '', line).strip()
+        for line in read_lines(path)
+        if line.startswith('### ')
+    ]
+
+
+def open_issue(path, run, repo):
+    """Opens the filed report as an issue with gh and records its URL in the report's header; says on stdout what happened. Returns the URL,
+    or '' when the issue could not be opened (the report stays in the inbox, and the line says how to open it by hand)."""
+    target = issue_repo()
+    if not target:
+        sys.stdout.write('issue: none (PSTACK_KITCHEN_FEEDBACK_REPO=none)\n')
+        return ''
+    titles = gap_titles(path)
+    more = f' (+{len(titles) - 1} more)' if len(titles) > 1 else ''
+    title = f'kitchen feedback: {run} ({repo}): {titles[0] if titles else "gaps"}{more}'
+    argv = [
+        'gh',
+        'issue',
+        'create',
+        '--repo',
+        target,
+        '--title',
+        title,
+        '--body-file',
+        path,
+    ]
+    try:
+        r = subprocess.run(
+            argv, capture_output=True, text=True, timeout=60
+        )  # bounded: timeout
+        url = r.stdout.strip().split('\n')[-1] if r.returncode == 0 else ''
+        why = (r.stderr or r.stdout).strip().split('\n')[-1] if not url else ''
+    except (OSError, subprocess.TimeoutExpired) as e:
+        url, why = '', str(e)
+    if not url:
+        sys.stdout.write(
+            f'issue: not opened in {target} ({why or "gh printed no URL"}); open it by hand: '
+            f'gh issue create --repo {target} --title {shlex.quote(title)} --body-file {path}\n'
+        )
+        return ''
+    body = read_text(path)
+    write_text(
+        path,
+        re.sub(r'(?m)^status: open$', f'status: open\nissue: {url}', body, count=1),
+    )
+    sys.stdout.write(f'issue: {url}\n')
+    return url
+
+
+def file_none(store, why):
+    """Records that the run had no gap in the kitchen worth filing, which is what close asks for in place of a report."""
+    event(store, 'master', 'feedback', '-', f'none: {why.replace(chr(10), " ")}')
+    sys.stdout.write(f'feedback: none filed ({why})\n')
+    return 0
+
+
+def feedback_given(store):
+    """Whether the run filed a report or recorded `feedback --none`."""
+    return any(line.split('\t')[3:4] == ['feedback'] for line in events(store))
+
+
 def file_report(ctx, args):
+    if len(args) == 3 and args[1] == '--none':
+        if not args[2].strip():
+            raise Die('usage: kitchen.sh feedback <store> --none <why>')
+        pair_file(args[0])
+        return file_none(args[0], args[2])
     if len(args) != 2:
         raise Die(USAGE_FILE)
     store, src = args
@@ -402,6 +481,10 @@ def file_report(ctx, args):
     path = f'{fb}/inbox/{name}.md'
     event(store, 'master', 'feedback', '-', name)
     sys.stdout.write(f'filed: {path}\n')
+    sys.stdout.flush()
+    url = open_issue(path, run, repo)
+    if url:
+        event(store, 'master', 'feedback-issue', '-', url)
     sys.stdout.flush()
     return deliver_report(fb, path)
 

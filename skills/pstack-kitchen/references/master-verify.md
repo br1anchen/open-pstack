@@ -20,7 +20,10 @@ The detail behind step 6 of [master.md](master.md).
      closed verdict is clean, or when the call names every unit of the closed
      verdict with `--covers` (the fix verified with the units it fixes; it
      prints `--covers <units>: verifying the fix with the units it fixes
-     now`); otherwise it exits as `--wait` would (2) and starts nothing. A
+     now`), or when the closed verdict is inconclusive or invalid and the call
+     names every one of its units again, or is a `--landing` after a landing
+     (it prints `<units>: verifying again now`); otherwise, a reject among
+     them, it exits as `--wait` would (2) and starts nothing. A
      `verify --wait` still running when another call closed
      its verification waits for that close (`KITCHEN_VERIFY_CLOSE_WAIT_S`, 120
      s; past it, exit 5 with `another call has held the close of <verdict>`;
@@ -102,11 +105,26 @@ The detail behind step 6 of [master.md](master.md).
      re-verify the rejected unit at its own head. A second rejection, an
      `inconclusive`, or an `invalid` verdict is yours: read the verdict and
      the unit before anything else.
-   - The verifier's deadline defaults to `max(45, ceil((3 x the slowest recent
-     passing behavioral gates + the last recorded `kitchen.py setup` run, when
-     the repo declares setup) x min(3, max(1, load1 / cores)) / 60))` minutes;
-     `verify` prints the parts (`deadline 97m: 3 x 20m gates + 10m setup, x1.38
-     for load 22 on 16 cores`) and `--timeout MIN` overrides it. When it passes
+   - The verifier's deadline defaults to `max(45 + 15 x (profiles - 1), ceil((3 x
+     the slowest recent passing behavioral gates + the last recorded
+     `kitchen.py setup` run, when the repo declares setup) x min(3, max(1, load1
+     / cores)) / 60))` minutes, where `profiles` is the number of behavioral
+     profiles the unit runs, so an unmeasured profile still adds 15 minutes to
+     the floor; `verify` prints the parts (`deadline 97m: 3 x 20m gates + 10m
+     setup, x1.38 for load 22 on 16 cores`; when the floor decides, `deadline
+     90m (floor 90m: 45m + 15m x 3 more profiles): 3 x 0m gates (none
+     measured), ...` for four profiles) and `--timeout MIN` overrides it. Under Amp threads the gates ran on the roles' orbs: each role pushes the timings it recorded to origin's `kitchen-state` branch when it finishes or notifies
+     (timings only, never the ledger), and `verify` pulls the branch first, whatever `--timeout` says, so the deadline and the packet's gate medians read measured times; a failed
+     pull prints a `state:` line and the deadline reads only this machine's rows. A verifier orb whose push loses three races loses its rows, since the orb ends with the verification. `verify` refuses (exit 5) before it records or
+     starts anything when `[resources].min_free_gib` is set and this machine's free disk is under it and the verifier runs here
+     (under Amp threads the verifier's own orb checks it, with the packet's first command); every packet records the free disk on its
+     `disk:` line, and a verifier that finds the disk under the floor writes an `inconclusive` verdict naming it. A verdict's evidence (screenshots, logs) is under `verdicts/<stem>-evidence/` with an `index.tsv` that lists every file seen and why one was
+     skipped (over 4 MiB, a dotfile, a symlink, over the 8 MiB total, a `.pid`/`.tmp`/`.lock`/`.tgz` file, or a credential-shaped line); it is kept
+     before the scratch goes, so a cited screenshot outlives the verification. It reaches the master with the verifier's reply (and a master
+     hand-over carries it); the master's later messages to a role list it but do not carry it. An Amp-threads verifier whose roster
+     `--orb-size` is under the size the touched profiles need (`min_orb_size`) starts at that size, and `verify` prints an `orb:` line
+     saying which profile asked and logs an `orb-size` event. An entry that names no `--orb-size` is never changed: `verify` prints a warning
+     (it starts at the project's default size) and logs no event; a pane `amp` CLI under Herdr or Rex is left alone. When it passes
      with no verdict, a live verifier is asked once to write an `inconclusive`
      one with what it proved, and given `KITCHEN_VERIFY_GRACE_S` (600 s) to do
      it; `verify` then returns exit 4 with the grace left, and

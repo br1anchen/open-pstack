@@ -13,7 +13,9 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    scratch worktree at the unit's head, the range, each unit's Goal and
    Acceptance, the run's standing orders, the changed files, the commands to
    run, and the feature map. Work only in the scratch worktree. Write nothing
-   else but the verdict; the packet's `Write rule:` line says so again. Never
+   else but the verdict and your evidence (below); the packet's `Write rule:` and
+   `Evidence rule:` lines say so again. The packet's `evidence:` line names the
+   directory kitchen.sh copies your evidence into. Never
    set `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE`: every child, including
    the repo's own fixtures, inherits them and writes into the main repo. When
    git does not see the scratch as a work tree, stop and write an inconclusive
@@ -54,8 +56,13 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    A standing order about the verifier, or about running the repo's commands and
    tests, binds you; one about the sidekick's scope, steps, commits or reports
    does not.
-2. Prepare the scratch the repo's way. When the packet's Prove block starts
-   with a `kitchen.py ... setup` line, run it before anything else: it is the
+2. Check the disk, then prepare the scratch the repo's way. The Prove block
+   opens with a `kitchen.py ... disk` line: run it first. When it exits 1 the
+   disk is under the repo's floor (`[resources].min_free_gib`): stop, write an
+   `inconclusive` verdict whose Findings name the disk and whose Evidence
+   quotes the `disk:` line it printed, and end. Gates run under the floor fail
+   for want of space, not for the code. When the Prove block then has
+   a `kitchen.py ... setup` line, run it before anything else: it is the
    repo's declared preparation, such as its dependency install, and a bare
    worktree has none. Without that line, install what the commands need
    yourself. You share the machine with the sidekick, and other kitchens may
@@ -83,7 +90,22 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    proved (and its evidence) and what you never reached; write it complete in
    one write (a temporary name in the same directory, then rename it into
    place), after stopping every process you started. Keep your evidence as you
-   go so that verdict is not written from memory.
+   go so that verdict is not written from memory: save screenshots, logs and
+   other files under `.verifier/` in your scratch worktree. When you notify
+   (and when the verification closes), kitchen.sh copies `.verifier/` and the
+   screenshots you saved under `.amp/in/artifacts/` during this verification
+   into the packet's `evidence:` directory, with an `index.tsv`, because the
+   scratch is removed and under Amp threads never reaches the master. Cite those
+   files in the verdict by their path in that directory: a file you kept as
+   `.verifier/x.png` is `<evidence dir>/verifier/x.png`, and a screenshot you
+   saved as `.amp/in/artifacts/y.png` is `<evidence dir>/artifacts/y.png`. The
+   evidence a verdict cites is copied once, at the first notify: a file you
+   change afterwards keeps its first copy (`index.tsv` says `kept (earlier copy;
+   source changed)`), so finish each file before the first notify. Files the
+   git store keeps on one machine (`.pid`, `.tmp`, `.lock`, `.tgz`) and files
+   with a credential-shaped line, binary or not, are not kept; `index.tsv` says
+   so, so keep a log you want cited under another name with the secret
+   redacted.
    A landing packet whose kitchen sets `[landing].plan` ends its Prove block
    with the repo's changed-path plan command: run it, then every step it
    selects, each in the scratch, and give each step's exit status in
