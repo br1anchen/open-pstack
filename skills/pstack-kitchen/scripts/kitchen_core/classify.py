@@ -261,8 +261,8 @@ def verify_probes(brief, root):
     """Classify lines for the brief's Verify block: each read-only line run once at the current tree, and a warning for each root-anchored negated rg glob in any line. Nothing here stops classify."""
     try:
         commands = kpy.kitchen_py.brief_verify_commands(Path(brief))
-    except kpy.KitchenError:
-        return []
+    except kpy.KitchenError as e:
+        return [f'warn: {e}; finish refuses this brief as it is']
     lines = []
     for command in commands:
         if '\n' not in command and is_probe(command):

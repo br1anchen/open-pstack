@@ -1625,9 +1625,19 @@ def output_summary(log: Path) -> dict:
     return found
 
 
+VERIFY_FENCES = ('bash', 'sh', 'shell')
+# What a Verify section may show beside its commands. Any other kind is refused: a ```zsh check left out in silence would pass unproved.
+EXAMPLE_FENCES = (
+    'text', 'txt', 'output', 'log', 'json', 'yaml', 'toml', 'xml', 'html', 'csv', 'diff', 'markdown', 'md',
+)  # fmt: skip
+
+
 def brief_verify_commands(brief: Path) -> list[str]:
-    """The commands of every fenced block in the brief's ## Verify section, in
-    order, as finish reruns them. A command ends where bash reads a complete
+    """The commands of every shell block (```bash, ```sh, ```shell or a bare
+    fence) in the brief's ## Verify section, in order, as finish reruns them. A
+    text, data or diff block beside one is an example, such as expected output,
+    and is not run; a section with a block of any other kind, or with no shell
+    block, is refused. A command ends where bash reads a complete
     one, so a continued line, a heredoc, or a loop is one command; blank and
     comment lines are skipped. A block of `none` has none, as has no Verify
     section; a section with text and no fenced block is refused."""
@@ -1639,20 +1649,55 @@ def brief_verify_commands(brief: Path) -> list[str]:
         return []
     end = next((i for i in headings if i >= start), len(lines))
     section = lines[start:end]
-    if not any(x.startswith('```') for x in section):
+    fences = playbooks_module()
+    opened = [fences.FENCE.match(x) for x in section]
+    if not any(opened):
         if '\n'.join(section).strip().strip('"`').lower() in ('', 'none'):
             return []
         raise KitchenError(f'{brief}: the Verify section has text outside a ``` block')
-    blocks, i = [], 0
+    blocks, other, i = [], '', 0
     while i < len(section):
-        if section[i].startswith('```'):
+        if fence := opened[i]:
             close = next(
-                (j for j in range(i + 1, len(section)) if section[j].startswith('```')),
+                (
+                    j
+                    for j in range(i + 1, len(section))
+                    if fences.fence_close(section[j], fence.group(1))
+                ),
                 len(section),
             )
-            blocks.append(section[i + 1 : close])
+            info = section[i][fence.end() :].split()
+            if close == len(section):
+                raise KitchenError(
+                    f'{brief}: a code block of the Verify section never closes, so the blocks after it cannot be told apart'
+                )
+            if not info or info[0].lower() in VERIFY_FENCES:
+                blocks.append(section[i + 1 : close])
+            elif info[0].lower() not in EXAMPLE_FENCES:
+                raise KitchenError(
+                    f'{brief}: the Verify section has a ```{info[0]} block; finish runs ```bash blocks'
+                )
+            elif any(
+                m
+                and m.group(1)[0] == fence.group(1)[0]
+                and len(m.group(1)) >= len(fence.group(1))
+                for m in opened[i + 1 : close]
+            ):
+                raise KitchenError(
+                    f'{brief}: the ```{info[0]} block of the Verify section does not close before the next block'
+                )
+            else:
+                other = other or info[0]
             i = close
+        elif fences.FENCE.match(section[i].lstrip()):
+            raise KitchenError(
+                f'{brief}: the Verify section has an indented code block; start its fence at the beginning of the line'
+            )
         i += 1
+    if not blocks:
+        raise KitchenError(
+            f'{brief}: the Verify section has only a ```{other} block; finish runs ```bash blocks'
+        )
     commands = []
     for block in blocks:
         if (

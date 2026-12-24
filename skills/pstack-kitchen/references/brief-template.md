@@ -47,7 +47,8 @@ did not make.}}
 {{extra commands beyond the profiles' fast gates, which kitchen.sh step runs at
 every step anyway: the targeted tests for what this unit changes, or "none".
 kitchen.sh finish reruns each one exactly as written, on its own from the repo
-root at the report's head:, and refuses done unless every one exits 0. Verify
+root at the report's head:, and refuses done unless every one exits 0. It runs
+bash, sh and shell blocks; a text, json or diff block is an example. Verify
 commands run from the repo root with relative paths. Mark a command that
 needs the store or the main checkout (a kitchen.sh command, an absolute path)
 with `# master-only`, on its last line or, for a heredoc, its first: finish

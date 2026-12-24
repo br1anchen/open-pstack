@@ -6188,6 +6188,13 @@ esac
                 out = self.classify_verify([f'rg -n x -g {glob} src'], '011')
                 self.assertNotIn('Verify glob', out)
 
+    def test_classify_warns_of_a_verify_section_finish_would_refuse(self):
+        out = self.classify_verify(['true\n```\n\n```zsh\nfalse'])
+        self.assertRegex(
+            out,
+            r'warn: .*the Verify section has a ```zsh block; .*; finish refuses this brief as it is',
+        )
+
     def test_classify_probe_runs_no_verify_line_that_writes_or_chains(self):
         self.write('a.txt', 'x\n')
         (self.repo / 'x').mkdir()
@@ -8122,6 +8129,50 @@ esac
         out = self.run_sh('finish', str(self.store), report, code=2)
         self.assertIn('verify: FAIL (2 commands from the brief)', out)
         self.assertEqual(self.reported(), [])
+
+    def test_finish_runs_no_block_of_the_verify_section_that_is_not_shell(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.verify_block(
+            b,
+            "grep -q 'X = 2' src/util.py\n```\n\n```text\ntouch ran-the-example\n```\n\n"
+            "````sh\ncat >ran.md <<'EOF'\n```json\n{}\n```\nEOF\nrm ran.md\n````\n\n```json\nfalse",
+        )
+        commands = kitchen.brief_verify_commands(b)
+        self.assertEqual(
+            commands,
+            [
+                "grep -q 'X = 2' src/util.py",
+                "cat >ran.md <<'EOF'\n```json\n{}\n```\nEOF",
+                'rm ran.md',
+            ],
+        )
+        b.write_text(
+            b.read_text().replace('```bash', '```python', 1).replace('````sh', '````py')
+        )
+        with self.assertRaisesRegex(
+            kitchen.KitchenError, 'has a ```python block; finish runs ```bash'
+        ):
+            kitchen.brief_verify_commands(b)
+        section = '# Brief\n\n## Verify\n\n'
+        b.write_text(f'{section}```text\n3 passed\n```\n')
+        with self.assertRaisesRegex(
+            kitchen.KitchenError, 'has only a ```text block; finish runs ```bash'
+        ):
+            kitchen.brief_verify_commands(b)
+        # Each of these would leave the check after it out of the run.
+        for block, why in (
+            ('```text\n3 passed\n\n```\nfalse\n```\n', 'never closes'),
+            ('- and:\n  ```bash\n  false\n  ```\n', 'has an indented code block'),
+            ('```text\n3 passed\n\n```bash\nfalse\n```\n', 'does not close before'),
+            (
+                '````text\n3 passed\n```\n\n```bash\nfalse\n```\n',
+                'never closes',
+            ),
+        ):
+            with self.subTest(block):
+                b.write_text(f'{section}```bash\ntrue\n```\n\n{block}')
+                with self.assertRaisesRegex(kitchen.KitchenError, why):
+                    kitchen.brief_verify_commands(b)
 
     def core_finish(self, report):
         """finish as the Python core runs it for the kitchen, past kitchen.sh's own Verify run."""
