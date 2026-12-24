@@ -21,7 +21,8 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    git does not see the scratch as a work tree, stop and write an inconclusive
    verdict saying so. The packet's `Brief commands` are
    the unit's Verify commands, each in a block of its own: run each in a fresh
-   shell from the scratch root. `Brief commands: none (brief-verify: ...)` means
+   shell from the scratch root, exactly as shown: with a `[run].wrap` each
+   block already enters it, as `finish` did for the sidekick. `Brief commands: none (brief-verify: ...)` means
    the brief's Verify block could not be read; say so in the verdict. The blocks
    under `not for the verifier:` hold master-only commands and commands that
    name the main checkout or the store (by absolute path, `~/` or `$HOME/`),

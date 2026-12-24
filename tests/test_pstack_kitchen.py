@@ -12278,6 +12278,32 @@ esac
         self.assertIn('Command 1:\n\n```bash\ncd tests\n```', packet)
         self.assertIn('Command 2:\n\n```bash\npython3 -c "print(2)"\n```', packet)
 
+    def test_a_verifier_runs_each_brief_command_in_the_wrap_finish_ran_it_in(self):
+        """`finish` entered [run].wrap and the verifier did not, so a command whose tool only the wrap has passed there and exited 127 here."""
+        toml = self.repo / '.agents/kitchen.toml'
+        wrap = 'env ONLY_IN_WRAP=1'
+        text = toml.read_text()
+        self.assertNotIn('[run]', text)
+        toml.write_text(f'{text}\n[run]\nwrap = "{wrap}"\n')
+        self.commit('wrap the gates')
+        command = 'test "$ONLY_IN_WRAP" = 1 &&\n  echo "it\'s in"'
+        _, packet = self.packet_with_verify(f'```bash\n{command}\n```')
+        self.assertIn(
+            '[run].wrap, the shell `finish` ran it in; run it as shown', packet
+        )
+        found = re.search(r'(?s)Command 1:\n\n```bash\n(.*?)\n```', packet)
+        assert found is not None
+        shown = found.group(1)
+        self.assertTrue(shown.startswith(f'{wrap} bash -c '), shown)
+        ran = subprocess.run(
+            ['bash', '-c', shown],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual((ran.returncode, ran.stdout), (0, "it's in\n"))
+
     def test_a_command_naming_the_checkout_or_the_store_in_any_spelling_is_not_for_the_verifier(
         self,
     ):

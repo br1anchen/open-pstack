@@ -5120,6 +5120,12 @@ def brief_verify_list(inv: Invocation, brief: Path) -> list[str]:
     return brief_verify_commands(brief)
 
 
+def in_run_wrap(inv: Invocation, command: str) -> str:
+    """The command as run_brief_verify runs it, for a shell outside [run].wrap: in a bash of its own inside the wrap, or as it is with no wrap."""
+    wrap = open_kitchen(inv)[1].wrap
+    return f'{wrap} bash -c {shlex.quote(command)}' if wrap else command
+
+
 def playbook_target_tokens(inv: Invocation) -> int:
     """The token target `[playbooks].target_tokens` sets for the sections dispatch delivers."""
     return open_kitchen(inv)[1].playbook_target_tokens

@@ -44,13 +44,13 @@ def names_path(text, path):
 
 
 def brief_commands(store, root, brief, unit):
-    """The brief's Verify commands for a verifier's packet, each in a block of its own, run from the scratch root. A command that ends in
+    """The brief's Verify commands for a verifier's packet, each in a block of its own, run from the scratch root in the shell `finish` ran them in
+    ([run].wrap). A command that ends in
     `# master-only` (on its first or last line) writes the store, and one that names the main checkout or the store cannot run in the scratch; both are
     listed apart, in full, each with its reason. A Verify block the kitchen refuses is said so in the packet and warned of, not skipped."""
+    inv = kpy.invocation(store, root)
     try:
-        commands = kpy.kitchen_py.brief_verify_list(
-            kpy.invocation(store, root), Path(brief)
-        )
+        commands = kpy.kitchen_py.brief_verify_list(inv, Path(brief))
     except kpy.KitchenError as e:
         first = f'kitchen: {e}'.split('\n')[0]
         sys.stdout.flush()
@@ -58,10 +58,14 @@ def brief_commands(store, root, brief, unit):
         return f'Brief commands: none (brief-verify: {first})\n\n'
     runnable, apart = partition(commands, store, root)
     text = ''
-    for n, command in enumerate(runnable, 1):
+    for n, plain in enumerate(runnable, 1):
+        command = kpy.kitchen_py.in_run_wrap(inv, plain)
         fence = fence_for(command)
         if n == 1:
-            text += 'Brief commands:\n\nRun each command in a fresh shell from the scratch root.\n\n'
+            text += 'Brief commands:\n\nRun each command in a fresh shell from the scratch root.'
+            if command != plain:
+                text += " Each is wrapped in the repo's [run].wrap, the shell `finish` ran it in; run it as shown."
+            text += '\n\n'
         text += f'Command {n}:\n\n{fence}bash\n{command}\n{fence}\n\n'
     return text + apart_text(apart)
 
