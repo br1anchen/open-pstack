@@ -156,6 +156,7 @@ consult, advice. These differ or are new:
 
   log <store> <phase> <decision> <why> <evidence> <result>
                                             append one row to decisions.tsv and a log event for the master
+  log <store> "[<phase>: ]<text>"           the same with one text: the phase is note unless the text names one
 
   spawn <store> [--kind KIND] [--fallback KIND [--fallback-arg ARG]...] [--tab | --split] [--permission MODE|none] [-- args...]
                                             start the sidekick; kind, args, and fallback default to the

@@ -2399,6 +2399,7 @@ HELP = {
   status <store>                            table of briefs, reports, reviews, and live agent states
   log <store> <phase> <decision> <why> <evidence> <result>
                                             append a decisions.tsv row (show-me-your-work format)
+  log <store> "[<phase>: ]<text>"           the same with one text: the phase is note unless the text names one
   sync <bundle-path-or-url>                 Amp threads (PSTACK_MUX=amp): merge the store, commits and scratch worktrees a
                                             prompt's bundle carries into this orb; run first on every prompt that names it
   relay-done <store> <id>                   Amp threads: the master has sent the steer relay <id> (status lists the ones it still owes);
@@ -2472,6 +2473,7 @@ exit codes: 0 ok, 1 usage or precondition, 2 multiplexer error, 3 sidekick block
   status <store>                            table of briefs, reports, reviews, and live agent states
   log <store> <phase> <decision> <why> <evidence> <result>
                                             append a decisions.tsv row (show-me-your-work format)
+  log <store> "[<phase>: ]<text>"           the same with one text: the phase is note unless the text names one
   sync <bundle-path-or-url>                 Amp threads (PSTACK_MUX=amp): merge the store, commits and scratch worktrees a
                                             prompt's bundle carries into this orb; run first on every prompt that names it
   relay-done <store> <id>                   Amp threads: the master has sent the steer relay <id> (status lists the ones it still owes);
@@ -2553,6 +2555,7 @@ exit codes: 0 ok, 1 usage or precondition, 2 multiplexer error, 3 sidekick block
   status <store>                            table of units, reports, advice, reviews, agent states, open scratch
   log <store> <phase> <decision> <why> <evidence> <result>
                                             append a decisions.tsv row (show-me-your-work format)
+  log <store> "[<phase>: ]<text>"           the same with one text: the phase is note unless the text names one
   sync <bundle-path-or-url>                 Amp threads (PSTACK_MUX=amp): merge the store, commits and scratch worktrees a
                                             prompt's bundle carries into this orb; run first on every prompt that names it
   relay-done <store> <id>                   Amp threads: the master has sent the steer relay <id> (status lists the ones it still owes);
@@ -2577,6 +2580,7 @@ consult, advice. These differ or are new:
 
   log <store> <phase> <decision> <why> <evidence> <result>
                                             append one row to decisions.tsv and a log event for the master
+  log <store> "[<phase>: ]<text>"           the same with one text: the phase is note unless the text names one
 
   spawn <store> [--kind KIND] [--fallback KIND [--fallback-arg ARG]...] [--tab | --split] [--permission MODE|none] [-- args...]
                                             start the sidekick; kind, args, and fallback default to the

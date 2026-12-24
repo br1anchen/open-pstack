@@ -209,10 +209,19 @@ def run(ctx, args):
     return 1 if out.failed else code
 
 
+def free_text_row(text):
+    """(phase, decision) of a one-text log entry: a leading `word:` names the phase (`review: accept 001`), else it is a note."""
+    named = re.fullmatch(r'([A-Za-z][\w-]*):\s+(\S.*)', text, re.S)
+    return named.groups() if named else ('note', text)
+
+
 def log(ctx, args):
+    # One word is a call that lost its other arguments, not a sentence to record.
+    if len(args) == 2 and len(args[1].split()) > 1:
+        args = [args[0], *free_text_row(args[1].strip()), '', '', '']
     if len(args) != 6:
         raise Die(
-            f'usage: {ctx.prog} log <store> <phase> <decision> <why> <evidence> <result>'
+            f'usage: {ctx.prog} log <store> <phase> <decision> <why> <evidence> <result> | log <store> "[<phase>: ]<text>"'
         )
     store, phase, decision, *rest = args
     helper = f'{ctx.skill_root}/../show-me-your-work/scripts/log.sh'

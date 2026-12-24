@@ -5384,8 +5384,27 @@ esac
         out = self.run_sh('log', str(self.store), 'review', code=1)
         self.assertEqual(
             out,
-            'kitchen.sh: usage: kitchen.sh log <store> <phase> <decision> <why> <evidence> <result>\n',
+            'kitchen.sh: usage: kitchen.sh log <store> <phase> <decision> <why> <evidence> <result> | log <store> "[<phase>: ]<text>"\n',
         )
+
+    def test_kitchen_log_takes_one_text_and_reads_a_leading_phase(self):
+        for text, row in {
+            'kept the old limit: it is by design': [
+                'note',
+                'kept the old limit: it is by design',
+            ],
+            'review: accept 001': ['review', 'accept 001'],
+        }.items():
+            self.run_sh('log', str(self.store), text)
+            last = (self.store / 'decisions.tsv').read_text().splitlines()[-1]
+            self.assertEqual(last.split('\t')[1:], [*row, '', '', ''])
+            self.assertEqual(
+                (self.store / 'events.tsv')
+                .read_text()
+                .splitlines()[-1]
+                .split('\t')[2:],
+                ['master', 'log', '-', ': '.join(row)],
+            )
 
     def test_kitchen_new_plan_new_brief_and_new_steer_fill_the_kitchen_templates(self):
         plan = self.run_sh('new-plan', str(self.store), 'shape').strip()

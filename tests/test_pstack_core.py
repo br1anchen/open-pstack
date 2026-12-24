@@ -350,7 +350,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (1, ''))
         self.assertEqual(
             r.stderr,
-            'pair.sh: usage: pair.sh log <store> <phase> <decision> <why> <evidence> <result>\n',
+            'pair.sh: usage: pair.sh log <store> <phase> <decision> <why> <evidence> <result> | log <store> "[<phase>: ]<text>"\n',
         )
 
     def test_die_with_a_code_exits_with_it_and_prints_only_the_message(self):
@@ -9640,7 +9640,7 @@ class CoreTests(unittest.TestCase):
                 (r.returncode, r.stderr),
                 (
                     1,
-                    'pair.sh: usage: pair.sh log <store> <phase> <decision> <why> <evidence> <result>\n',
+                    'pair.sh: usage: pair.sh log <store> <phase> <decision> <why> <evidence> <result> | log <store> "[<phase>: ]<text>"\n',
                 ),
                 skill,
             )
