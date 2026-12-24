@@ -22892,7 +22892,8 @@ class BundleRebasedCheckoutTests(BundleRepoCase):
         old = self.commit('work')
         self.git('checkout', '-q', '-B', 'main', self.base)
         self.commit('new-base')
-        new = self.commit('work')  # the same change on the new base: another commit
+        self.git('cherry-pick', old)  # as a rebase does, keeping the author date
+        new = self.git('rev-parse', 'HEAD')
         self.git('branch', '-D', 'old')
         return old, new
 
