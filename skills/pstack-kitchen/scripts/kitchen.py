@@ -29,6 +29,7 @@ import tempfile
 import time
 import tomllib
 import zlib
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1246,6 +1247,13 @@ def setup_text(r: dict) -> str:
 TIMINGS = 'timings.tsv'
 
 
+def append_timing(root: Path, row: list[str]) -> None:
+    """Under the file's lock: state_sync replaces the file, and a row written while it merges would go with the old one."""
+    path = state_dir(root) / TIMINGS
+    with ledger_lock(path), open(path, 'a') as f:
+        f.write('\t'.join(row) + '\n')
+
+
 def record_timing(root: Path, profile: str, stage: str, role: str, g: dict) -> None:
     """One row per whole gate run, so verify can size its timeout: epoch, profile, stage, role, pass or
     fail, command seconds, gate-slot wait, heavy-slot wait, wall seconds. Readers index by position and
@@ -1263,8 +1271,7 @@ def record_timing(root: Path, profile: str, stage: str, role: str, g: dict) -> N
         str(round(g.get('wall', secs), 1)),
     ]
     try:
-        with open(state_dir(root) / TIMINGS, 'a') as f:
-            f.write('\t'.join(row) + '\n')
+        append_timing(root, row)
     except OSError:
         pass
 
@@ -1307,8 +1314,7 @@ def record_setup_timing(root: Path, passed: bool, seconds: float) -> None:
         str(seconds),
     ]
     try:
-        with open(state_dir(root) / TIMINGS, 'a') as f:
-            f.write('\t'.join(row) + '\n')
+        append_timing(root, row)
     except OSError:
         pass
 
@@ -3189,6 +3195,9 @@ def ledger_rows(ledger: Path) -> list[dict[str, str]]:
 
 
 def write_ledger(ledger: Path, rows: list[dict[str, str]]) -> None:
+    if not ledger.exists() or not ledger.stat().st_size:
+        # A ledger started anew has dropped nothing the state branch holds, so the last sync is no base for it.
+        ledger.with_name('ledger.tsv.synced').unlink(missing_ok=True)
     tmp = ledger.with_name(ledger.name + '.tmp')
     tmp.write_text(
         '\t'.join(LEDGER_HEAD)
@@ -4877,24 +4886,47 @@ def state_branch() -> str:
     return '' if name in ('', 'none') else name
 
 
-def merge_state(name: str, remote: str, local: str) -> str:
-    """One state file from the branch's copy and this machine's. The ledger keeps this machine's rows for every run it holds (a rerun of retro
-    replaces a run's rows) and the branch's rows for the other runs; timings are the union of the rows, oldest first."""
+def merge_ledger(base: str, remote: str, local: str) -> str:
+    """The ledger rows of both copies, less the rows either side dropped since `base`, the branch's copy at this machine's last sync. The base tells a
+    row a rerun of retro replaced from one this machine has not seen yet, whichever machine wrote it. Rows are counted, since a run may hold two alike;
+    with no base every row of both is kept. The branch's order comes first, so machines that agree hold the same text."""
     if not remote.strip():
         return local
     if not local.strip():
         return remote
-    if name == 'ledger.tsv':
-        mine = [ln for ln in local.splitlines()[1:] if ln]
-        runs = {(ln.split('\t') + [''])[1] for ln in mine}
-        theirs = [
-            ln
-            for ln in remote.splitlines()[1:]
-            if ln and (ln.split('\t') + [''])[1] not in runs
+
+    def rows(text: str) -> list[str]:
+        width = len(LEDGER_HEAD)
+        return [
+            '\t'.join((ln.split('\t') + [''] * width)[:width])
+            for ln in text.splitlines()[1:]
+            if ln
         ]
-        return (
-            '\t'.join(LEDGER_HEAD) + '\n' + ''.join(f'{ln}\n' for ln in theirs + mine)
-        )
+
+    was, theirs, mine = (Counter(rows(t)) for t in (base, remote, local))
+    left = {}
+    for row in theirs | mine:
+        b, r, m = was[row], theirs[row], mine[row]
+        if r >= b and m >= b:
+            left[row] = max(r, m)
+        elif r <= b and m <= b:
+            left[row] = min(r, m)
+        else:
+            left[row] = r + m - b
+    out = ['\t'.join(LEDGER_HEAD)]
+    for row in rows(remote) + rows(local):
+        if left[row] > 0:
+            left[row] -= 1
+            out.append(row)
+    return ''.join(f'{ln}\n' for ln in out)
+
+
+def merge_timings(remote: str, local: str) -> str:
+    """The union of the rows of both copies, oldest first."""
+    if not remote.strip():
+        return local
+    if not local.strip():
+        return remote
     seen: set[str] = set()
     rows = []
     for ln in remote.splitlines() + local.splitlines():
@@ -4903,6 +4935,18 @@ def merge_state(name: str, remote: str, local: str) -> str:
             rows.append(ln)
     rows.sort(key=lambda ln: int(f) if (f := ln.split('\t')[0]).isdigit() else 0)
     return ''.join(f'{ln}\n' for ln in rows)
+
+
+def ledger_base(root: Path, synced: Path, tip: str) -> str:
+    """The ledger at the commit in `synced`, '' when there is none or the branch at `tip` does not descend from it."""
+    at = synced.read_text().strip() if synced.exists() else ''
+    held = ['git', '-C', str(root), 'merge-base', '--is-ancestor', at, tip]
+    if (
+        not (at and tip)
+        or subprocess.run(held, capture_output=True, check=False).returncode
+    ):
+        return ''
+    return git(root, 'show', f'{at}:ledger.tsv', check=False)
 
 
 def state_sync(
@@ -4924,9 +4968,12 @@ def state_sync(
     ).returncode:
         return {'synced': False, 'why': STATE_NO_ORIGIN}
     ref = f'refs/pstack/state/{branch}'
+    # The branch commit this machine last synced. It is a base only for a branch that still holds it: one made anew has dropped nothing.
+    synced = d / 'ledger.tsv.synced'
+    refused, why = None, ''
     for _ in range(STATE_TRIES):
         listed = subprocess.run(
-            ['git', '-C', str(root), 'ls-remote', '--heads', 'origin', branch],
+            ['git', '-C', str(root), 'ls-remote', 'origin', f'refs/heads/{branch}'],
             capture_output=True,
             text=True,
             check=False,
@@ -4938,6 +4985,9 @@ def state_sync(
                 'why': f'origin unreachable: {listed.stderr.strip()}',
             }
         tip = listed.stdout.split('\t')[0] if listed.stdout.strip() else ''
+        if tip == refused:
+            # The branch did not move, so no other machine won: the push itself is refused, and would be again.
+            return {'synced': False, 'why': f'push to {branch} refused: {why}'}
         if tip:
             git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/{branch}:{ref}')
         merged, changed = {}, False
@@ -4946,11 +4996,16 @@ def state_sync(
             path = d / name
             with ledger_lock(path):
                 local = path.read_text() if path.exists() else ''
-                merged[name] = merge_state(name, remote, local)
+                if name == 'ledger.tsv':
+                    merged[name] = merge_ledger(
+                        ledger_base(root, synced, tip), remote, local
+                    )
+                else:
+                    merged[name] = merge_timings(remote, local)
                 if merged[name] != local:
-                    tmp = path.with_name(path.name + '.tmp')
-                    tmp.write_text(merged[name])
-                    tmp.replace(path)
+                    replace_text(path, merged[name])
+                if name == 'ledger.tsv' and tip:
+                    replace_text(synced, f'{tip}\n')
             changed = changed or merged[name] != remote
         rows = {
             n: max(len(t.splitlines()) - (n == 'ledger.tsv'), 0)
@@ -5013,11 +5068,21 @@ def state_sync(
             timeout=120,
         )
         if pushed.returncode == 0:
+            if 'ledger.tsv' in merged:
+                with ledger_lock(d / 'ledger.tsv'):
+                    replace_text(synced, f'{commit}\n')
             return {'synced': True, 'branch': branch, 'pushed': commit, 'rows': rows}
+        refused, why = tip, pushed.stderr.strip()
     return {
         'synced': False,
-        'why': f'push to {branch} lost {STATE_TRIES} races: {pushed.stderr.strip()}',
+        'why': f'push to {branch} lost {STATE_TRIES} races: {why}',
     }
+
+
+def replace_text(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 def state_sync_text(r: dict) -> str:

@@ -827,8 +827,9 @@ maintainer), all written by `kitchen.sh feedback` and `maintainer`.
 The repo's ledger and timings stay on the machine unless `PSTACK_KITCHEN_STATE_BRANCH` names a branch
 (such as `kitchen-state`): they then travel between machines on that branch of the work repository's
 origin. It is opt-in, and `none` is the same as unset. With a branch named, `kitchen.py state-sync [--no-push]` merges the branch's copies into this machine's and pushes the
-merge: the ledger keeps this machine's rows for each run it holds and the branch's rows for every
-other run, and timings are the union of the rows by time. `init` pulls, `retro` pulls before it
+merge: the ledger takes what each side added, changed or dropped since this machine's last sync (its commit is in
+`ledger.tsv.synced` beside the ledger; a branch made anew without that commit drops nothing), and timings are the union of the rows by time. A push the remote refuses while the branch has not moved is
+reported at once, not retried. `init` pulls, `retro` pulls before it
 counts and pushes after, and `close` pushes, so a run on a fresh orb starts from every run before it.
 Under Amp threads a role's `notify` syncs only `timings.tsv` with origin's state branch (`kitchen.py`'s `state_sync` with `files`): the branch's other files are carried through unchanged.
 A repo with no origin syncs nothing and says nothing. The branch holds run names, units, areas and

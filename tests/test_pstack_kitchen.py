@@ -898,29 +898,109 @@ class ClassifyTests(KitchenTests):
             self.run_kitchen('state-sync'),
             r'^state: origin kitchen-state merged \(ledger.tsv 1 rows, timings.tsv 1 rows\); pushed [0-9a-f]{9}\n$',
         )
-        # Another machine with a stale copy of run one and a run of its own: its rows win for its runs, the other runs come from origin.
-        b = machine(
-            'b',
-            '1\tone\tstale\tverify\tx\n2\ttwo\tgate-fail\tweb\ty\n',
-            '10\tweb\tfast\n',
+        # Another machine with a run of its own, which a dismissal made outside any run (`-`) shares its file with.
+        one, two = (
+            '1\tone\treject\tverify\tx\t\t\t\t\n',
+            '2\ttwo\tgate-fail\tweb\ty\t\t\t\t\n',
         )
+        b = machine('b', two, '10\tweb\tfast\n')
         self.run_kitchen('state-sync')
-        self.assertEqual(
-            (b / 'ledger.tsv').read_text(),
-            head + '1\tone\tstale\tverify\tx\n2\ttwo\tgate-fail\tweb\ty\n',
-        )
+        self.assertEqual((b / 'ledger.tsv').read_text(), head + one + two)
         self.assertEqual(
             (b / 'timings.tsv').read_text(), '10\tweb\tfast\n30\tweb\tbehavioral\n'
         )
         self.env['XDG_STATE_HOME'] = str(t / 'state-a')
         self.assertIn(' rows)\n', self.run_kitchen('state-sync', '--no-push'))
-        self.assertEqual(
-            (a / 'ledger.tsv').read_text(),
-            head + '2\ttwo\tgate-fail\tweb\ty\n1\tone\treject\tverify\tx\n',
-        )
-        # The run's own machine republishes its rows for that run; once origin agrees there is nothing to push.
-        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        self.assertEqual((a / 'ledger.tsv').read_text(), head + one + two)
         self.assertNotIn('pushed', self.run_kitchen('state-sync'))
+        # Machine a reruns retro (its run's row changes) and dismisses a candidate; b, which holds the old row, dismisses another.
+        newer = one.replace('\tx\t', '\tnewer\t')
+        gone = [
+            '3\t-\tdismissed\tone\ta\t\t\t\t\n',
+            '4\t-\tdismissed\ttwo\tb\t\t\t\t\n',
+        ]
+        (a / 'ledger.tsv').write_text(head + two + newer + gone[0])
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        self.env['XDG_STATE_HOME'] = str(t / 'state-b')
+        (b / 'ledger.tsv').write_text(head + one + two + gone[1])
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        self.assertEqual(
+            sorted((b / 'ledger.tsv').read_text().splitlines(True)[1:]),
+            sorted([newer, two, *gone]),
+        )
+        self.assertNotIn('pushed', self.run_kitchen('state-sync'))
+        self.env['XDG_STATE_HOME'] = str(t / 'state-a')
+        self.assertNotIn('pushed', self.run_kitchen('state-sync'))
+        self.assertEqual((a / 'ledger.tsv').read_text(), (b / 'ledger.tsv').read_text())
+
+        # The branch is deleted and another machine starts it anew: nothing here was dropped by anyone.
+        held = (a / 'ledger.tsv').read_text()
+        self.git('push', '-q', 'origin', '--delete', 'kitchen-state')
+        machine('c', '9\tnine\treject\tverify\tz\n', '')
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        self.env['XDG_STATE_HOME'] = str(t / 'state-a')
+        self.run_kitchen('state-sync', '--no-push')
+        rows = (a / 'ledger.tsv').read_text().splitlines()
+        self.assertEqual(len(rows), len(held.splitlines()) + 1)
+        self.assertLessEqual(set(held.splitlines()), set(rows))
+        # A ledger lost here and started anew by a catch gets the branch's rows back.
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        (a / 'ledger.tsv').unlink()
+        kitchen.ledger_catch(
+            t, a / 'ledger.tsv', 'ten', '10', 'review', 'a catch', None
+        )
+        self.run_kitchen('state-sync')
+        after = (a / 'ledger.tsv').read_text().splitlines()
+        self.assertEqual(len(after), len(rows) + 1)
+        self.assertLessEqual(set(rows), set(after))
+
+    def test_merge_ledger_tells_a_dropped_row_from_one_not_seen_yet(self):
+        head = '\t'.join(kitchen.LEDGER_HEAD) + '\n'
+
+        def text(rows):
+            return head + ''.join(f'{r}' + '\t' * 8 + '\n' for r in rows)
+
+        table = [
+            ('no base keeps both', '', 'ab', 'bc', 'abc'),
+            ('dropped here', 'ab', 'ab', 'b', 'b'),
+            ('dropped there', 'ab', 'b', 'ab', 'b'),
+            ('replaced here, untouched there', 'a', 'a', 'c', 'c'),
+            ('a run may hold two alike', 'aa', 'aa', 'aa', 'aa'),
+            ('one of two alike dropped here', 'aa', 'aa', 'a', 'a'),
+            ('one of two alike dropped by both', 'aa', 'a', 'a', 'a'),
+            ('added by both', '', 'a', 'a', 'a'),
+        ]
+        for what, base, remote, local, want in table:
+            with self.subTest(what):
+                self.assertEqual(
+                    kitchen.merge_ledger(text(base), text(remote), text(local)),
+                    text(want),
+                )
+
+    def test_state_sync_reads_only_the_branch_it_names_and_reports_a_refused_push_at_once(
+        self,
+    ):
+        t = Path(self.tmp.name)
+        origin = t / 'origin.git'
+        subprocess.run(
+            ['git', 'init', '-q', '--bare', str(origin)], check=True, timeout=60
+        )
+        self.git('remote', 'add', 'origin', str(origin))
+        self.git('push', '-q', 'origin', 'HEAD:refs/heads/alice/kitchen-state')
+        self.env['PSTACK_KITCHEN_STATE_BRANCH'] = 'kitchen-state'
+        self.env['XDG_STATE_HOME'] = str(t / 'state-a')
+        d = Path(self.run_kitchen('statedir').strip())
+        (d / 'timings.tsv').write_text('1\tapp\tfast\n')
+        self.assertIn('pushed', self.run_kitchen('state-sync'))
+        hook = origin / 'hooks/pre-receive'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f'#!/bin/sh\necho x >>{t}/tries\necho read-only >&2\nexit 1\n')
+        hook.chmod(0o755)
+        (d / 'timings.tsv').write_text('1\tapp\tfast\n2\tapp\tfast\n')
+        out = self.run_kitchen('state-sync')
+        self.assertIn('not synced (push to kitchen-state refused: ', out)
+        self.assertIn('read-only', out)
+        self.assertEqual((t / 'tries').read_text(), 'x\n')
 
     def test_state_sync_publishes_nothing_until_a_branch_is_named(self):
         origin = Path(self.tmp.name) / 'origin.git'
