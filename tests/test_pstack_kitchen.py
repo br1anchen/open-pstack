@@ -23877,6 +23877,49 @@ class AmpKitchenTests(KitchenScriptTests):
         registry = json.loads((role_home / 'pstack/amp/registry.json').read_text())
         self.assertEqual(registry['agents']['demo-master']['thread'], master2)
 
+    def test_a_thread_that_is_master_again_loses_the_mark_of_its_earlier_hand_over(
+        self,
+    ):
+        title = self.fake / f'amp-title-{AMP_MASTER}'
+        title.write_text(f'Run anchor [pstack: handed to {amp_thread(9)}]\n')
+        self.run_sh('init', 'demo')
+        self.assertEqual(title.read_text(), 'Run anchor\n')
+        verdict = self.store / 'verdicts/001-util-v1.md'
+        verdict.parent.mkdir(exist_ok=True)
+        verdict.write_text('# Verdict\n\nstatus: clean\nunits: 001-util\n')
+        out = self.as_thread(amp_thread(1), 'notify', str(self.store), str(verdict))
+        self.assertNotIn('handed the run to', out)
+        # A new run started there stores the plain title, which every later master takes.
+        title.write_text(f'[pstack: handed to {amp_thread(9)}]\n')
+        self.run_sh('init', 'other')
+        self.assertEqual(title.read_text(), 'other-master\n')
+        other = json.loads((self.store.parent / 'other/pair.json').read_text())
+        self.assertEqual(other['anchor']['title'], 'other-master')
+
+    def test_init_warns_when_it_cannot_read_whether_its_thread_was_handed_over(self):
+        err = io.StringIO()
+        with (
+            mock.patch.object(amp_mux, 'export', return_value={}),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(amp_mux.clear_handed(AMP_MASTER, 'demo-master'), '')
+        self.assertIn(f'warn: amp cannot export {AMP_MASTER}', err.getvalue())
+
+    def test_rotate_master_keeps_the_stored_title_when_amp_cannot_export_its_thread(
+        self,
+    ):
+        with (
+            mock.patch.object(amp_mux, 'thread_title', return_value=''),
+            mock.patch.object(
+                amp_mux, 'rename_thread', return_value=(True, '')
+            ) as renamed,
+        ):
+            master.mark_handed(str(self.store), AMP_MASTER, amp_thread(2))
+        renamed.assert_called_once_with(
+            AMP_MASTER,
+            f'fake title of {AMP_MASTER} [pstack: handed to {amp_thread(2)}]',
+        )
+
     def test_take_master_saves_the_anchor_title_init_could_not_read(self):
         pair = self.state()
         pair['anchor']['title'] = ''

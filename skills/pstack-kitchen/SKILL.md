@@ -489,7 +489,8 @@ unset.
     own mode, with the bundle and the master prompt; its `take-master` takes
     the run over there. No human step is needed. `rotate-master` appends
     `[pstack: handed to <thread>]` to its own thread's title, and a role's
-    `notify` that still names the old master reads that title and sends to the
+    `notify` that still names the old master reads that title (`init` in a
+    thread so marked clears the mark) and sends to the
     new one (`master <name> handed the run to <thread>; sending there`). A
     reply that reaches the old master's thread anyway names a sync that
     forwards it to the new one.

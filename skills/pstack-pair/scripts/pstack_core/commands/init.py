@@ -193,6 +193,17 @@ def open_git_store(ctx, store, root, slug):
         sys.stderr.write(f'{ctx.prog}: warning: {e}\n')
 
 
+def own_anchor(master):
+    """Under Amp threads the master thread anchors the thread tree (nest), with the title the anchor keeps through every rotation: {thread, title},
+    the title cleared of an earlier hand-over's mark. None elsewhere."""
+    thread = mux.get().own_thread()
+    if not thread:
+        return None
+    from ..mux import amp
+
+    return {'thread': thread, 'title': amp.clear_handed(thread, master)}
+
+
 def init_store(ctx, request, out=None):
     """Creates or re-registers the store and returns where it is. The lines the command prints go to `out` (default: standard output) as they are
     produced; what goes wrong is said on stderr or raised."""
@@ -219,6 +230,7 @@ def init_store(ctx, request, out=None):
             f"(Codex's app-server). Pass your pane with --pane ID ({m.list_agents()} shows each agent's pane)",
             2,
         )
+    anchor = own_anchor(master)
     if os.path.isfile(f'{store}/pair.json'):
         re_register(store, pane, workspace, tab, now, root)
         write(f'store: {store} (re-registered master {master} in {pane})\n')
@@ -246,11 +258,8 @@ def init_store(ctx, request, out=None):
             }
         if 'consultant' in doc:
             doc['scratch'] = []
-        # Under Amp threads the master thread anchors the thread tree (nest), with the title the anchor keeps through every rotation.
-        if anchor := mux.get().own_thread():
-            from ..mux import amp
-
-            doc['anchor'] = {'thread': anchor, 'title': amp.thread_title(anchor)}
+        if anchor:
+            doc['anchor'] = anchor
         if on_git:
             doc['store_backend'] = {
                 'backend': 'git',

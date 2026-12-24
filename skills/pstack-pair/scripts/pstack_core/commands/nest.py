@@ -96,11 +96,11 @@ def anchor_title(store):
     holder = peek(load(store), 'anchor')
     title = text_at(holder, 'title')
     thread = text_at(holder, 'thread')
-    if title or not thread:
-        return title
     from ..mux import amp
 
-    title = amp.thread_title(thread)
+    if title or not thread:
+        return amp.unhanded(title)
+    title = amp.unhanded(amp.thread_title(thread))
     if title:
         update(store, lambda doc: doc['anchor'].update(title=title))
     return title

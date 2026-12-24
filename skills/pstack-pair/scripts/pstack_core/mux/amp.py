@@ -330,9 +330,34 @@ STEP_ENDED_RE = re.compile(
 HANDED_RE = re.compile(r'\[pstack: handed to (T-[0-9a-f-]+)\]')
 
 
+def unhanded(title):
+    """The title without the mark of a hand-over."""
+    return HANDED_RE.sub('', title).rstrip()
+
+
 def handed_title(title, thread):
     """The old master's thread title once the run is handed to `thread`."""
-    return f'{HANDED_RE.sub("", title).rstrip()} [pstack: handed to {thread}]'.lstrip()
+    return f'{unhanded(title)} [pstack: handed to {thread}]'.lstrip()
+
+
+def clear_handed(thread, name):
+    """The title of a thread that is master (again) as `name`. A mark left by an earlier hand-over goes, since follow_master would send the roles'
+    replies to the thread it names; a rename that failed is a warning."""
+    doc = export(thread)
+    title = title_of(doc)
+    if not doc:
+        sys.stderr.write(
+            f'warn: amp cannot export {thread}; if its title says "[pstack: handed to ...]", rename it by hand, or role replies go to that thread\n'
+        )
+    if not HANDED_RE.search(title):
+        return title
+    title = unhanded(title) or name
+    renamed, why = rename_thread(thread, title)
+    if not renamed:
+        sys.stderr.write(
+            f'warn: amp threads rename {thread} failed: {why}; rename it to "{title}" by hand, or role replies go to the thread its title names\n'
+        )
+    return title
 
 
 def file_digest(path):
