@@ -4315,6 +4315,29 @@ class FleetTests(unittest.TestCase):
             (u['done_units'], u['verified_units'], u['clean_first_try']), (2, 2, 2)
         )
 
+    def test_a_unit_only_a_clean_landing_verdict_covers_is_verified(self):
+        store = self.store(
+            'l',
+            pair={},
+            events=[(10, 'master', 'wake', 'x')] * 6,
+            verdicts=[
+                ('001-a-v1', 'clean', '001'),
+                ('landing-v1', 'reject', 'landing'),
+                ('landing-v2', 'clean', 'landing'),
+            ],
+        )
+        for name, units in {'landing-v1': '0019', 'landing-v2': '12'}.items():
+            (store / 'verdicts' / f'{name}-packet.md').write_text(
+                '# Verify\n\n## Goals\n\n'
+                + ''.join(f'### Unit 00{u} x\n\nDo it.\n\n' for u in units)
+            )
+        c = self.fleet()[0]['l']
+        self.assertEqual(
+            (c['verified_units'], c['landing_only_units'], c['clean_first_try']),
+            (2, 1, 1),
+        )
+        self.assertEqual(c['wakes_per_verified'], 3.0)
+
     def test_a_void_verdict_counts_for_nothing(self):
         store = self.store(
             'v',

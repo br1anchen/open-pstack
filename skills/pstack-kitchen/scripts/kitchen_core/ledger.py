@@ -129,10 +129,13 @@ def counters(store):
 
 
 def retro_line(store, c):
-    """The one-line count of a run: units reported and verified, units no verdict rejected first, wakes, escalations, failovers."""
+    """The one-line count of a run: units reported and verified (by no verdict that rejected them first, by a landing verdict alone), wakes,
+    escalations, failovers."""
+    landed = c['landing_only_units']
+    by_landing = f', {landed} by a landing verdict alone' if landed else ''
     return (
         f'{who("run", slug_of(store))}: {json.dumps(c["done_units"])} unit reports, {json.dumps(c["verified_units"])} verified units '
-        f'({json.dumps(c["clean_first_try"])} clean on the first try), {json.dumps(c["wakes"])} master wakes, '
+        f'({json.dumps(c["clean_first_try"])} clean on the first try{by_landing}), {json.dumps(c["wakes"])} master wakes, '
         f'{json.dumps(c["escalations"])} escalations, {json.dumps(c["failovers"])} failovers'
     )
 

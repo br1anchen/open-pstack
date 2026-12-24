@@ -2674,8 +2674,18 @@ def verdict_files(store: Path) -> list[Path]:
     ]
 
 
+def packet_units(verdict: Path) -> set[str]:
+    """The units a landing verdict proved: those its packet lists (`### Unit NNN`), which are the done units its range held when it started."""
+    try:
+        text = verdict.with_name(f'{verdict.stem}-packet.md').read_text()
+    except OSError:
+        return set()
+    return set(re.findall(r'^### Unit (\d{3}) ', text, re.M))
+
+
 def run_counters(store: Path) -> dict:
-    """One run's counters, read-only. Every file is optional: an older or partial store gives zeros."""
+    """One run's counters, read-only. Every file is optional: an older or partial store gives zeros. A unit is verified by a clean verdict of its
+    own or by a clean landing verdict whose range held it."""
     pair = _json(store / 'pair.json')
     events = [e + [''] * (6 - len(e)) for e in _event_rows(store)]
     done = sum(
@@ -2685,12 +2695,15 @@ def run_counters(store: Path) -> dict:
     verified: set[str] = set()
     rejected: set[str] = set()
     gates_only: set[str] = set()
+    landed: set[str] = set()
     landing = None
     for v in verdict_files(store):
         status = _header(v, 'status')
         ok = status.startswith('clean')
         if v.name.startswith('landing-'):
             landing = status.split(' ')[0] or None
+            if ok:
+                landed |= packet_units(v)
             continue
         units = {u[:3] for u in _header(v, 'units').split()}
         if ok:
@@ -2699,6 +2712,7 @@ def run_counters(store: Path) -> dict:
                 gates_only |= units
         elif status.startswith('reject'):
             rejected |= units
+    covered = verified | landed
     wakes = sum(e[2] == 'master' and e[3] == 'wake' for e in events)
     catches: dict[str, int] = {}
     for e in events:
@@ -2736,12 +2750,13 @@ def run_counters(store: Path) -> dict:
         'started': int(events[0][1]) if events and events[0][1].isdigit() else None,
         'last': last_working_event(events),
         'done_units': done,
-        'verified_units': len(verified),
+        'verified_units': len(covered),
         'gates_only_units': len(gates_only),
         'clean_first_try': len(verified - rejected),
+        'landing_only_units': len(landed - verified),
         'landing': landing,
         'wakes': wakes,
-        'wakes_per_verified': round(wakes / len(verified), 1) if verified else None,
+        'wakes_per_verified': round(wakes / len(covered), 1) if covered else None,
         'failovers': len(failovers) if isinstance(failovers, list) else 0,
         'escalations': sum(e[3] == 'escalate' for e in events),
         'verify_missing': sum(e[5] == 'verify:missing' for e in events),
