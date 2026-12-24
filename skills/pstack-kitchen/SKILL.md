@@ -523,7 +523,8 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
     compacted, and the kitchen enforces it: `dispatch`, `discuss` and `queue`
     refuse with exit 9 and the rotation commands, log one `rotate-due` event
     per master generation, and `verify` and `finish` print the same line;
-    `KITCHEN_MASTER_CONTEXT_GATE=warn` prints without refusing, and
+    `KITCHEN_MASTER_CONTEXT_GATE=warn` prints without refusing, as does
+    `keep-master <store> "<why>"` when the human keeps this master, and
     `rotate-master` and `take-master` clear it. `rotate-master`
     starts the next master as a new thread, on `--model` or this thread's
     own mode, with the bundle and the master prompt; its `take-master` takes

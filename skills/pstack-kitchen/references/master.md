@@ -8,7 +8,10 @@ for everything below that does not differ: check-ins and steers, queueing,
 pausing, approval dialogs, Devin sessions, waits, and recovery.
 
 `kitchen.sh` below means `~/.agents/skills/pstack-kitchen/scripts/kitchen.sh`;
-`kitchen.py` is beside it.
+`kitchen.py` is beside it. Its exit code is part of the answer (9 says rotate, 4 says
+still running, 2 says a gate failed), and `kitchen.sh ... | tail` reports `tail`'s
+exit code instead, so a refusal looks like success. Run it unpiped, or put
+`set -o pipefail` first.
 
 ## Steps
 
@@ -327,7 +330,11 @@ place of the history:
   Herdr and Rex pass a Claude alias or model id (`--model opus`) or none,
   which keeps this session's own model. The gate clears when the next master runs `take-master`.
   `KITCHEN_MASTER_CONTEXT_GATE=warn` turns the refusal into the printed line,
-  for a master that must finish one more step.
+  for a master that must finish one more step. When the human says to keep
+  this master, `kitchen.sh keep-master <store> "<why>"` does the same for every
+  command of the run, a full or compacted thread included, until
+  `rotate-master` or `keep-master <store> --clear`. Never run it on your own
+  judgment.
 - Besides that gate, from the `KITCHEN_MASTER_ROTATE_UNITS`-th (3) clean verdict on (a gates-mode unit and a landing verdict count too),
   every clean verdict's `verify` prints `master: N units verified since your last handoff`. At
   that boundary, with no dispatch you must answer this turn. A clean landing
