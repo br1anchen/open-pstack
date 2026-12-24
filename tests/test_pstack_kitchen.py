@@ -11527,7 +11527,7 @@ esac
         self.run_sh('verify', str(self.store), '003')
         self.assertEqual(self.ledger_rows()[-1], ('003', 'clean'))
 
-    def test_verdict_ledger_lets_gates_verify_pass_over_an_inconclusive_newest_row(
+    def test_a_gates_verify_refuses_a_reject_that_an_inconclusive_verdict_follows(
         self,
     ):
         heads = self.gates_units()
@@ -11535,8 +11535,13 @@ esac
             ('001', '001-u1-v1.md', 'reject', heads[0]),
             ('001', '001-u1-v2.md', 'inconclusive', heads[0]),
         )
-        self.run_sh('verify', str(self.store), '001')
-        self.assertEqual(self.ledger_rows()[-1], ('001', 'clean'))
+        out = self.run_sh('verify', str(self.store), '001', code=5)
+        self.assertIn('unit 001 was reject at ', out)
+        self.assertEqual(self.ledger_rows()[-1], ('001', 'inconclusive'))
+        # Named with --covers it goes to a verifier, as after the reject itself.
+        out = self.run_sh('verify', str(self.store), '002', '--covers', '001')
+        self.assertIn('verifier demo-verifier (', out)
+        self.assertNotIn('mode gates', out)
 
     def set_unit_002_rows(self, rows):
         path = self.store / 'gates.tsv'

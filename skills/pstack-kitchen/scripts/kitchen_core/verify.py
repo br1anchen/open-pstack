@@ -166,7 +166,7 @@ def standing_rejects(store, covered):
     rows = verdict_ledger.load(store)
     reasons = []
     for unit in covered:
-        newest = verdict_ledger.newest_for(rows, unit)
+        newest = verdict_ledger.newest_settled(rows, unit)
         if newest and newest.status in verdict_ledger.VOIDING:
             reasons.append(
                 f'unit {unit} has a standing {newest.status} ({newest.verdict}); its fix is verified by a verifier'
@@ -364,11 +364,11 @@ def record_landing_parent(store, o, c):
 
 def refuse_after_reject(store, units):
     """A gates verdict is the step gates passing again, never a new look at what a verifier rejected: it is refused (exit 5) while a named unit's
-    newest ledger row is a reject, whatever its head; one whose row is invalid never gets here (standing_invalids). A covered unit is not checked: its
+    newest settled ledger row is a reject, whatever its head (an inconclusive verdict after it clears nothing); one whose row is invalid never gets here (standing_invalids). A covered unit is not checked: its
     fix is classified escalated and goes to a verifier. The fix is named with `--covers`."""
     rows = verdict_ledger.load(store)
     for unit in units:
-        newest = verdict_ledger.newest_for(rows, unit)
+        newest = verdict_ledger.newest_settled(rows, unit)
         if newest and newest.status == 'reject':
             raise ToolFailed(
                 5,

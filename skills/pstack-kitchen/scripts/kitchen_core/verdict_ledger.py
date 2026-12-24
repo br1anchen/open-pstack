@@ -115,7 +115,7 @@ def newest_for(rows, unit):
 
 
 def newest_settled(rows, unit):
-    """The newest row of the unit that settles something, or None: an inconclusive verdict does not settle an invalid one before it."""
+    """The newest row of the unit that settles something, or None: an inconclusive verdict settles neither a reject nor an invalid one before it."""
     return newest_for([r for r in rows if r.status != 'inconclusive'], unit)
 
 
