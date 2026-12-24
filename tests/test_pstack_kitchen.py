@@ -20758,6 +20758,38 @@ class AmpKitchenTests(KitchenScriptTests):
             ],
         )
 
+    def test_retro_prints_what_each_role_used_over_all_its_threads(self):
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        sidekick = amp_thread(1)
+        pair = self.state()
+        pair.setdefault('anchor', {})['previous'] = ['T-old1']
+        (self.store / 'pair.json').write_text(json.dumps(pair))
+        with open(self.store / 'nest-pending.tsv', 'a') as f:
+            for thread in ('T-ver1', 'T-ver2'):
+                f.write(f'x\t{thread}\tverifier\tT-old1\tnested\n')
+        for d, values in {
+            'amp-cost': {
+                sidekick: '0.50',
+                'T-old1': '1,002.66',
+                'T-ver1': '0.25',
+                'T-ver2': 'none',
+            },
+            'amp-tokens': {'T-old1': '66,484 177', 'T-ver1': '900 4'},
+        }.items():
+            (self.fake / d).mkdir()
+            for thread, value in values.items():
+                (self.fake / d / thread).write_text(value + '\n')
+        lines = self.run_sh('retro', str(self.store)).splitlines()
+        [start] = [n for n, ln in enumerate(lines) if ln.startswith('cost by role')]
+        self.assertEqual(
+            lines[start + 1 : start + 4],
+            [
+                '  master: $1002.66, output tokens 66,484 (1 unknown), requests 177 (1 unknown) over 2 threads',
+                '  sidekick: $0.50, output tokens unknown, requests unknown over 1 thread',
+                '  verifier: $0.25 (1 unknown), output tokens 900 (1 unknown), requests 4 (1 unknown) over 2 threads',
+            ],
+        )
+
     def test_retro_prints_no_sidekick_section_without_the_model_record(self):
         self.assertNotIn('by sidekick model', self.run_sh('retro', str(self.store)))
 

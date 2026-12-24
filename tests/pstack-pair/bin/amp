@@ -57,6 +57,8 @@ case "${1:-} ${2:-}" in
 "threads usage")
 	cost="$(cat "$FAKE/amp-cost/$3" 2>/dev/null || echo 0.00)"
 	if [ "$cost" = none ]; then printf 'role\nCovered by your subscription\n'; else printf 'role\nCost: $%s\nCovered by your subscription\n' "$cost"; fi
+	# $FAKE/amp-tokens/T: "<output tokens> <requests>", which only --details reports; no such lines without the file.
+	case " $* " in *' --details '*) [ -f "$FAKE/amp-tokens/$3" ] && { read -r tokens requests <"$FAKE/amp-tokens/$3"; printf 'Output tokens: %s\nRequests: %s\n' "$tokens" "$requests"; } ;; esac
 	exit 0 ;;
 "threads search")
 	# $FAKE/amp-search: the JSON list of threads a search can find ({id, title, text}); a query keeps those whose title or text holds it.

@@ -4,9 +4,11 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from pstack_core import git, mux
+from pstack_core.commands import nest
 from pstack_core.errors import Die, Exit, ToolFailed
 from pstack_core.steplog import StepLog
 from pstack_core.store import event, load, now, pair_file, read, read_text, who
@@ -171,21 +173,72 @@ def repeated_rows(ledger):
     return [r[1] for r in rows]
 
 
-def sidekick_costs(store):
-    """One line per sidekick model with the threads it ran in (pair.json .sidekick_threads) and their cost so far, where the backend can say."""
+def sidekick_threads(store):
+    """{sidekick model: the threads it ran in} (pair.json .sidekick_threads)."""
     threads = load(store).get('sidekick_threads')
+    return threads if isinstance(threads, dict) else {}
+
+
+def role_threads(store):
+    """{role: its threads} for every thread the run started, archived ones and earlier masters included; {} where roles are not threads."""
+    if not mux.get().remote_roles:
+        return {}
+    found = {r.thread: r.role for r in nest.rows(store)}
+    found.update(nest.run_threads(store, archived=True))
+    found.update(dict.fromkeys(nest.previous_masters(store), 'master'))
+    roles = {}
+    for thread, role in sorted(found.items()):
+        roles.setdefault(role, []).append(thread)
+    return roles
+
+
+def read_usages(threads):
+    """{thread: its Usage}, read a few at a time, since each is a call to the backend and a long run has dozens."""
+    ids = list(dict.fromkeys(threads))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(zip(ids, pool.map(mux.get().thread_usage, ids), strict=True))
+
+
+def total(values, shown):
+    """The sum of the known values as `shown` prints it, with how many are unknown; 'unknown' when all are."""
+    known = [v for v in values if v is not None]
+    if not known:
+        return 'unknown'
+    missing = len(values) - len(known)
+    return shown(sum(known)) + (f' ({missing} unknown)' if missing else '')
+
+
+def over(ids):
+    return f'over {len(ids)} thread{"" if len(ids) == 1 else "s"}'
+
+
+def cost_of(used):
+    return total([u.cost for u in used], '${:.2f}'.format)
+
+
+def sidekick_costs(threads, usages):
+    """One line per sidekick model with the threads it ran in and their cost so far, where the backend can say."""
+    return [
+        f'sidekick cost {label}: {cost_of([usages[t] for t in ids])} {over(ids)}: {" ".join(ids)}'
+        for label, ids in sorted(threads.items())
+    ]
+
+
+ROLE_COSTS = (
+    'cost by role (dollars are Amp credits: orbs and metered models; a model on your own subscription adds $0.00, so compare its output tokens; '
+    'each thread counts whole):\n'
+)
+
+
+def role_costs(roles, usages):
+    """One line per role with its threads' cost, output tokens and requests."""
     lines = []
-    for label, ids in sorted((threads if isinstance(threads, dict) else {}).items()):
-        costs = [mux.get().thread_cost(t) for t in ids]
-        known = [c for c in costs if c is not None]
-        cost = f'${sum(known):.2f}' if known else 'unknown'
-        partial = (
-            f' ({len(costs) - len(known)} unknown)'
-            if known and len(known) < len(costs)
-            else ''
-        )
+    for role in sorted(roles):
+        used = [usages[t] for t in roles[role]]
+        tokens = total([u.output_tokens for u in used], '{:,}'.format)
+        requests = total([u.requests for u in used], '{:,}'.format)
         lines.append(
-            f'sidekick cost {label}: {cost}{partial} over {len(ids)} thread{"" if len(ids) == 1 else "s"}: {" ".join(ids)}'
+            f'{role}: {cost_of(used)}, output tokens {tokens}, requests {requests} {over(used)}'
         )
     return lines
 
@@ -206,11 +259,17 @@ def retro(ctx, args):
         out.write(
             f'master wakes per verified unit: {c["wakes"] / c["verified_units"]:.1f}\n'
         )
+    models, roles = sidekick_threads(store), role_threads(store)
+    usages = read_usages(t for ids in (*models.values(), *roles.values()) for t in ids)
     if c['by_sidekick']:
         out.write('by sidekick model:\n')
         for line in kpy.kitchen_py.sidekick_table(c['by_sidekick']):
             out.write(f'  {line}\n')
-        for line in sidekick_costs(store):
+        for line in sidekick_costs(models, usages):
+            out.write(f'  {line}\n')
+    if roles:
+        out.write(ROLE_COSTS)
+        for line in role_costs(roles, usages):
             out.write(f'  {line}\n')
     out.write(
         'repeated across runs (the kitchen should catch these, not the master):\n'

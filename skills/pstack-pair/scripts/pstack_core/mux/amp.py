@@ -32,7 +32,7 @@ from ..numbers import env_int
 from ..secrets import REDACT_RULE
 from ..store import TEXT, expected_report, header_field, ready_file, revisions
 from . import amp_routing, subagents
-from .base import DEVNULL, PIPE, Agent, Reply, ThreadRow
+from .base import DEVNULL, PIPE, Agent, Reply, ThreadRow, Usage
 from .subagents import EXITS, NOT_FOUND, Subagents, change, load
 
 THREAD_RE = re.compile(
@@ -970,10 +970,19 @@ class Amp(Subagents):
     def thread_of_pane(self, pane):
         return pane[len('amp:') :] if pane.startswith('amp:T-') else ''
 
-    def thread_cost(self, thread):
-        r = run(['amp', 'threads', 'usage', thread])
-        m = re.search(r'^Cost: \$([0-9]+(?:\.[0-9]+)?)', r.stdout, re.M)
-        return float(m.group(1)) if r.returncode == 0 and m else None
+    def thread_usage(self, thread):
+        r = run(['amp', 'threads', 'usage', thread, '--details'])
+
+        def number(label):
+            m = re.search(rf'^{label}: \$?([0-9][0-9,]*(?:\.[0-9]+)?)', r.stdout, re.M)
+            return m.group(1).replace(',', '') if r.returncode == 0 and m else None
+
+        cost, tokens, requests = map(number, ('Cost', 'Output tokens', 'Requests'))
+        return Usage(
+            None if cost is None else float(cost),
+            None if tokens is None else int(tokens),
+            None if requests is None else int(requests),
+        )
 
     def require(self, what=None):
         if not own_thread():

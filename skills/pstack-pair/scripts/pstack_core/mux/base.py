@@ -79,6 +79,16 @@ class Process:
     foreground_pids: tuple | None
 
 
+@dataclass(frozen=True)
+class Usage:
+    """A thread's use over its lifetime: `cost` in dollars the backend bills (a model run on the user's own subscription adds nothing to it), and the
+    model's output tokens and requests, which count either way."""
+
+    cost: float | None = None
+    output_tokens: int | None = None
+    requests: int | None = None
+
+
 class Mux:
     """What pstack asks of a multiplexer. `program` is the command on PATH, `label` its name in prose, `failure` the error word of a call
     that failed without naming why `pane_var` the variable that names the calling pane and `inside`
@@ -208,9 +218,9 @@ class Mux:
         """The thread a pane named by thread_pane stands for, '' for any other pane."""
         return ''
 
-    def thread_cost(self, thread):
-        """What the thread has cost so far in dollars, or None when the backend cannot say."""
-        return None
+    def thread_usage(self, thread):
+        """What the thread has used so far, each part None where the backend cannot say."""
+        return Usage()
 
     # The calling pane and where it lives.
     def require(self, what=None):
