@@ -182,7 +182,7 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
    `kitchen.sh catch <store> <layer> "<what>" <NNN>`, naming the layer that
    should have caught it and the unit it was in. A landing verdict that
    rejects a unit whose own verdict was clean is such a miss: `verify`,
-   `retro` and `close` print a `catch:` line for it until a `catch`
+   `retro`, `pause` and `close` print a `catch:` line for it until a `catch`
    is recorded.
 8. **Land.** When the last units were folded into the landing verification
    (its packet lists their Acceptance, which the verdict answers line by line),
@@ -285,7 +285,8 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
 
    Retro and feedback are scripts: they read the store and spend no model
    quota beyond reading their output, so a run kept lean for quota still runs
-   them. A run the human pauses or stops before it lands gets both before its
+   them. `kitchen.sh pause` records the retro itself and says when no feedback
+   is filed. A run the human pauses or stops before it lands gets both before its
    roles stop, and a master that rotates names any unfiled gap in the
    handoff's Next section so the next generation files it.
 

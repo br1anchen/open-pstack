@@ -151,7 +151,7 @@ USAGE = """usage: kitchen.sh <command> [args]
 
 The pair's commands (pstack-pair's pair.sh help) work unchanged: init, rotate, failover, permission,
 new-plan, new-brief, wait, queue, notes, new-note, note, finish, next, progress, new-steer, steer,
-report, notify, stop, scratch, pause, resume, status, log, metrics, scan-secrets, and the consultant's new-consult,
+report, notify, stop, scratch, resume, status, log, metrics, scan-secrets, and the consultant's new-consult,
 consult, advice. These differ or are new:
 
   log <store> <phase> <decision> <why> <evidence> <result>
@@ -218,8 +218,10 @@ consult, advice. These differ or are new:
   land-check <store>                        every accepted unit verified
   catch <store> <layer> <text> [<unit>]     record a miss found later (audit, human review): layer is
                                             gate, policy, self, verify, review, triage, or escalation;
-                                            the unit (e.g. 003) gives the ledger row its area; retro, close
+                                            the unit (e.g. 003) gives the ledger row its area; retro, pause, close
                                             and a rejected landing print `catch:` for each miss none names yet
+  pause <store> [--reason TEXT]             the pair's pause, then the run's retro rows go into the repo's ledger,
+                                            as retro writes them, and it says when no feedback is filed
   new-handoff <store>                       write session-handoff.md from the template, with every unit's state
   rotate-master <store> [--model M]         record the filled handoff and this master's session, and start the
                                             next generation in a pane beside this one (MCP-free, remote control
@@ -399,6 +401,7 @@ KitchenVariant.commands = {
     'advice': consult.advice,
     'catch': KitchenCommand('ledger', 'catch'),
     'retro': KitchenCommand('ledger', 'retro'),
+    'pause': KitchenCommand('ledger', 'pause'),
     'new-handoff': KitchenCommand('handoff', 'new_handoff'),
     'feedback': KitchenCommand('feedback', 'feedback'),
     'maintainer': KitchenCommand('feedback', 'maintainer'),

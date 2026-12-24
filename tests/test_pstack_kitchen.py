@@ -17403,6 +17403,36 @@ esac
             for ln in lines[1:]
         ]
 
+    def test_pause_records_the_runs_retro_and_names_missing_feedback(self):
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        self.failing_step('X = 7\n')
+        out = self.run_sh('pause', str(self.store), '--reason', 'lunch')
+        self.assertIn('retro: run demo: 0 unit reports', out)
+        self.assertIn(f'kitchen.sh feedback {self.store} <file>', out)
+        paused = [r for r in self.ledger()[1] if r['run'] == 'demo']
+        self.assertEqual(
+            [r['class'] for r in paused if r['kind'] == 'gate-fail'], ['app', 'policy']
+        )
+        self.run_sh('retro', str(self.store))
+        self.assertEqual(len(self.ledger()[1]), len(paused))
+        self.no_feedback()
+        self.assertNotIn('feedback:', self.run_sh('pause', str(self.store)))
+
+    def test_pause_holds_when_the_retro_cannot_be_recorded(self):
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        self.failing_step('X = 7\n')
+        self.run_sh('retro', str(self.store))
+        path = next(
+            (Path(self.env['XDG_STATE_HOME']) / 'pstack/kitchen/repos').glob(
+                '*/ledger.tsv'
+            )
+        )
+        path.unlink()
+        path.mkdir()
+        out = self.run_sh('pause', str(self.store), '--reason', 'lunch')
+        self.assertIn('retro: not recorded (', out)
+        self.assertEqual((self.store / 'paused').read_text(), 'lunch\n')
+
     def test_a_rejected_landing_over_clean_units_asks_for_a_catch_until_one_is_recorded(
         self,
     ):
@@ -17419,6 +17449,7 @@ esac
         self.assertIn('landing-v1.md rejects work', asks[0])
         self.assertIn('were clean (001);', asks[0])
         self.assertIn(f'kitchen.sh catch {self.store} <gate|', asks[0])
+        self.assertIn(asks[0], self.run_sh('pause', str(self.store)))
         self.assertIn(asks[0], self.run_sh('retro', str(self.store)))
         self.run_sh('catch', str(self.store), 'verify', 'missed a caller', '001')
         self.assertNotIn('catch: ', self.run_sh('retro', str(self.store)))

@@ -74,6 +74,7 @@ OVERRIDABLE = (
     'dispatch',
     'finish',
     'init',
+    'pause',
     'queue',
     'spawn',
     'step',

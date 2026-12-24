@@ -634,6 +634,7 @@ class CoreTests(unittest.TestCase):
             'maintainer',
             'new-consult',
             'new-handoff',
+            'pause',
             'playbook-part',
             'queue',
             'retro',

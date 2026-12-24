@@ -7,10 +7,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pstack_core import git, mux
+from pstack_core import gates, git, mux
 from pstack_core.commands import nest
 from pstack_core.commands.metrics import parse_event
-from pstack_core.errors import Die, Exit, ToolFailed
+from pstack_core.errors import Die, Exit, PairError, ToolFailed
 from pstack_core.steplog import StepLog
 from pstack_core.store import (
     event,
@@ -283,16 +283,44 @@ def role_costs(roles, usages):
     return lines
 
 
+def record_run(store):
+    """Writes the run's rows into the repo's ledger, in place of the ones it wrote before: (the ledger's path, the run's counters)."""
+    ledger = state_ledger(store, abort=True)
+    sync_state(store, push=False)
+    kpy.call(
+        kpy.kitchen_py.ledger_retro, Path(store), Path(ledger), slug_of(store), now()
+    )
+    return ledger, counters(store)
+
+
+def pause(ctx, args):
+    """The pair's pause, then a snapshot of the retro: a paused run may never be closed, and its orb's ledger goes with the orb. The run is paused
+    whatever becomes of the snapshot, and a later retro replaces its rows."""
+    from .feedback import feedback_given
+
+    code = gates.pause(ctx, args)
+    store = args[0]
+    out = sys.stdout
+    try:
+        out.write(f'retro: {retro_line(store, record_run(store)[1])}\n')
+        out.write(catch_lines(store))
+    except (Die, Exit, PairError, kpy.KitchenError, OSError) as e:
+        out.write(f'retro: not recorded ({str(e) or "see above"}); the run is paused\n')
+    if synced := sync_state(store, push=True):
+        out.write(synced + '\n')
+    if not feedback_given(store):
+        out.write(
+            f'feedback: none filed yet; file the gaps met so far: kitchen.sh feedback {store} <file>\n'
+        )
+    return code
+
+
 def retro(ctx, args):
     if len(args) != 1:
         raise Die('usage: kitchen.sh retro <store>')
     store = args[0]
     pair_file(store)
-    ledger = state_ledger(store, abort=True)
-    run = slug_of(store)
-    sync_state(store, push=False)
-    kpy.call(kpy.kitchen_py.ledger_retro, Path(store), Path(ledger), run, now())
-    c = counters(store)
+    ledger, c = record_run(store)
     out = sys.stdout
     out.write(retro_line(store, c) + '\n')
     out.write(catch_lines(store))
