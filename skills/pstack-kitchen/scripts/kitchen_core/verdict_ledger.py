@@ -114,6 +114,11 @@ def newest_for(rows, unit):
     return None
 
 
+def newest_settled(rows, unit):
+    """The newest row of the unit that settles something, or None: an inconclusive verdict does not settle an invalid one before it."""
+    return newest_for([r for r in rows if r.status != 'inconclusive'], unit)
+
+
 def seq_of(unit):
     """The ledger's name for a unit: its sequence number, the part of `NNN-slug` before the first hyphen."""
     return unit.split('-', 1)[0]

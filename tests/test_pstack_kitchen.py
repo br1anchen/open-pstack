@@ -11026,6 +11026,38 @@ esac
             starts,
         )
 
+    def test_an_unread_reject_with_no_command_output_is_read_before_its_unit_is_verified_again(
+        self,
+    ):
+        open_ = self.open_slow_verification()
+        self.written_verdict(
+            open_, 'reject', findings='1. Acceptance broke: add returns 0'
+        )
+        path = Path(open_['verdict'])
+        path.write_text(path.read_text().split('```')[0])
+        # A wait that lost the close to another call prints them too.
+        said = []
+        loser = types.SimpleNamespace(
+            closing=False,
+            say=said.append,
+            await_close=lambda v: None,
+            verdict_status=verify_wait_mod.Waiter.verdict_status,
+            status='',
+        )
+        verify_wait_mod.Waiter.lose(
+            typing.cast(verify_wait_mod.Waiter, loser),
+            types.SimpleNamespace(packet='/none', verdict=str(path)),
+        )
+        self.assertIn('Acceptance broke: add returns 0', ''.join(said))
+        out = self.run_sh('verify', str(self.store), '001', '--every', '0', code=2)
+        self.assertIn('(invalid (no command output under Evidence))', out)
+        self.assertIn('Acceptance broke: add returns 0', out)
+        self.assertNotIn('verifying again now', out)
+        self.assertNotIn('verifying', self.state())
+        # Read now, so naming the unit again verifies it.
+        self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+        self.assertEqual(self.state()['verifying']['units'], '001')
+
     def test_an_unread_reject_closed_by_a_verify_that_covers_it_starts_the_fix_verification(
         self,
     ):
@@ -11345,19 +11377,15 @@ esac
         (self.store / 'gates.tsv').write_text(
             f'1234\t001-docs\t{head[:9]}\tpass\tdocs\n'
         )
-        for status in ('reject', 'invalid'):
-            with self.subTest(status):
-                (self.store / 'verdicts.tsv').write_text(
-                    f'at\tunit\tverdict\tstatus\thead\n1\t001\tverdicts/001-docs-v1.md\t{status}\t{head}\n'
-                )
-                out = self.run_sh('verify', str(self.store), '001', code=5)
-                self.assertIn(f'unit 001 was {status} at {head[:9]}', out)
-                self.assertIn('kitchen.sh revise', out)
-                self.assertEqual(len(self.ledger_rows()), 1)
-                # Refused before anything was pinned or written.
-                keep = f'refs/pstack/keep/{self.state()["slug"]}/'
-                self.assertEqual(self.git('for-each-ref', keep), '')
-                self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
+        self.ledger_text(('001', '001-docs-v1.md', 'reject', head))
+        out = self.run_sh('verify', str(self.store), '001', code=5)
+        self.assertIn(f'unit 001 was reject at {head[:9]}', out)
+        self.assertIn('kitchen.sh revise', out)
+        self.assertEqual(len(self.ledger_rows()), 1)
+        # Refused before anything was pinned or written.
+        keep = f'refs/pstack/keep/{self.state()["slug"]}/'
+        self.assertEqual(self.git('for-each-ref', keep), '')
+        self.assertEqual(list((self.store / 'verdicts').glob('*')), [])
 
     def gates_units(self):
         heads = self.three_units(scope=('docs/**',))
@@ -11378,15 +11406,35 @@ esac
     def test_verdict_ledger_refuses_gates_verify_over_a_reject_at_another_head(self):
         heads = self.gates_units()
         self.ledger_text(('001', '001-u1-v1.md', 'reject', heads[0]))
-        for status in ('reject', 'invalid'):
-            with self.subTest(status):
-                self.ledger_text(('001', '001-u1-v1.md', status, heads[0]))
-                out = self.run_sh('verify', str(self.store), '001', '002', code=5)
-                self.assertIn(f'unit 001 was {status} at {heads[0][:9]}', out)
-                self.assertIn('kitchen.sh revise', out)
-                keep = f'refs/pstack/keep/{self.state()["slug"]}/'
-                self.assertEqual(self.git('for-each-ref', keep), '')
-                self.assertEqual(len(self.ledger_rows()), 1)
+        out = self.run_sh('verify', str(self.store), '001', '002', code=5)
+        self.assertIn(f'unit 001 was reject at {heads[0][:9]}', out)
+        self.assertIn('kitchen.sh revise', out)
+        keep = f'refs/pstack/keep/{self.state()["slug"]}/'
+        self.assertEqual(self.git('for-each-ref', keep), '')
+        self.assertEqual(len(self.ledger_rows()), 1)
+
+    def test_a_gates_unit_whose_verdict_was_invalid_is_verified_again_by_a_verifier(
+        self,
+    ):
+        heads = self.gates_units()
+        self.ledger_text(('001', '001-u1-v1.md', 'invalid', heads[0]))
+        out = self.run_sh('verify', str(self.store), '001')
+        self.assertIn(
+            'verify: unit 001 has an invalid verdict (verdicts/001-u1-v1.md); a verifier proves it',
+            out,
+        )
+        self.assertNotIn('mode gates', out)
+        self.assertIn('status: clean', out)
+
+    def test_an_inconclusive_verdict_does_not_settle_an_invalid_one_before_it(self):
+        heads = self.gates_units()
+        self.ledger_text(
+            ('001', '001-u1-v1.md', 'invalid', heads[0]),
+            ('001', '001-u1-v2.md', 'inconclusive', heads[0]),
+        )
+        out = self.run_sh('verify', str(self.store), '001')
+        self.assertIn('unit 001 has an invalid verdict', out)
+        self.assertNotIn('mode gates', out)
 
     def rows_of_ledger(self):
         lines = (self.store / 'verdicts.tsv').read_text().splitlines()[1:]

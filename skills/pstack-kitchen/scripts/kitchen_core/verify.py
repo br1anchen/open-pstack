@@ -174,6 +174,17 @@ def standing_rejects(store, covered):
     return tuple(reasons)
 
 
+def standing_invalids(store, units):
+    """One escalate reason per unit whose newest ledger row is invalid: its verifier's verdict proved nothing, and the gates alone cannot settle it."""
+    rows = verdict_ledger.load(store)
+    newest = {unit: verdict_ledger.newest_settled(rows, unit) for unit in units}
+    return tuple(
+        f'unit {unit} has an invalid verdict ({row.verdict}); a verifier proves it'
+        for unit, row in newest.items()
+        if row and row.status == 'invalid'
+    )
+
+
 def gates_unit_name(ctx, store, unit):
     """The unit's name in gates.tsv: its brief's basename without .md."""
     name = os.path.basename(brief_or_nothing(ctx, store, unit))
@@ -252,7 +263,9 @@ def classify_units(ctx, store, root, o, allunits):
 
     data = classified(escalate)
     if (data.get('verify') or {}).get('mode') == 'gates':
-        missing = missing_gates_evidence(ctx, store, allunits, base, head)
+        missing = missing_gates_evidence(
+            ctx, store, allunits, base, head
+        ) + standing_invalids(store, allunits)
         if missing:
             out(''.join(f'verify: {reason}\n' for reason in missing))
             data = classified(escalate + missing)
@@ -351,12 +364,12 @@ def record_landing_parent(store, o, c):
 
 def refuse_after_reject(store, units):
     """A gates verdict is the step gates passing again, never a new look at what a verifier rejected: it is refused (exit 5) while a named unit's
-    newest ledger row is a reject or invalid, whatever its head. A covered unit is not checked: its fix is classified escalated and goes to a
-    verifier. The fix is named with `--covers`."""
+    newest ledger row is a reject, whatever its head; one whose row is invalid never gets here (standing_invalids). A covered unit is not checked: its
+    fix is classified escalated and goes to a verifier. The fix is named with `--covers`."""
     rows = verdict_ledger.load(store)
     for unit in units:
         newest = verdict_ledger.newest_for(rows, unit)
-        if newest and newest.status in verdict_ledger.VOIDING:
+        if newest and newest.status == 'reject':
             raise ToolFailed(
                 5,
                 f'verify: unit {unit} was {newest.status} at {newest.head[:9]} by {verdict_ledger.full(store, newest.verdict)}; a gates verdict cannot clear it: '
@@ -664,7 +677,8 @@ def close_unread(ctx, store, covers=(), named=()):
             raise ToolFailed(closed_rc if closed_rc > 0 else 5)
     out(f'closed: {open_verdict} ({closed_status})\n{closed}\n')
     # A verdict that is not clean is the master's to act on before another verification starts; a call that covers all its units has acted,
-    # and so has one that names again every unit of an inconclusive or invalid one. A reject is read first.
+    # and so has one that names again every unit of an inconclusive or invalid one. A reject is read first, also one that is invalid because it
+    # shows no command output.
     fixed = closed_units and all(u.isdigit() and u in covers for u in closed_units)
     kind = (
         Waiter.verdict_status(open_verdict)[1]
@@ -674,6 +688,7 @@ def close_unread(ctx, store, covers=(), named=()):
     again = (
         closed_rc == 2
         and kind in ('inconclusive', 'invalid')
+        and not header_field(open_verdict, 'status').startswith('reject')
         and closed_units
         and all(u in (*named, *covers) for u in closed_units)
     )

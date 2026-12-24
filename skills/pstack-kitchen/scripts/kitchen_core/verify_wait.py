@@ -299,7 +299,7 @@ class Waiter:
         self.say(
             f'verdict: {v.verdict if present else "none"}\nstatus: {self.status} (closed by another verify --wait)\n'
         )
-        if status == 'reject':
+        if present and header_field(v.verdict, 'status').startswith('reject'):
             for line in findings(v.verdict):
                 self.say(line + '\n')
         return WaiterOutcome(rc, self.status)
@@ -610,9 +610,9 @@ class Waiter:
             warn_unreviewed(store, say)
             vs.handoff_due(store, say, landing=unit == 'landing')
             return WaiterOutcome(0, self.status)
+        if header_field(verdict, 'status').startswith('reject'):
+            say(''.join(f'{line}\n' for line in findings(verdict)))
         if status == 'reject':
-            for line in findings(verdict):
-                say(line + '\n')
             if unit == 'landing':
                 say(
                     f'{catch_lines(store)}next: kitchen.sh revise {store} {verdict}, then kitchen.sh verify {store} --landing again\n'

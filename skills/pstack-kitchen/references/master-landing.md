@@ -19,9 +19,10 @@ The detail behind step 8 of [master.md](master.md).
    nothing until `verify --wait` records it. A row with the wrong number of
    fields makes land-check refuse, naming its line.
    A gates-mode `verify` is refused (exit 5, naming the reject and `revise`)
-   while any unit's newest row is a `reject` or `invalid`, at whatever head:
+   while any unit's newest row is a `reject`, at whatever head:
    the gates passing again is not a new look at what was rejected, so the fix
-   goes to a verifier with `--covers`. A fix that covers a unit whose newest
+   goes to a verifier with `--covers`. A unit whose newest row is `invalid` was
+   neither proved nor rejected: naming it again verifies it with a verifier. A fix that covers a unit whose newest
    row is a `reject` or `invalid` always goes to a verifier (escalated), even
    when its own paths route to the gates alone; the refusal applies only to
    the units the call names as its own.

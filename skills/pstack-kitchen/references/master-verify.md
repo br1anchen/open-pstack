@@ -23,7 +23,8 @@ The detail behind step 6 of [master.md](master.md).
      now`), or when the closed verdict is inconclusive or invalid and the call
      names every one of its units again, or is a `--landing` after a landing
      (it prints `<units>: verifying again now`); otherwise, a reject among
-     them, it exits as `--wait` would (2) and starts nothing. A
+     them (also one that is invalid for want of command output, whose findings it
+     prints), it exits as `--wait` would (2) and starts nothing. A
      `verify --wait` still running when another call closed
      its verification waits for that close (`KITCHEN_VERIFY_CLOSE_WAIT_S`, 120
      s; past it, exit 5 with `another call has held the close of <verdict>`;
