@@ -13900,6 +13900,38 @@ esac
             'kitchen feedback: demo (chenchess): dispatch hid the rotation (+1 more)\n',
         )
 
+    def test_an_issue_is_titled_by_the_gaps_section_and_named_in_a_report_closed_while_gh_ran(
+        self,
+    ):
+        self.env['PSTACK_KITCHEN_FEEDBACK_REPO'] = 'o/kitchen'
+        # The fake gh closes the report before it answers, as a maintainer may while the real one runs.
+        (self.fake / 'gh-hook').write_text(
+            f'"{script.parent}/kitchen.sh" feedback --close "$(basename "$body" .md)" abc fixed >/dev/null\n'
+        )
+        out = self.run_sh(
+            'feedback',
+            str(self.store),
+            str(
+                self.gap_file(
+                    '### Before the gaps\n\nx\n\n' + self.GAP + '\n### After them\n'
+                )
+            ),
+        )
+        url = 'https://github.com/o/kitchen/issues/1'
+        self.assertIn(f'issue: {url}\n', out)
+        self.assertEqual(
+            (self.fake / 'gh-issues/1.title').read_text(),
+            'kitchen feedback: demo (repo): dispatch hid the rotation\n',
+        )
+        self.assertEqual(list((self.feedback_dir() / 'inbox').glob('*')), [])
+        (done,) = (self.feedback_dir() / 'done').glob('*.md')
+        self.assertIn(f'status: closed\nissue: {url}\n', done.read_text())
+        self.assertIn('was closed meanwhile; it is in ', out)
+        self.assertNotIn('delivered: notification', out)
+        self.assertIn(
+            f'\tfeedback-issue\t-\t{url}', (self.store / 'events.tsv').read_text()
+        )
+
     def test_feedback_opens_no_issue_until_a_repository_is_named(self):
         for repo in (None, 'none'):
             if repo:

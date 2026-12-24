@@ -302,18 +302,15 @@ def maintainer_problem(fb, record=NOT_READ):
     return f'agent {name} is blocked on a dialog' if agent.status == 'blocked' else ''
 
 
-def gap_found(path):
-    """Whether a `### ` entry sits under the `## Gaps` heading."""
-    g = found = False
+def gap_titles(path):
+    """The title of each `### ` entry under the `## Gaps` heading."""
+    in_gaps, titles = False, []
     for line in read_lines(path):
-        if line.startswith('## Gaps'):
-            g = True
-            continue
         if line.startswith('## '):
-            g = False
-        if g and line.startswith('### '):
-            found = True
-    return found
+            in_gaps = line.startswith('## Gaps')
+        elif in_gaps and line.startswith('### '):
+            titles.append(re.sub(r'^### (\d+\.\s*)?', '', line).strip())
+    return titles
 
 
 def deliver_report(fb, path):
@@ -352,15 +349,7 @@ def issue_repo():
     return '' if repo in ('', 'none') else repo
 
 
-def gap_titles(path):
-    return [
-        re.sub(r'^### (\d+\.\s*)?', '', line).strip()
-        for line in read_lines(path)
-        if line.startswith('### ')
-    ]
-
-
-def open_issue(path, run, repo):
+def open_issue(path, run, repo, titles):
     """Opens the filed report as an issue with gh and records its URL in the report's header; says on stdout what happened. Returns the URL,
     or '' when the issue could not be opened (the report stays in the inbox, and the line says how to open it by hand)."""
     target = issue_repo()
@@ -369,9 +358,8 @@ def open_issue(path, run, repo):
             'issue: none (PSTACK_KITCHEN_FEEDBACK_REPO names no repository)\n'
         )
         return ''
-    titles = gap_titles(path)
     more = f' (+{len(titles) - 1} more)' if len(titles) > 1 else ''
-    title = f'kitchen feedback: {run} ({repo}): {titles[0] if titles else "gaps"}{more}'
+    title = f'kitchen feedback: {run} ({repo}): {titles[0]}{more}'
     argv = [
         'gh',
         'issue',
@@ -397,13 +385,43 @@ def open_issue(path, run, repo):
             f'gh issue create --repo {target} --title {shlex.quote(title)} --body-file {path}\n'
         )
         return ''
-    body = read_text(path)
-    write_text(
-        path,
-        re.sub(r'(?m)^status: open$', f'status: open\nissue: {url}', body, count=1),
-    )
     sys.stdout.write(f'issue: {url}\n')
+    sys.stdout.flush()
+    record_issue(path, url)
     return url
+
+
+def record_issue(path, url):
+    """The issue's URL in the report's header, after its status line. The report may have been closed while gh ran, so it is looked for in done/ too."""
+    fb = os.path.dirname(os.path.dirname(path))
+    try:
+        fb_lock(fb)
+    except FeedbackLocked as e:
+        sys.stderr.write(f'warn: {e}; {path} does not name its issue\n')
+        return
+    try:
+        held = next(
+            (
+                p
+                for p in (path, f'{fb}/done/{os.path.basename(path)}')
+                if os.path.isfile(p)
+            ),
+            '',
+        )
+        if held:
+            tmp = scratch_file(fb, '.filing-')
+            write_text(
+                tmp,
+                re.sub(
+                    r'(?m)^(status: \w+.*)$',
+                    lambda m: f'{m[1]}\nissue: {url}',
+                    read_text(held),
+                    count=1,
+                ),
+            )
+            move_into_place(tmp, held)
+    finally:
+        fb_unlock(fb)
 
 
 def file_none(store, why):
@@ -431,7 +449,8 @@ def file_report(ctx, args):
     if not os.path.isfile(src):
         raise Die(f'no such file: {src}')
     skills_dir = os.path.dirname(ctx.skill_root)
-    if not gap_found(src):
+    titles = gap_titles(src)
+    if not titles:
         raise Die(
             f'{src} has no gap: a `### <n>. <title>` heading under `## Gaps` (see {ctx.skill_root}/references/feedback-template.md)'
         )
@@ -484,10 +503,15 @@ def file_report(ctx, args):
     event(store, 'master', 'feedback', '-', name)
     sys.stdout.write(f'filed: {path}\n')
     sys.stdout.flush()
-    url = open_issue(path, run, repo)
+    url = open_issue(path, run, repo, titles)
     if url:
         event(store, 'master', 'feedback-issue', '-', url)
     sys.stdout.flush()
+    if not os.path.isfile(path):
+        sys.stdout.write(
+            f'not delivered: {name} was closed meanwhile; it is in {fb}/done\n'
+        )
+        return 0
     return deliver_report(fb, path)
 
 

@@ -2,6 +2,7 @@
 # Fake GitHub CLI for the kitchen tests, so no test reaches GitHub. Every call is logged to $FAKE/gh.log.
 # - `gh issue create --repo R --title T --body-file F`: copies F to $FAKE/gh-issues/<n>.md, T to <n>.title, and prints
 #   https://github.com/R/issues/<n>. $FAKE/gh-fail holds the error a create that fails prints (exit 1).
+#   $FAKE/gh-hook is shell sourced before that, with $body the report: what happens elsewhere while gh runs.
 # Any other command fails, so a test that needs one says so.
 set -u
 : "${FAKE:?}"
@@ -20,6 +21,7 @@ while [ $# -gt 0 ]; do
 	*) shift ;;
 	esac
 done
+if [ -s "$FAKE/gh-hook" ]; then . "$FAKE/gh-hook"; fi
 if [ -s "$FAKE/gh-fail" ]; then cat "$FAKE/gh-fail" >&2; exit 1; fi
 dir="$FAKE/gh-issues"; mkdir -p "$dir"
 n=$(( $(find "$dir" -name '*.md' | wc -l) + 1 ))
