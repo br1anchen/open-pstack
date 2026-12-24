@@ -133,10 +133,11 @@ def retro_line(store, c):
     escalations, failovers."""
     landed = c['landing_only_units']
     by_landing = f', {landed} by a landing verdict alone' if landed else ''
+    roles = ', '.join(f'{role} {n}' for role, n in c['failovers_by_role'].items())
     return (
         f'{who("run", slug_of(store))}: {json.dumps(c["done_units"])} unit reports, {json.dumps(c["verified_units"])} verified units '
         f'({json.dumps(c["clean_first_try"])} clean on the first try{by_landing}), {json.dumps(c["wakes"])} master wakes, '
-        f'{json.dumps(c["escalations"])} escalations, {json.dumps(c["failovers"])} failovers'
+        f'{json.dumps(c["escalations"])} escalations, {json.dumps(c["failovers"])} failovers{f" ({roles})" if roles else ""}'
     )
 
 

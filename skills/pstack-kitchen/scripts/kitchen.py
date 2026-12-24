@@ -2674,6 +2674,19 @@ def verdict_files(store: Path) -> list[Path]:
     ]
 
 
+def run_failovers(pair: dict, events: list[list[str]]) -> dict[str, int]:
+    """Failovers per role, roles with none left out: the sidekick's from its pair.json record, and every other role's from its `failover` events, whose
+    detail opens with the role (`verifier:<from>:<to>`)."""
+    sidekick = pair.get('sidekick')
+    kept = sidekick.get('failovers') if isinstance(sidekick, dict) else None
+    found = {'sidekick': len(kept) if isinstance(kept, list) else 0}
+    for role in ('consultant', 'verifier', 'master'):
+        found[role] = sum(
+            e[3] == 'failover' and e[5].startswith(f'{role}:') for e in events
+        )
+    return {role: n for role, n in found.items() if n}
+
+
 def packet_units(verdict: Path) -> set[str]:
     """The units a landing verdict proved: those its packet lists (`### Unit NNN`), which are the done units its range held when it started."""
     try:
@@ -2738,11 +2751,7 @@ def run_counters(store: Path) -> dict:
         build = revs.get(paths[0], 'unknown')
     else:
         build = 'unknown'
-    failovers = (
-        pair.get('sidekick', {}).get('failovers')
-        if isinstance(pair.get('sidekick'), dict)
-        else None
-    )
+    failovers = run_failovers(pair, events)
     return {
         'run': store.name,
         'repo': repo_label(pair.get('git_root') or ''),
@@ -2757,7 +2766,8 @@ def run_counters(store: Path) -> dict:
         'landing': landing,
         'wakes': wakes,
         'wakes_per_verified': round(wakes / len(covered), 1) if covered else None,
-        'failovers': len(failovers) if isinstance(failovers, list) else 0,
+        'failovers': sum(failovers.values()),
+        'failovers_by_role': failovers,
         'escalations': sum(e[3] == 'escalate' for e in events),
         'verify_missing': sum(e[5] == 'verify:missing' for e in events),
         'verify_provider': sum(e[5] == 'verify:provider' for e in events),

@@ -4259,6 +4259,10 @@ class FleetTests(unittest.TestCase):
                 (160, 'master', 'wake', 'x'),
                 (220, 'master', 'wake', 'verify:provider'),
                 (300, 'master', 'catch', 'gate'),
+                (310, 'master', 'failover', 'pi m/one:devin'),
+                (320, 'master', 'failover', 'verifier:amp a/one:amp a/two'),
+                (330, 'master', 'failover', 'consultant:amp a/one:amp a/two'),
+                (340, 'master', 'failover', 'verifier:amp a/two:devin'),
                 (400, 'sidekick', 'gate-flaky', 'app'),
             ],
             briefs=['001-a', '002-b', '003-c', '004-d'],
@@ -4286,7 +4290,10 @@ class FleetTests(unittest.TestCase):
             (3, 4, 1, 'clean'),
         )
         self.assertEqual(
-            (a['wakes'], a['wakes_per_verified'], a['failovers']), (2, 0.5, 2)
+            (a['wakes'], a['wakes_per_verified'], a['failovers']), (2, 0.5, 5)
+        )
+        self.assertEqual(
+            a['failovers_by_role'], {'sidekick': 2, 'consultant': 1, 'verifier': 2}
         )
         self.assertEqual(
             (a['verify_provider'], a['verify_missing'], a['gate_flaky'], a['catches']),
