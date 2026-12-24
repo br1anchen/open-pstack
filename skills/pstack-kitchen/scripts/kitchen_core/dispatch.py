@@ -318,7 +318,6 @@ def discuss(ctx, args):
         )
     if not os.path.isfile(f'{store}/pair.json'):
         return send.discuss(ctx, list(args))
-    rotate_if_due(ctx, store, 'plan')
     remind_landed(store)
     if escalated:
         return discuss_with_consultant(ctx, args, one_wake=True)

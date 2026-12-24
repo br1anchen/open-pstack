@@ -14168,7 +14168,7 @@ class CoreTests(unittest.TestCase):
             ),
             'a rotation in a paused store': (
                 5,
-                'rotating the sidekick before this plan failed:\npair.sh: the store is paused (lunch)',
+                'no playbook section\n\npair.sh: the store is paused (lunch)',
             ),
             'a rotation before an escalated plan': (
                 0,
@@ -23357,26 +23357,28 @@ class RoleReplyMergeTests(unittest.TestCase):
 class RotationReasonTests(unittest.TestCase):
     """rotate_if_due says why the sidekick starts fresh, only where a fresh session costs minutes."""
 
-    def reason(self, reuses, what, failed_over, reasons):
-        with mock.patch.object(
-            rotate_commands.mux,
-            'get',
-            return_value=SimpleNamespace(reuses_sessions=reuses),
-        ):
-            return rotate_commands.rotation_reason(what, failed_over, reasons)
-
-    def test_the_reason_is_the_one_the_decision_gave_a_failover_or_a_plan(self):
-        cases = [
-            (True, 'brief', False, ['compacted'], 'compacted'),
-            (True, 'brief', True, ['compacted'], 'failed over'),
-            (True, 'plan', False, [], 'plan'),
-            (False, 'brief', False, ['compacted'], ''),
-            (False, 'plan', True, [], ''),
-        ]
-        for case in cases:
-            with self.subTest(case=case):
-                *args, expected = case
-                self.assertEqual(self.reason(*args), expected)
+    def test_a_failover_rotates_for_a_plan_too_and_a_plan_otherwise_keeps_a_session_with_room(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as store:
+            for reuses, chain_index, used, expected in (
+                (True, 1, 0.1, ('', 'failed over')),
+                (True, 0, 0.1, ('context 10%', '')),
+                (True, 0, 0.5, ('', 'context 50% >= 50%')),
+                (False, 1, 0.1, ('', '')),
+            ):
+                Path(store, 'pair.json').write_text(
+                    json.dumps({'sidekick': {'name': 'sk', 'chain_index': chain_index}})
+                )
+                fake = mock.Mock(reuses_sessions=reuses)
+                fake.context.return_value = (used, False)
+                with (
+                    self.subTest(expected=expected, reuses=reuses),
+                    mock.patch.object(rotate_commands.mux, 'get', return_value=fake),
+                ):
+                    self.assertEqual(
+                        rotate_commands.keeps_session(store, 'plan'), expected
+                    )
 
     def test_a_decision_reads_the_context_once_and_says_nothing_where_sessions_are_not_reused(
         self,
@@ -23399,17 +23401,16 @@ class RotationReasonTests(unittest.TestCase):
         fake = mock.Mock(reuses_sessions=True)
         fake.context.return_value = (0.1, False)
         with mock.patch.object(rotate_commands.mux, 'get', return_value=fake):
-            reasons = []
-            kept = rotate_commands.keeps_session(
-                store, str(briefs / '002-b.md'), reasons
+            brief = str(briefs / '002-b.md')
+            self.assertEqual(
+                rotate_commands.keeps_session(store, 'brief', brief),
+                ('app, context 10%', ''),
             )
-            self.assertEqual((kept, reasons), ('app, context 10%', []))
             fake.context.return_value = (0.5, False)
             self.assertEqual(
-                rotate_commands.keeps_session(store, str(briefs / '002-b.md'), reasons),
-                '',
+                rotate_commands.keeps_session(store, 'brief', brief),
+                ('', 'context 50% >= 50%'),
             )
-            self.assertEqual(reasons, ['context 50% >= 50%'])
         self.assertEqual(fake.context.call_count, 2)
         self.assertEqual(fake.context_used.call_count, 0)
         self.assertEqual(fake.compacted.call_count, 0)
@@ -24915,7 +24916,9 @@ class GitStoreTests(unittest.TestCase):
         ctx = Context('pstack-pair', '/x', self.store, 'Pair', (), (), 21, '')
         with (
             mock.patch.object(
-                rotate_commands, 'keeps_session', return_value='pstack, context 10%'
+                rotate_commands,
+                'keeps_session',
+                return_value=('pstack, context 10%', ''),
             ),
             mock.patch.object(rotate_commands, 'archive_retired'),
             contextlib.redirect_stdout(io.StringIO()),

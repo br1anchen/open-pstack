@@ -21458,6 +21458,7 @@ class AmpKitchenTests(KitchenScriptTests):
         """A consultant just started and a sidekick the round rotates are both in their bootstrap turns; each gets the plan, which waits behind
         that turn, instead of the round refusing a working consultant after it already rotated the sidekick."""
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        self.set_context(_context(50000, 0))
         self.run_sh(
             'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
             '--', '--model', 'c/one', code=4,
@@ -23920,7 +23921,7 @@ class AmpKitchenTests(KitchenScriptTests):
         self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
         out = self.finish_unit('002', 'two', ['src/**', 'tests/**'], 'src/two.py')
         self.assertIn(
-            'kept: the amp sidekick keeps its session for this routine unit (app, context 10%)',
+            'kept: the amp sidekick keeps its session for this unit (app, context 10%)',
             out,
         )
         self.assertNotIn('rotated:', out)
@@ -24476,6 +24477,68 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertNotIn('rotate:', out)
         self.assertEqual(self.rotate_events(), [])
 
+    def test_an_escalated_unit_in_the_area_of_the_last_one_keeps_the_sidekick_thread(
+        self,
+    ):
+        """Four of ten recorded rotations were for risk alone, in the same area with room in the context."""
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        self.previous_brief_header('risk: routine', 'risk: escalated')
+        # The last unit touched another area too; this one stays inside what the thread has read.
+        self.previous_brief_header('profiles: app', 'profiles: app, docs')
+        out = self.finish_unit('002', 'two', ['src/**', 'tests/**'], 'src/two.py')
+        self.assertIn(
+            'kept: the amp sidekick keeps its session for this unit (app, context 10%)',
+            out,
+        )
+        self.assertEqual(self.rotate_events(), [])
+
+    def plan_round(self, seq, risk='routine'):
+        plan = self.store / f'plans/{seq}-api.md'
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text(f'# Plan {seq}: api\n\nrisk: {risk}\n')
+        return self.run_sh(
+            'discuss', str(self.store), str(plan), '--timeout', '1', code=None
+        )
+
+    def test_a_plan_keeps_the_sidekick_thread_and_the_brief_after_it_decides_by_its_area(
+        self,
+    ):
+        sidekick = amp_thread(1)
+        for slug, scope, started in (
+            ('two', ['src/**', 'tests/**'], '1'),
+            ('guide', ['docs/**'], '2'),
+        ):
+            with self.subTest(slug):
+                if slug == 'two':
+                    self.finish_unit('001', 'one', scope, 'src/one.py')
+                out = self.plan_round('002')
+                self.assertEqual(
+                    out.count(
+                        'kept: the amp sidekick keeps its session for this plan (context 10%)'
+                    ),
+                    1,
+                    out,
+                )
+                self.assertIn('PLAN', self.thread_messages(sidekick)[-1])
+                seq = '003' if slug == 'two' else '004'
+                self.assertEqual((self.fake / 'amp-started').read_text(), '1')
+                if slug == 'two':
+                    self.assertIn(
+                        'for this unit', self.finish_unit(seq, slug, scope, 'src/2.py')
+                    )
+                else:
+                    b = self.brief(seq, slug, scope, verify=['true'])
+                    out = self.run_sh('dispatch', str(self.store), str(b), code=4)
+                    self.assertIn('rotate: profiles app vs docs', out)
+                self.assertEqual((self.fake / 'amp-started').read_text(), started)
+
+    def test_a_plan_for_a_sidekick_with_a_full_context_goes_to_a_fresh_thread(self):
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        self.set_context(_context(50000, 0))
+        out = self.plan_round('002')
+        self.assertIn('rotate: context 50% >= 50%\n', out)
+        self.assertIn('PLAN', self.thread_messages(amp_thread(2))[-1])
+
     def fix_of_unit_one(self, report_branch):
         """Unit 001 done (its report names `report_branch`), escalated, then revise's fix brief for it in another area: 002-one-fix, playbook
         review-fix, whose Context names 001's brief."""
@@ -24522,7 +24585,7 @@ class AmpKitchenTests(KitchenScriptTests):
     ):
         b = self.fix_of_unit_one('elsewhere')
         out = self.run_sh('dispatch', str(self.store), str(b), code=None)
-        self.assertIn('rotate: risk escalated/routine\n', out)
+        self.assertIn('rotate: profiles app vs docs\n', out)
         self.assertNotIn('kept:', out)
         self.assertEqual((self.fake / 'amp-started').read_text(), '2')
 
@@ -26270,11 +26333,6 @@ ROTATION_REASON_CASES = [
     ('compacted', _ROTATION_SRC, lambda t: t.set_context(_context(1000, 1))),
     ('context unreadable', _ROTATION_SRC, lambda t: t.set_context('not json\n')),
     ('previous brief missing', _ROTATION_SRC, lambda t: t.previous_brief_gone()),
-    (
-        'risk escalated/routine',
-        _ROTATION_SRC,
-        lambda t: t.previous_brief_header('risk: routine', 'risk: escalated'),
-    ),
 ]
 
 

@@ -103,7 +103,9 @@ def bootstrap_ready(store):
     )
 
 
-def require_fresh_session(store):
+def require_fresh_session(store, plan=False):
+    """Refuses a task for a sidekick whose last unit is done and that was not rotated, or whose bootstrap is open. A plan goes to a sidekick that
+    rotate_if_due kept for it, whose rotation stays due until the next brief."""
     if bootstrap_ready(store):
         settle_ready(store, 'sidekick')
     sidekick = peek(load(store), 'sidekick')
@@ -116,7 +118,10 @@ def require_fresh_session(store):
         if mux.get().queues_messages:
             # The message waits behind the bootstrap turn and is read after READY.
             return
-    if rotation_required(store) or sidekick.get('bootstrap_pending') is True:
+    kept_for_plan = plan and mux.get().reuses_sessions
+    if (rotation_required(store) and not kept_for_plan) or sidekick.get(
+        'bootstrap_pending'
+    ) is True:
         raise FreshSessionRequired(
             f'the {kind} sidekick needs a fresh session or a successful bootstrap before another task; inspect READY and run pair.sh rotate '
             f'{store} after a completed task. The queue is preserved.'
@@ -196,7 +201,7 @@ def send_message(ctx, store, file, kind, now=None):
         check_scope(file, text_at(pair, 'git_root') or text_at(pair, 'cwd'))
     name = text_at(peek(pair, 'sidekick'), 'name')
     amp.require_awake(store, mux.get().role_thread(name))
-    require_fresh_session(store)
+    require_fresh_session(store, plan=kind == 'PLAN')
     status = agent_status(name)
     if status == 'working' and not took_a_brief(pair):
         # A thread still in its bootstrap turn reads the queued message after its READY; one past READY is waited out.

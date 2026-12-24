@@ -44,7 +44,6 @@ from ..store import (
     pair_file,
     peek,
     read_flag,
-    risk_of,
     rotation_required,
     settle_ready,
     text_at,
@@ -199,12 +198,10 @@ def fixes_previous(store, brief, previous):
 
 def session_decision(store, brief):
     """(kept, why) of the sidekick's session for `brief`: the profiles and context ('app, context 10%') it keeps for, or '' and the reason it rotates.
-    The session is kept only where a fresh one costs minutes (mux reuses_sessions, Amp threads), and only when the unit it finished and this one
-    are both routine, in the same profiles, or this one is the fix brief of the unit it finished on the same branch (fixes_previous), and its
-    context is under PAIR_REUSE_CONTEXT_PCT (50) percent of the window and never compacted. A context the backend cannot read rotates. The context
-    is read here once, so the reason and the action come from one observation."""
-    m = mux.get()
-    if not m.reuses_sessions:
+    The session is kept only where a fresh one costs minutes (mux reuses_sessions, Amp threads), and only when the profiles of the unit it finished
+    hold this one's or the other way round (one area, whatever the risk), or this one is the fix brief of the unit it finished on the same branch
+    (fixes_previous), and its context has room (context_room)."""
+    if not mux.get().reuses_sessions:
         return '', ''
     previous = field(store, 'dispatch', 'brief')
     if not (brief and previous and os.path.isfile(previous)):
@@ -213,15 +210,18 @@ def session_decision(store, brief):
     if branch:
         kept = f'fix of {unit_name(previous)} on {branch}'
     else:
-        before, after = risk_of(previous), risk_of(brief)
-        if before != 'routine' or after != 'routine':
-            return '', f'risk {before}/{after}'
         area, earlier = profiles_of(brief), profiles_of(previous)
-        if not area or area != earlier:
+        if not (area and earlier and (area <= earlier or earlier <= area)):
             return '', f'profiles {profiles_label(earlier)} vs {profiles_label(area)}'
         kept = ', '.join(sorted(area))
-    name = field(store, 'sidekick', 'name')
-    used, compacted = m.context(name)
+    room, why = context_room(store)
+    return (f'{kept}, {room}', '') if room else ('', why)
+
+
+def context_room(store):
+    """('context 10%', '') while the sidekick's context is under PAIR_REUSE_CONTEXT_PCT (50) percent of its window and never compacted, else '' and
+    why it has no room. A context the backend cannot read has none. It is read here once, so the reason and the action come from one observation."""
+    used, compacted = mux.get().context(field(store, 'sidekick', 'name'))
     if compacted:
         return '', 'compacted'
     if used is None:
@@ -229,27 +229,18 @@ def session_decision(store, brief):
     limit = env_int('PAIR_REUSE_CONTEXT_PCT', 50)
     if used * 100 >= limit:
         return '', f'context {round(used * 100)}% >= {limit}%'
-    return f'{kept}, context {round(used * 100)}%', ''
+    return f'context {round(used * 100)}%', ''
 
 
-def keeps_session(store, brief, reasons):
-    """Why the sidekick keeps its session for `brief` ('' when it rotates, and then session_decision's reason is appended to `reasons`)."""
-    kept, why = session_decision(store, brief)
-    if not kept:
-        reasons.append(why)
-    return kept
-
-
-def rotation_reason(what, failed_over, reasons):
-    """Why the sidekick starts fresh, for the `rotate:` line and the rotate event: '' where a fresh session costs little (a mux that does not
-    reuse sessions rotates every time, so there is nothing to say). `reasons` is what keeps_session collected."""
+def keeps_session(store, what, brief=''):
+    """(kept, why) of the sidekick's session for the `what` ('brief' or 'plan') about to be sent, ('', '') where a fresh session costs little (a mux
+    that does not reuse sessions rotates every time, so there is nothing to say). A plan names no profiles: it keeps the session while its context
+    has room, and the brief that follows it decides by its area."""
     if not mux.get().reuses_sessions:
-        return ''
-    if failed_over:
-        return 'failed over'
-    if what != 'brief':
-        return what
-    return reasons[0] if reasons else ''
+        return '', ''
+    if count(peek(load(store), 'sidekick'), 'chain_index') > 0:
+        return '', 'failed over'
+    return session_decision(store, brief) if what == 'brief' else context_room(store)
 
 
 class Sweep:
@@ -393,7 +384,7 @@ def threads(ctx, args):
 def rotate_if_due(ctx, store, what, brief=''):
     """The sidekick is rotated before the next brief or plan once its last unit is done, so the rotation costs the master no extra wake. Partial
     or blocked work never sets rotation_required and keeps its session. A replacement whose READY is still pending is left to its bootstrap:
-    send refuses until it is ready. Where a fresh session costs minutes, a routine brief in the area of the unit just done keeps the session
+    send refuses until it is ready. Where a fresh session costs minutes, a brief in the area of the unit just done, or a plan, keeps the session
     while its context has room (keeps_session)."""
     if not os.path.isfile(f'{store}/pair.json'):
         return
@@ -406,27 +397,20 @@ def rotate_if_due(ctx, store, what, brief=''):
         settle_ready(store, 'sidekick')
     if read_flag(store, 'sidekick.bootstrap_pending') is True:
         return
-    failed_over = count(peek(load(store), 'sidekick'), 'chain_index') > 0
-    reasons = []
-    kept = (
-        ''
-        if failed_over
-        else keeps_session(store, brief, reasons)
-        if what == 'brief'
-        else ''
-    )
+    kept, why = keeps_session(store, what, brief)
     if kept:
-        clear_rotation(store)
+        # After a plan the rotation stays due, so that the brief it leads to is decided too; send lets a plan through (require_fresh_session).
+        if what == 'brief':
+            clear_rotation(store)
         if is_git(store):
             event(store, 'master', 'reuse', brief, f'sidekick: {kept}')
             gitstore.publish_role(store, 'master')
         else:
             event(store, 'sidekick', 'reuse', brief, kept)
         sys.stdout.write(
-            f'kept: the {field(store, "sidekick", "kind")} sidekick keeps its session for this {"fix" if kept.startswith("fix of ") else "routine unit"} ({kept})\n'
+            f'kept: the {field(store, "sidekick", "kind")} sidekick keeps its session for this {"plan" if what == "plan" else "fix" if kept.startswith("fix of ") else "unit"} ({kept})\n'
         )
         return
-    why = rotation_reason(what, failed_over, reasons)
     if why:
         sys.stdout.write(f'rotate: {why}\n')
     # The report lands a moment before the sidekick's turn ends.

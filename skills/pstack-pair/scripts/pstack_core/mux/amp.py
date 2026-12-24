@@ -851,7 +851,7 @@ class Amp(Subagents):
     handoff_next = "next: end your turn; the role's thread writes the ready file, and its reply arrives here as a message that names the sync to run first\n"
 
     # A new role thread costs minutes (orb start, setup, the build install, sync, the joo build), so a sidekick keeps its thread across
-    # routine units in one area until its context fills.
+    # units in one area until its context fills.
     reuses_sessions = True
     # `amp threads continue -ox` queues a message behind a running turn; the CLI has no way to steer one.
     steers_running = False

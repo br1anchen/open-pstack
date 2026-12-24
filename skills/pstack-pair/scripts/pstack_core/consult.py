@@ -170,7 +170,7 @@ def send_plan(ctx, store, plan, seq, round_):
     """Sends the plan to each role of the round that has not answered it; their answers are waited on with the roles that had."""
     wait_on = list(round_.wait_on)
     if 'sidekick' in round_.send:
-        require_fresh_session(store)
+        require_fresh_session(store, plan=True)
     # Every recipient is checked before the first gets the plan: a snoozed one must not leave the round half sent.
     for role in round_.send:
         amp.require_awake(store, mux.get().role_thread(field(store, role, 'name')))

@@ -106,7 +106,7 @@ the host's delegation restrictions.
   [Amp threads](../../pstack-kitchen/SKILL.md#amp-threads). Prefer it over
   create_thread by hand for a kitchen. A new role thread costs two to three
   minutes (orb start, setup, the build install, sync, the joo build), so the
-  sidekick keeps its thread across routine units in one area and for the fix
+  sidekick keeps its thread across units in one area, for a plan and for the fix
   of the unit it just finished, and rotates on context pressure or an area
   change; the verifier stays fresh for escalated
   units and landings, while routine profiles verify in `batch` or `gates`

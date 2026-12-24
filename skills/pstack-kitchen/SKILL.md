@@ -434,20 +434,23 @@ unset.
   starts, runs the project's setup, installs the build, syncs and builds
   joo. The rotation policy spends that on fresh context only where it buys
   something:
-  - The sidekick keeps its thread across consecutive routine units in the
-    same profiles: `dispatch` prints `kept: the amp sidekick keeps its
-    session for this routine unit (<profiles>, context N%)`. It also keeps
+  - The sidekick keeps its thread across consecutive units in one area,
+    routine or escalated: the profiles of one hold all of the other's.
+    `dispatch` prints `kept: the amp sidekick keeps its session for this unit
+    (<profiles>, context N%)`. It keeps it for a plan too (`for this plan
+    (context N%)`), and the brief that follows the plan decides by its area,
+    since a plan names no profiles. It also keeps
     it for the fix brief `revise` wrote for the unit it just finished, whatever
     its risk or profiles, when that unit's report names the branch the work
     tree is on: `kept: ... for this fix (fix of <unit> on <branch>, context
     N%)`. Otherwise it rotates when
-    the next unit is escalated, its profiles differ, or the thread has used
+    neither unit's profiles hold the other's, or the thread has used
     `PAIR_REUSE_CONTEXT_PCT` (50) percent of its context window or compacted
     (`amp threads context`, read once per decision). Every rotation, a manual
     one included, says why before it starts,
-    `rotate: <reason>` (`previous brief missing`, `risk <prev>/<next>`,
+    `rotate: <reason>` (`previous brief missing`,
     `profiles <a> vs <b>`, `context unreadable`, `context N% >= 50%`,
-    `compacted`, `failed over`, `plan`, or `manual` for `kitchen.sh rotate`
+    `compacted`, `failed over`, or `manual` for `kitchen.sh rotate`
     itself), and the `rotate` event's detail
     carries it (`generation:N reason:<reason>`); Herdr and Rex rotate every
     time and print nothing. A new sidekick generation starts with
