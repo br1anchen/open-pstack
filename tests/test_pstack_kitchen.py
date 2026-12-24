@@ -21325,37 +21325,30 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn('\tsend-stop\t', (self.store / 'events.tsv').read_text())
         self.assertFalse((self.store / 'queue').exists())
 
-    def test_close_refuses_with_every_snoozed_role_named_and_stops_none_until_they_are_woken(
+    def test_close_ends_and_archives_snoozed_role_threads_without_waking_or_messaging_them(
         self,
     ):
-        sidekick, consultant = amp_thread(1), amp_thread(2)
+        threads = {amp_thread(1): 'sidekick', amp_thread(2): 'consultant'}
         self.run_sh(
             'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
             '--', '--model', 'c/one', code=4,
         )  # fmt: skip
-        self.snooze_rows((consultant, 'consultant'))
+        for role, name in (('reports', 'sidekick'), ('advice', 'consultant')):
+            ready = self.store / role / '000-ready.md'
+            ready.parent.mkdir(exist_ok=True)
+            ready.write_text(f'status: done\nrole: {name}\n')
+        self.nest_all()
+        self.snooze_rows(*threads.items())
+        for thread in threads:
+            self.set_state(thread, 'idle', '2999-01-01T00:00:00.000Z')
         self.no_feedback()
-        before = self.store_snapshot()
-        out = self.run_sh('close', str(self.store), '--force', code=5)
-        self.assertIn(
-            f'snoozed: {consultant} is snoozed; call update_thread(thread={consultant}, snooze="off")',
-            out,
-        )
-        self.assertNotIn(sidekick, out.split('snoozed:', 1)[1].split('\n', 1)[0])
-        self.assertEqual(self.store_snapshot(), before)
-        self.assertNotIn('closed ', out)
-        self.snooze_rows((sidekick, 'sidekick'))
-        out = self.run_sh('close', str(self.store), '--force', code=5)
-        self.assertIn(f'snoozed: {consultant}, {sidekick} are snoozed; ', out)
-        for thread in (sidekick, consultant):
-            self.assertIn(f'call update_thread(thread={thread}, snooze="off")', out)
-        self.assertIn(f'--wake {consultant} {sidekick}, then run this again', out)
-        self.assertEqual(self.store_snapshot(), before)
-        for thread in (sidekick, consultant):
-            self.run_sh('snooze', str(self.store), '--wake', thread)
-        out = self.run_sh('close', str(self.store), '--force', code=None)
+        sent = {thread: self.thread_messages(thread) for thread in threads}
+        out = self.run_sh('close', str(self.store), '--force')
         self.assertNotIn('snoozed:', out)
-        self.assertIn('closed ', out)
+        for thread, role in threads.items():
+            self.assertIn(f'closed {role} demo-{role} ', out)
+            self.assertIn(f'archived {thread} ({role}): the run is closed', out)
+            self.assertEqual(self.thread_messages(thread), sent[thread])
 
     def test_dispatch_to_a_snoozed_sidekick_prints_only_the_refusal_and_archives_nothing(
         self,

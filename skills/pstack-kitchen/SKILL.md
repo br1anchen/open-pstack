@@ -624,7 +624,8 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   start. Every message or relay the kitchen sends to a thread recorded snoozed
   refuses before it records, clears or logs anything: `dispatch` (before
   classify, the playbook and the archive sweep, unless it rotates to a fresh
-  thread), `discuss`, `consult`, `steer`, `stop` and `close`. The refusal names
+  thread), `discuss`, `consult`, `steer` and `stop`. `close` sends an Amp thread
+  nothing, so it ends and archives snoozed threads as they are. The refusal names
   every snoozed thread the command would message, with `update_thread(thread=<T>,
   snooze="off")` and `kitchen.sh snooze <store> --wake <T>...`. `queue` only holds
   a brief and `verify` starts a fresh verifier thread, so neither sends to a

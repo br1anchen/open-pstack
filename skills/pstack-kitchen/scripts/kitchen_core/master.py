@@ -274,13 +274,6 @@ def close(ctx, args):
                 f'the sidekick is working; kitchen.sh stop {store} first, or pass --force',
                 5,
             )
-    amp.require_awake(
-        store,
-        *(
-            mux.get().role_thread(field(store, role, 'name'))
-            for role in ('verifier', 'consultant', 'sidekick')
-        ),
-    )
     sys.stdout.write(f'retro: {retro_line(store, counters(store))}\n')
     if synced := sync_state(store, push=True):
         sys.stdout.write(synced + '\n')
