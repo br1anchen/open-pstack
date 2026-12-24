@@ -363,19 +363,73 @@ def stamp_composition(store, brief, composition):
     return True
 
 
-def composition_lines(composition):
-    """The classify output for a composition: the workflow and overlays, each exclusion, then the master's parts."""
+FOLDED_REASONS = ('escalate path', 'dependency manifest')
+FOLD_SHOWN = 3
+
+
+def escalate_lines(reasons):
+    """One `escalate:` line per reason, the paths that share a FOLDED_REASONS kind on one line with their count and the first few names."""
+    paths = {kind: [] for kind in FOLDED_REASONS}
+    for reason in reasons:
+        kind, _, path = reason.partition(': ')
+        if kind in paths:
+            paths[kind].append(path)
+    lines = []
+    for reason in reasons:
+        kind, _, path = reason.partition(': ')
+        same = paths.get(kind, [])
+        if len(same) < 2:
+            lines.append(f'escalate: {reason}')
+        elif path == same[0]:
+            more = len(same) - FOLD_SHOWN
+            lines.append(
+                f'escalate: {kind}: {len(same)} paths: {", ".join(same[:FOLD_SHOWN])}'
+                + (f' and {more} more' if more > 0 else '')
+            )
+    return lines
+
+
+STEP_PART = re.compile(r'(.+)\.step-([0-9]+)')
+
+
+def composition_lines(store, unit, composition):
+    """The classify output for a composition: the workflow and overlays, each exclusion, then the master's parts. A workflow's numbered steps
+    share one line that counts them and says how to read one."""
     ids = [o['id'] for o in composition['overlays']['selected']]
     lines = [f'playbooks: {" + ".join([composition["workflow"], *ids])}']
     lines += [
         f'excluded: {o["id"]} ({o["reason"]})'
         for o in composition['overlays']['excluded']
     ]
-    for part in composition['roles']['master']:
+    parts = composition['roles']['master']
+    steps = {}
+    for part in parts:
+        if step := STEP_PART.fullmatch(part['id']):
+            steps.setdefault(step.group(1), []).append(step.group(2))
+    for part in parts:
+        step = STEP_PART.fullmatch(part['id'])
+        numbers = steps[step.group(1)] if step else []
+        if step and len(numbers) > 1:
+            if step.group(2) == numbers[0]:
+                lines.append(
+                    f'master: {step.group(1)} steps {", ".join(numbers)} ({len(numbers)}) are yours; read one with '
+                    f'kitchen.sh playbook-part {store} {unit} master {step.group(1)}.step-<n>'
+                )
+            continue
         first = next((x.strip() for x in part['text'].split('\n') if x.strip()), '')
         first = first.lstrip('#').strip()
         lines.append(f'master: {part["id"]} {first[:100]}')
     return lines
+
+
+def record_composition(store, brief, composition):
+    """Stamps the brief's composition and prints its lines, or removes an earlier stamp when the brief composes no playbook."""
+    if not composition:
+        unstamp_composition(store, brief)
+        return
+    stamp_composition(store, brief, composition)
+    for line in composition_lines(store, unit_number(brief), composition):
+        sys.stdout.write(f'{line}\n')
 
 
 def fence_opening(lines, at):
@@ -484,7 +538,7 @@ def classify_brief(store, brief):
         f'profiles: {", ".join(profiles)}',
         f'verify: {verify_line}',
         *steps_lines,
-        *(f'escalate: {reason}' for reason in escalate),
+        *escalate_lines(escalate),
         *stamp_security(brief, data.get('security') or []),
     ]
     lines += [f'warn: {warning}' for warning in data.get('warnings') or []]
@@ -498,13 +552,7 @@ def classify_brief(store, brief):
             "bookkeeping: the Scope is outside the repo or in the run's store; gates only, nothing to escalate"
         )
     sys.stdout.write(''.join(f'{line}\n' for line in lines))
-    if not composition:
-        unstamp_composition(store, brief)
-    if composition:
-        stamp_composition(store, brief, composition)
-        sys.stdout.write(
-            ''.join(f'{line}\n' for line in composition_lines(composition))
-        )
+    record_composition(store, brief, composition)
     first_reason = escalate[0] if escalate else ''
     if (
         risk == 'escalated'

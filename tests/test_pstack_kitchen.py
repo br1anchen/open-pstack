@@ -6357,7 +6357,41 @@ esac
         self.assertIn('playbooks: bug-fix + daily-coaching + rust-engine\n', out)
         self.assertIn('master: session-shape Session shape', out)
         for part in self.composition()['roles']['master']:
-            self.assertIn(f'master: {part["id"]} ', out)
+            if '.step-' not in part['id']:
+                self.assertIn(f'master: {part["id"]} ', out)
+
+    def test_classify_counts_the_masters_playbook_steps_on_one_readable_line(self):
+        b = self.brief('001', 'util', ['src/**'], playbook='feature')
+        out = self.run_sh('classify', str(self.store), str(b))
+        ids = [p['id'] for p in self.composition()['roles']['master']]
+        steps = [i.removeprefix('feature.step-') for i in ids if '.step-' in i]
+        self.assertGreater(len(steps), 1)
+        [line] = [x for x in out.splitlines() if x.startswith('master: feature steps')]
+        read = f'kitchen.sh playbook-part {self.store} 001 master feature.step-'
+        self.assertEqual(
+            line,
+            f'master: feature steps {", ".join(steps)} ({len(steps)}) are yours; read one with {read}<n>',
+        )
+        self.assertNotIn('master: feature.step-', out)
+        self.run_sh(
+            'playbook-part',
+            str(self.store),
+            '001',
+            'master',
+            f'feature.step-{steps[0]}',
+        )
+
+    def test_classify_folds_the_escalate_paths_into_one_counted_line(self):
+        names = [f'contracts/{n}.json' for n in 'abcde']
+        for name in names:
+            self.write(name, '{}\n')
+        self.commit('contracts')
+        b = self.brief('001', 'util', names)
+        out = self.run_sh('classify', str(self.store), str(b))
+        self.assertEqual(
+            [x for x in out.splitlines() if x.startswith('escalate: escalate')],
+            [f'escalate: escalate path: 5 paths: {", ".join(names[:3])} and 2 more'],
+        )
 
     def test_classify_prints_what_a_without_excluded(self):
         self.use_overlays()
