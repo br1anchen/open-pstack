@@ -22008,6 +22008,24 @@ class BundleMergeTests(unittest.TestCase):
         )
         return str(path)
 
+    def test_a_synced_advice_keeps_the_time_its_role_wrote_it(self):
+        (self.store / 'advice').mkdir()
+        self.write('advice/001-x-c1.md', 'first\n')
+        advice = self.store / 'advice/001-x-c1.md'
+        os.utime(advice, ns=(1_000_000_000, 1_000_000_000))
+        path = self.pack('a.tgz')
+        advice.unlink()
+        self.bundle.apply(path)
+        self.assertEqual(advice.stat().st_mtime_ns, 1_000_000_000)
+        # The same message synced after a later answer was pulled brings back neither the earlier answer nor its time.
+        for text in ('second\n', 'first\n'):
+            with self.subTest(text):
+                self.write('advice/001-x-c1.md', text)
+                os.utime(advice, ns=(2_000_000_000, 2_000_000_000))
+                self.bundle.apply(path)
+                self.assertEqual(self.read('advice/001-x-c1.md'), text)
+                self.assertEqual(advice.stat().st_mtime_ns, 2_000_000_000)
+
     SHOT = 'verdicts/001-u-v1-evidence/verifier/shot.png'
 
     def with_evidence(self):

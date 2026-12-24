@@ -23,6 +23,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+import zlib
 
 from .. import bundle, git, gitstore
 from ..argv import Spec, read
@@ -256,10 +257,15 @@ def export(thread):
     return doc
 
 
+def title_of(doc):
+    """The title of an exported thread, '' when it has none."""
+    title = doc.get('title')
+    return title if isinstance(title, str) else ''
+
+
 def thread_title(thread):
     """The title of the thread, '' when amp cannot say."""
-    title = export(thread).get('title')
-    return title if isinstance(title, str) else ''
+    return title_of(export(thread))
 
 
 def rename_thread(thread, title):
@@ -296,15 +302,25 @@ def holds(doc, msg_id):
     return f'{MSG_ID} {msg_id}' in json.dumps(doc.get('messages') or [])
 
 
-# The line notify prints last for a verdict or advice: the store-relative path, the digest it quotes, and the file gzipped in base64, on one line
-# so that a `| tail` keeps it. The master takes the file from the role thread's export (pull_sent) while the message that carries it waits behind
+# The line notify prints last for a verdict or advice: the store-relative path, a digest, the file's mtime in nanoseconds, and the file gzipped in
+# base64, on one line so that a `| tail` keeps it. The digest covers the sending thread's id too (file_line_digest): the export also holds every
+# diff, log and page the role read, and a line planted there cannot name a thread that did not exist when it was written.
+# It is no guard against code the role runs, which sees AMP_THREAD_ID and could as well run notify. The master takes the file from the role thread's export (pull_sent) while the message that carries it waits behind
 # its turn. Files of other directories carry commits or need none, and a file whose line would pass FILE_LINE_MAX travels only in the message.
 FILE_MARK = 'pstack-file:'
 FILE_DIRS = ('verdicts', 'advice')
 FILE_LINE_MAX = 65536
 FILE_RE = re.compile(
-    rf'{FILE_MARK} ((?:{"|".join(FILE_DIRS)})/[A-Za-z0-9._-]+\.md) ([0-9a-f]{{12}}) ([A-Za-z0-9+/]+=*)'
+    rf'{FILE_MARK} ((?:{"|".join(FILE_DIRS)})/[A-Za-z0-9._-]+\.md) ([0-9a-f]{{12}}) ([0-9]{{1,20}}) ([A-Za-z0-9+/]+=*)'
 )
+
+
+def file_line_digest(thread, rel, mtime, payload):
+    """The digest of a file line that `thread` printed."""
+    text = '\n'.join((thread, rel, mtime, payload))
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 # What `kitchen.sh step` prints while its gates run, and what it prints once they ended (a pass, no profile, or a failure's next step).
 STEP_RUNNING_RE = re.compile(r'gates: still running for ([0-9a-f]{9})')
 STEP_ENDED_RE = re.compile(
@@ -935,7 +951,10 @@ class Amp(Subagents):
         rel = os.path.relpath(os.path.realpath(path), os.path.realpath(store))
         with open(path, 'rb') as f:
             data = f.read()
-        line = f'{FILE_MARK} {rel} {hashlib.sha256(data).hexdigest()[:12]} {base64.b64encode(gzip.compress(data, mtime=0)).decode()}'
+            mtime = str(os.fstat(f.fileno()).st_mtime_ns)
+        payload = base64.b64encode(gzip.compress(data, mtime=0)).decode()
+        digest = file_line_digest(own_thread(), rel, mtime, payload)
+        line = f'{FILE_MARK} {rel} {digest} {mtime} {payload}'
         return line if FILE_RE.fullmatch(line) and len(line) <= FILE_LINE_MAX else ''
 
     def pull_sent(self, store, name):
@@ -944,21 +963,27 @@ class Amp(Subagents):
             return []
         latest = {}
         for m in FILE_RE.finditer(json.dumps(export(thread).get('messages') or [])):
-            latest[m.group(1)] = m.group(2, 3)
+            rel, digest, mtime, payload = m.groups()
+            if digest != file_line_digest(thread, rel, mtime, payload):
+                continue
+            # The role may print an earlier line again after a later one.
+            if rel not in latest or int(mtime) >= int(latest[rel][0]):
+                latest[rel] = mtime, payload
         pulled = {}
-        for rel, (digest, payload) in sorted(latest.items()):
+        for rel, (mtime, payload) in sorted(latest.items()):
             path = os.path.join(store, rel)
-            if os.path.exists(path):
+            # A copy older than the one the role sent is its earlier answer, pulled in this same turn.
+            if os.path.exists(path) and os.stat(path).st_mtime_ns >= int(mtime):
                 continue
             try:
                 data = gzip.decompress(base64.b64decode(payload))
-            except (ValueError, OSError, EOFError):
-                continue
-            if hashlib.sha256(data).hexdigest()[:12] != digest:
+            except (ValueError, OSError, EOFError, zlib.error):
                 continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(f'{path}.pulled', 'wb') as f:
                 f.write(data)
+            # The time the role wrote it, so advice on a plan the master revised since does not read as an answer to the revision.
+            os.utime(f'{path}.pulled', ns=(int(mtime), int(mtime)))
             os.replace(f'{path}.pulled', path)
             pulled[rel] = data
         record_received(store, pulled)

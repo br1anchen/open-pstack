@@ -103,6 +103,36 @@ def store_files(store, evidence=False):
     return files, listed
 
 
+def written_times(store, files):
+    """{relative path: mtime in nanoseconds} of the advice and verdicts among files. They are ordered by the time their role wrote them, which a
+    file pulled from the role's thread keeps too, so a synced one must not count as written when it arrived."""
+    return {
+        rel: os.lstat(os.path.join(store, rel)).st_mtime_ns
+        for rel in files
+        if rel.startswith(('advice/', 'verdicts/')) and not is_evidence(rel)
+    }
+
+
+def outdated(store, written):
+    """The advice and verdicts this side holds in a copy written after the sender's: a message that waited in the queue behind a pull of its
+    successor must not bring the earlier answer, or its time, back."""
+    return {
+        rel
+        for rel, at in written.items()
+        if isinstance(at, int)
+        and os.path.lexists(os.path.join(store, rel))
+        and os.lstat(os.path.join(store, rel)).st_mtime_ns > at
+    }
+
+
+def restore_times(store, files, written):
+    """Gives each file that now holds the sender's content the time the sender had for it (written_times)."""
+    now, _ = store_files(store)
+    for rel, at in written.items():
+        if isinstance(at, int) and rel in files and now.get(rel) == files[rel]:
+            os.utime(os.path.join(store, rel), ns=(at, at), follow_symlinks=False)
+
+
 def member_bytes(tar, member):
     f = tar.extractfile(member)
     return f.read() if f is not None else b''
@@ -260,6 +290,7 @@ def pack(store, path, sender, to, agents, text='', branches=False):
         'agents': agents,
         'text': text,
         'files': sorted(listed),
+        'written': written_times(store, files),
         'git': {
             'root': root,
             'head': head or '',
@@ -948,9 +979,13 @@ def apply(path, base=None, reply=None):
     ready, imported = import_git(manifest, gitdata)
     os.makedirs(store, exist_ok=True)
     sender = manifest.get('from_name') or manifest.get('from') or 'the sender'
+    written = manifest.get('written') or {}
+    for rel in outdated(store, written):
+        files.pop(rel, None)  # still listed, so merge_store leaves ours alone
     lines = merge_store(
         store, files, set(manifest.get('files') or ()), base_files, reply
     )
+    restore_times(store, files, written)
     lines += imported
     if ready:
         lines += move_git(manifest, sender, keep)
