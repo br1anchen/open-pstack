@@ -263,6 +263,7 @@ class KitchenVariant(TrioVariant):
     PAIR_SKILL = 'pstack-kitchen'
     PAIR_PROG = 'kitchen.sh'
     STATE_DIR = 'kitchen/runs'
+    sidekick_spawn = ('--kind',)
     store_label = 'Kitchen'
     roles = ('sidekick', 'verifier', 'consultant')
     store_dirs = (

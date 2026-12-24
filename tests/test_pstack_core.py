@@ -20499,6 +20499,29 @@ class ClaudeSessionTests(unittest.TestCase):
         self.assertNotIn('session', entry)
 
 
+class SpawnWordsTests(unittest.TestCase):
+    """The spawn options a failed start prints: they start the sidekick alone, on its own model."""
+
+    def test_the_trio_names_the_sidekick_alone_and_the_others_its_kind(self):
+        sys.path.insert(0, str(root / 'skills/pstack-pair/scripts'))
+        from pstack_core import spawn
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        Path(tmp, 'pair.json').write_text('{}')
+        request = spawn.SpawnRequest('amp', args=('--model', 'x/y'))
+        for skill, words in (
+            ('pstack-pair', '--kind amp -- --model x/y'),
+            ('pstack-trio', '--only sidekick --sidekick amp -- --model x/y'),
+            ('pstack-kitchen', '--kind amp -- --model x/y'),
+        ):
+            with self.subTest(skill):
+                ctx = Context(
+                    skill, str(root / 'skills' / skill), '/s', 'Pair', (), (), 21, ''
+                )
+                self.assertEqual(spawn.spawn_words(ctx, tmp, request), words)
+
+
 class RanLabelTests(unittest.TestCase):
     """ran_label: the configured label, with the model the agent's own record says it ran."""
 

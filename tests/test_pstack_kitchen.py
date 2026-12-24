@@ -24764,22 +24764,91 @@ class AmpKitchenTests(KitchenScriptTests):
             'POST /spawn-with-message: 500 callback_timed_out\n'
         )
         out = self.run_sh('dispatch', str(self.store), str(b), code=3)
-        self.assertIn(
-            f'sidekick thread was never created; `kitchen.sh spawn {self.store} --kind amp` starts it again',
-            out,
-        )
+        self.assertIn('sidekick thread was never created; `kitchen.sh spawn ', out)
+        recovery = re.search(r'`kitchen\.sh (spawn .+)` starts it again', out)
+        assert recovery is not None
+        words = shlex.split(recovery.group(1))
+        self.assertEqual(words[:4], ['spawn', str(self.store), '--kind', 'amp'])
+        self.assertIn('--model', words)
         (self.fake / 'amp-ox-fail').unlink()
         out = self.run_sh('dispatch', str(self.store), str(b), code=5)
         self.assertIn(
             f'the amp sidekick thread was never created (its start failed); run spawn {self.store} to start it again',
             out,
         )
-        out = self.run_sh('spawn', str(self.store), '--kind', 'amp', code=4)
+        out = self.run_sh(*words, code=4)
         self.assertIn('has no thread (its start failed); starting it again', out)
+        started = self.models_started('demo-sidekick')
+        self.assertEqual(started[-1], words[words.index('--model') + 1])
         self.assertIn('take the sidekick role', self.thread_messages(amp_thread(2))[0])
         self.ready_path().write_text('status: done\n')
         self.run_sh('dispatch', str(self.store), str(b), code=None)
         self.assertIn('pstack-kitchen BRIEF', self.thread_messages(amp_thread(2))[-1])
+
+    def test_a_sidekick_that_never_started_on_its_fallback_keeps_its_chain_when_started_again(
+        self,
+    ):
+        sidekick = {
+            'chain': [
+                {'kind': 'amp', 'args': ['--model', m]}
+                for m in ('a/one', 'b/two', 'c/three', 'd/four')
+            ],
+            'chain_index': 1,
+            'fallback': {'kind': 'amp', 'args': ['--model', 'c/three']},
+            'bootstrap_pending': True,
+        }
+        pair = self.state()
+        pair['sidekick'].update(sidekick)
+        (self.store / 'pair.json').write_text(json.dumps(pair))
+        reg = Path(self.env['XDG_STATE_HOME']) / 'pstack/amp/registry.json'
+        doc = json.loads(reg.read_text())
+        doc['agents']['demo-sidekick']['thread'] = ''
+        reg.write_text(json.dumps(doc))
+        self.run_sh(
+            'spawn', str(self.store), '--kind', 'amp', '--', '--model', 'b/two', code=4
+        )
+        after = self.state()['sidekick']
+        self.assertEqual(after['chain'], sidekick['chain'])
+        self.assertEqual(after['chain_index'], 1)
+        self.assertEqual(self.models_started('demo-sidekick')[-1], 'b/two')
+        # The command a failed start prints names the recorded fallback, which the roster's would replace.
+        ctx = types.SimpleNamespace(
+            variant=types.SimpleNamespace(sidekick_spawn=('--kind',))
+        )
+        self.assertEqual(
+            spawn_mod.spawn_words(
+                ctx,
+                str(self.store),
+                spawn_mod.SpawnRequest('amp', args=('--model', 'b/two')),
+            ),
+            '--kind amp --fallback amp --fallback-arg --model --fallback-arg c/three -- --model b/two',
+        )
+        # A fallback named with the retry takes the place of the old one.
+        doc = json.loads(reg.read_text())
+        doc['agents']['demo-sidekick']['thread'] = ''
+        reg.write_text(json.dumps(doc))
+        self.run_sh(
+            'spawn', str(self.store), '--kind', 'amp', '--fallback', 'amp',
+            '--fallback-arg', '--model', '--fallback-arg', 'e/five', '--', '--model', 'b/two',
+            code=4,
+        )  # fmt: skip
+        self.assertEqual(
+            [e['args'][1] for e in self.state()['sidekick']['chain']],
+            ['a/one', 'b/two', 'e/five'],
+        )
+
+    def test_a_role_that_never_started_steps_down_its_chain_when_started_again(self):
+        self.role_chain_roster('consultant')
+        (self.fake / 'amp-ox-fail').write_text(
+            'POST /spawn-with-message: 500 callback_timed_out\n'
+        )
+        start = ('consultant', str(self.store), '--reason', 'contract')
+        self.run_sh(*start, code=3)
+        (self.fake / 'amp-ox-fail').unlink()
+        (self.fake / 'amp-preflight-fail').write_text('a/one\n')
+        out = self.run_sh(*start, code=4)
+        self.assertIn('failover: consultant amp a/one -> amp b/two (preflight: ', out)
+        self.assertEqual(self.models_started('demo-consultant')[-1], 'b/two')
 
     def set_master_context(self, percent, compacted=0):
         """What `amp threads context` reports for the master's thread: percent of its window used and its compaction count."""

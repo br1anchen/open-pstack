@@ -296,6 +296,8 @@ class TrioVariant(Variant):
     STATE_DIR = 'trio'
     store_label = 'Trio'
     roles = ('sidekick', 'consultant')
+    # --kind and the agent arguments would go to the consultant too.
+    sidekick_spawn = ('--only', 'sidekick', '--sidekick')
     store_dirs = (
         'plans',
         'briefs',

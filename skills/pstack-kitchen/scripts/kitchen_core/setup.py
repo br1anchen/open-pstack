@@ -16,11 +16,10 @@ from pstack_core.argv import Spec, read
 from pstack_core.commands import init as core_init
 from pstack_core.commands.report import require_pair
 from pstack_core.errors import AgentStartFailed, DamagedStore, Die, Exit, SetupFailed
-from pstack_core.panes import agent_status, require_mux
+from pstack_core.panes import require_mux
 from pstack_core.spawn import spawn_options, start_sidekick
 from pstack_core.store import (
     event,
-    field,
     json_type,
     listing,
     load,
@@ -338,7 +337,7 @@ def consultant(ctx, args):
     end_with_parent()
     index = 0
     while True:
-        if agent_status(field(store, 'consultant', 'name')) == 'absent':
+        if not pair_spawn.role_started(store, 'consultant'):
             index, steps = pair_spawn.walk_chain(
                 chain, index, pair_spawn.entry_preflight
             )

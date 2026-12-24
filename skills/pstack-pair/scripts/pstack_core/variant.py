@@ -178,6 +178,8 @@ class Variant:
 
     # Whether the roles may run as subagents of the master's own session when no multiplexer is found (mux.allow_subagents).
     subagents_fallback = False
+    # The words of `spawn` before the kind that start the sidekick and no other role.
+    sidekick_spawn = ('--kind',)
 
     def startup(self, ctx, words):
         """Runs once per invocation, after the entry checks and before dispatch, for every command word."""

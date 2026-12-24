@@ -3,6 +3,7 @@ Returns 0, 3 (the bootstrap did not settle) or 4 (it settled without the ready f
 
 import io
 import os
+import shlex
 import sys
 import time
 import uuid
@@ -33,7 +34,12 @@ from .panes import (
 from .permission import mode_of_this_shell
 from .providers import provider_hint, record_prime_session
 from .secrets import REDACT_RULE
-from .send import fresh_kind, never_started, submit_typed, visible_without_blanks
+from .send import (
+    fresh_kind,
+    never_started,
+    submit_typed,
+    visible_without_blanks,
+)
 from .store import (
     count,
     event,
@@ -301,9 +307,34 @@ def load_skill(skill, as_file):
     return f'Load the {skill} skill from ~/.agents/skills/{skill}/SKILL.md'
 
 
-def bootstrap_role(ctx, store, role, kind, name, pane, ready):
+def role_started(store, role):
+    """Whether the role's agent is there to talk to. A role whose start registered its name but never made its thread is not, and starts afresh."""
+    entry = peek(load(store), role)
+    name = text_at(entry, 'name')
+    return agent_status(name) != 'absent' and not (
+        entry.get('bootstrap_pending') is True and never_started(name)
+    )
+
+
+def spawn_words(ctx, store, request):
+    """The spawn options that start the sidekick again as the request's agent: its kind, the fallback recorded after it (the roster's would take its
+    place otherwise) and its own arguments, which name its model."""
+    words = [*ctx.variant.sidekick_spawn, request.kind]
+    if request.permission:
+        words += ['--permission', request.permission]
+    chain, index = sidekick_chain(peek(load(store), 'sidekick'), '')
+    for entry in chain[index + 1 : index + 2]:
+        words += ['--fallback', entry['kind']]
+        words += [w for arg in entry['args'] for w in ('--fallback-arg', arg)]
+    if request.args:
+        words += ['--', *request.args]
+    return shlex.join(words)
+
+
+def bootstrap_role(ctx, store, role, request, name, pane, ready):
     """Sends the bootstrap prompt and waits for the ready file: 0 once it is there, 3 when the prompt never settled and 4 when it settled without it. A
     ready file left by the generation before is kept aside first (under git the generation is in the file's name, so nothing is moved)."""
+    kind = request.kind
     generation = field(store, role, 'generation')
     if not is_git_store(store) and os.path.isfile(f'{store}/{ready}'):
         os.makedirs(f'{store}/sessions', exist_ok=True)
@@ -337,7 +368,7 @@ def bootstrap_role(ctx, store, role, kind, name, pane, ready):
         stderr_of(f'{role} bootstrap did not settle: {err}\n')
         if never_started(name):
             stderr_of(
-                f'{role} thread was never created; `{ctx.prog} spawn {store} --kind {kind}` starts it again\n'
+                f'{role} thread was never created; `{ctx.prog} spawn {store} {spawn_words(ctx, store, request)}` starts it again\n'
                 if role == 'sidekick'
                 else f'{role} thread was never created; the command that started it starts it again\n'
             )
@@ -392,9 +423,7 @@ def spawn_role(ctx, store, role, request):
     name = field(store, role, 'name')
     require_kind_runs(kind)
     status = agent_status(name)
-    if status != 'absent' and not (
-        peek(load(store), role).get('bootstrap_pending') is True and never_started(name)
-    ):
+    if role_started(store, role):
         return report_live(store, role, name, status, ready_file(store, role))
     if status != 'absent':
         print(f'{who(role, name)} has no thread (its start failed); starting it again')
@@ -407,7 +436,9 @@ def spawn_role(ctx, store, role, request):
     print(
         f'{role} {name} ({kind}) started in {pane} with permission {permission} (master: {master_mode})'
     )
-    return bootstrap_role(ctx, store, role, kind, name, pane, ready_file(store, role))
+    return bootstrap_role(
+        ctx, store, role, request, name, pane, ready_file(store, role)
+    )
 
 
 def set_placement(store, want=''):
@@ -538,7 +569,7 @@ def start_chain(ctx, store, request, chain, start):
     """Starts the sidekick on the first entry of chain from `start` whose preflight passes, with a failover event and line for each entry that failed.
     The first entry takes the request's own permission and arguments; a later one starts with its kind's default permission and its own arguments.
     A kind with no preflight, or a live sidekick, starts without one."""
-    live = agent_status(field(store, 'sidekick', 'name')) != 'absent'
+    live = role_started(store, 'sidekick')
     index, steps = (
         (start, [])
         if live
@@ -576,15 +607,35 @@ def start_chain(ctx, store, request, chain, start):
 
 def spawn_sidekick(ctx, store, request):
     """Starts the sidekick on its chain: the request's agent, then the recorded fallback, then the entries the request names after it (start_chain).
-    Returns spawn_role's 0, 3 or 4."""
-    recorded = peek(peek(load(store), 'sidekick'), 'fallback')
+    A sidekick whose thread was never made, started again as the agent it was to run, keeps its place in the chain: the entries above it stay, and
+    the fallbacks named now follow it. Returns spawn_role's 0, 3 or 4."""
+    sidekick = peek(load(store), 'sidekick')
+    was, index = sidekick_chain(sidekick, '')
+    asked = entry_label({'kind': request.kind, 'args': list(request.args)})
+    again = (
+        sidekick.get('bootstrap_pending') is True
+        and not role_started(store, 'sidekick')
+        and index < len(was)
+        and entry_label(was[index]) == asked
+    )
+    recorded = peek(sidekick, 'fallback')
     chain = [{'kind': request.kind, 'args': list(request.args)}]
     if text_at(recorded, 'kind'):
         chain.append(
             {'kind': text_at(recorded, 'kind'), 'args': names(recorded, 'args')}
         )
     chain += [{'kind': e['kind'], 'args': list(e['args'])} for e in request.fallbacks]
-    return start_chain(ctx, store, request, chain, 0)
+    if not again:
+        return start_chain(ctx, store, request, chain, 0)
+    tried = {entry_label(e) for e in was[: index + 1]}
+    below = [e for e in chain[1:] if entry_label(e) not in tried]
+    if (
+        not request.fallbacks
+        and below
+        and entry_label(below[0]) in map(entry_label, was[index + 1 : index + 2])
+    ):
+        below = was[index + 1 :]
+    return start_chain(ctx, store, request, [*was[:index], chain[0], *below], index)
 
 
 def spawn_consultant(ctx, store, request):
