@@ -2649,6 +2649,8 @@ consult, advice. These differ or are new:
                                             KITCHEN_MASTER_ROTATE_UNITS (3) verified units and at every clean landing verdict
                                             and, where the master's context cannot be read, dispatch, discuss and
                                             queue then refuse (exit 9) unless given --defer-rotation WHY
+  keep-master <store> <why> | --clear       the human keeps this master: dispatch, discuss and queue print that a rotation
+                                            is due and go on, until rotate-master or --clear
   take-master <store>                       the new master's first command: close the old master's pane and
                                             take back the run's master name
   close <store> [--force]                   end a finished run's sidekick, consultant and verifier and close

@@ -115,6 +115,44 @@ def deferrable(reason):
 ROTATE_DUE_EXIT = 9
 
 
+def kept(store):
+    """Why the human keeps this master past its rotation (`keep-master`), '' when it is not kept. The record names a generation, so it ends with it."""
+    master = peek(load(store), 'master')
+    keep = peek(master, 'keep')
+    if count(keep, 'generation') != (count(master, 'generation') or 1):
+        return ''
+    return text_at(keep, 'why')
+
+
+def keep_master(ctx, args):
+    """keep-master <store> <why> | --clear: the rotation gate prints its line and lets this master's units through, in every command of the run, until
+    it hands over or the record is cleared."""
+    why = ' '.join(args[1].split()) if len(args) == 2 else ''
+    if not why or (why.startswith('-') and why != '--clear'):
+        raise Die('usage: kitchen.sh keep-master <store> <why> | <store> --clear')
+    store = args[0]
+    pair_file(store)
+
+    def mutate(doc):
+        master = member(doc, 'master')
+        if why == '--clear':
+            master.pop('keep', None)
+        else:
+            master['keep'] = {
+                'why': why,
+                'generation': count(master, 'generation') or 1,
+            }
+
+    update(store, mutate)
+    event(store, 'master', 'keep-master', '-', why)
+    sys.stdout.write(
+        'master: the rotation gate refuses again\n'
+        if why == '--clear'
+        else f'master: kept past its rotation ({why}); the gate warns and lets units through until rotate-master or keep-master --clear\n'
+    )
+    return 0
+
+
 def note_rotate_due(store, reason):
     """Records .master.rotate_due ({at, reason, generation}) and logs one rotate-due event per master generation, however often (or at once) the
     kitchen refuses in it: the check and the write are one update, and the event is the writer's. rotate-master clears the record (record_handover);

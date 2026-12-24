@@ -24575,6 +24575,30 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn(self.ROTATE_LINE, out)
         self.assertEqual(len(self.briefs_in(amp_thread(1))), 1)
 
+    def test_a_kept_master_dispatches_past_the_gate_until_its_generation_ends(self):
+        self.set_master_context(5, compacted=1)
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.assertIn(
+            'usage: kitchen.sh keep-master',
+            self.run_sh('keep-master', str(self.store), ' ', code=1),
+        )
+        self.run_sh('dispatch', str(self.store), str(b), code=9)
+        self.run_sh('keep-master', str(self.store), 'Brian wants one master')
+        self.run_sh('keep-master', str(self.store), '--clear')
+        self.run_sh('dispatch', str(self.store), str(b), code=9)
+        self.run_sh('keep-master', str(self.store), 'Brian wants one master')
+        state = self.state()
+        state['master']['generation'] = 2
+        (self.store / 'pair.json').write_text(json.dumps(state))
+        self.run_sh('dispatch', str(self.store), str(b), code=9)
+        self.assertEqual(self.briefs_in(amp_thread(1)), [])
+        state['master']['generation'] = 1
+        (self.store / 'pair.json').write_text(json.dumps(state))
+        out = self.run_sh('dispatch', str(self.store), str(b), code=4)
+        self.assertIn('master: your thread has compacted; rotate before', out)
+        self.assertIn('master: kept past its rotation: Brian wants one master\n', out)
+        self.assertEqual(len(self.briefs_in(amp_thread(1))), 1)
+
     def registry(self, home=None):
         """The Amp registry of an orb whose XDG_STATE_HOME is home (this one by default)."""
         home = Path(home or self.env['XDG_STATE_HOME'])

@@ -629,6 +629,7 @@ class CoreTests(unittest.TestCase):
             'finish',
             'fleet',
             'init',
+            'keep-master',
             'land-check',
             'maintainer',
             'new-consult',

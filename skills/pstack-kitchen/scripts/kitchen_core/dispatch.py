@@ -44,6 +44,7 @@ from .landing import is_landing, land_check_problems
 from .master import (
     ROTATE_DUE_EXIT,
     deferrable,
+    kept,
     master_context,
     master_rotate_reason,
     note_rotate_due,
@@ -84,7 +85,7 @@ def split_defer(args):
 
 def rotate_gate(store, defer=None, landing=False):
     """The master's rotation gate in front of every unit it hands out: a master that is due (master_rotate_reason, the counted reasons included) is
-    told to rotate and refused with ROTATE_DUE_EXIT, or, with KITCHEN_MASTER_CONTEXT_GATE=warn, told and let through. A counted reason lets one
+    told to rotate and refused with ROTATE_DUE_EXIT, or, with KITCHEN_MASTER_CONTEXT_GATE=warn or while the human keeps this master (kept), told and let through. A counted reason lets one
     command through with `--defer-rotation "<why>"`, which logs a rotate-deferred event (a blank why defers nothing); a full or compacted thread is
     never deferred. The unit count never holds back a landing brief: the master that verified an issue's units lands it. 0 goes on."""
     if not has_pair(store):
@@ -99,6 +100,9 @@ def rotate_gate(store, defer=None, landing=False):
         return 0
     note_rotate_due(store, reason)
     sys.stdout.write(rotate_line(reason, store))
+    if keep := kept(store):
+        sys.stdout.write(f'master: kept past its rotation: {keep}\n')
+        return 0
     warn_only = os.environ.get('KITCHEN_MASTER_CONTEXT_GATE') == 'warn'
     return 0 if warn_only else ROTATE_DUE_EXIT
 
