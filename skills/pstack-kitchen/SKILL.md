@@ -840,15 +840,22 @@ Each store's `pair.json` `.skill_builds` lists the skills directories its comman
 at `init`; a run from before stamps has none and counts as `unknown`. `pstack/builds.tsv`, which an install
 step may append to at each switch, maps a skills directory to the revision that built it. `kitchen.sh fleet` reads both,
 and every store, without writing: a row per run and a row per build (`mixed` runs, which ran on more
-than one build, and `unknown` ones stay in their own rows). `retro` takes its verified-unit count from
-the same function: the union of unit ids over clean, non-landing verdicts.
+than one build, and `unknown` ones stay in their own rows). `retro` takes its counts from
+the same function. A unit is verified by a clean verdict of its own, or by a clean landing verdict whose packet
+lists it; retro says how many only a landing verdict covers. "Clean on the first try" counts the units verified on their own that
+no verdict rejected. A void verdict, written after its verification closed, counts for nothing. Failovers are those of every role, and retro names
+the roles.
 
 `fleet` and `retro` also print a by-sidekick-model table from `.sidekick_models`: per model, the units, the
 master wakes while that model's unit was the newest dispatch, failed step gates, steers plus review-fix
 briefs, verifier rejections with the units verified on their first verdict, blocking review notes, and the
 median minutes from a unit's first dispatch to the master's first review accept. `fleet` adds a runs column.
 Under Amp threads `retro` adds one `sidekick cost <label>: $X over N threads` line per model, read from
-`amp threads usage`; a run from before `.sidekick_models` gives no rows.
+`amp threads usage`; a run from before `.sidekick_models` gives no rows. It then prints `cost by role`: for the master, sidekick,
+verifier and consultant, the dollars, output tokens and model requests over every thread the run started,
+archived ones and earlier masters included. The dollars are Amp credits, which are orb time and metered models: a model that
+runs on a subscription adds $0.00, so compare roles by output tokens. A thread counts whole, with any work
+it did outside the run.
 
 Beside the runs, on the host: `pstack/feedback/inbox/<date>-<repo>-<run>[-k].md` (open reports),
 `feedback/done/` (closed ones, with a Closed block) and `feedback/maintainer.json` (the registered
