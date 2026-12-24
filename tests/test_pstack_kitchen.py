@@ -22987,6 +22987,34 @@ class AmpKitchenTests(KitchenScriptTests):
         report.write_text(second)
         self.assertEqual(self.announced_at_master(report), 'None')
 
+    def test_a_role_file_the_master_synced_and_later_changed_or_removed_no_longer_keeps_its_thread(
+        self,
+    ):
+        """Runs kept every old sidekick at close because a later unit had rewritten a report's `head:`, or a rotation had deleted the READY file."""
+        old = amp_thread(7)
+        self.retire_threads(
+            {old: {'name': 'demo-sidekick', 'role': 'sidekick', 'store': str(self.store)}}
+        )  # fmt: skip
+        report = self.store / 'reports/001-util.md'
+        report.parent.mkdir(exist_ok=True)
+        kept = f'{old}  sidekick  idle  kept: it sent {report}, which the master store does not hold yet'
+        listed = f'{old}  sidekick  idle  archivable'
+
+        def threads():
+            return self.run_sh('threads', str(self.store)).splitlines()
+
+        report.write_text('status: done\n')
+        self.sync_notified(amp_thread(1), report)
+        report.write_text('status: done\nhead: rebased\n')
+        self.assertIn(listed, threads())
+        report.unlink()
+        self.assertIn(listed, threads())
+        # A rewrite its role announced and the master never synced is still only in that role's orb.
+        report.write_text('status: done\n\nrewritten\n')
+        self.as_thread(amp_thread(1), 'notify', str(self.store), str(report))
+        report.write_text('status: done\n')
+        self.assertIn(kept, threads())
+
     def test_a_verifier_thread_is_archived_once_its_verdict_is_recorded(self):
         self.verify_started('001')
         self.nest_all()
@@ -27466,6 +27494,16 @@ class AmpGitKitchenTests(AmpKitchenTests):
             with self.subTest(label), self.tampered(edit):
                 self.assertRegex(self.listed(old), r'^idle  kept: no drain receipt')
         self.assertEqual(self.listed(old), 'idle  archivable')
+        # The announced commit is in the branch, so a report changed here since then was received all the same.
+        [report] = {
+            Path(path)
+            for message in self.thread_messages(AMP_MASTER)
+            for path in re.findall(r'REPORT (\S+/001-util\.md)', message)
+        }
+        received = report.read_text()
+        report.write_text(received + 'changed here\n')
+        self.assertEqual(self.listed(old), 'idle  archivable')
+        report.write_text(received)
         real = subprocess.run(
             ['git', 'remote', 'get-url', 'origin'],
             cwd=self.repo,

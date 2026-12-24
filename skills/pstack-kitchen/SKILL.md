@@ -372,7 +372,7 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   recorded its verdict, the old master once `take-master` has run and it is nested, and every
   remaining role at `close`. `kitchen.sh threads --archive` (and `close`) archive an idle role whose work is done (a sidekick whose last unit is done with nothing queued, a consultant with every consult answered); its next prompt starts a fresh thread. A thread is kept (`kept <thread>: <reason>`) while
   it is in a turn, a message or relay to it is pending, its unit is under verification (`.verifying` in pair.json), it sent the master
-  a file the master's store does not hold yet, its report's `head:` is not in the
+  a file that no sync has brought to the master's store yet (a file synced and later rewritten or removed there has arrived), its report's `head:` is not in the
   master's checkout, or its replacement has not sent READY. `kitchen.sh threads
   <store>` lists every thread the store named with its role, state and `in use`,
   `archivable` or `kept: <reason>`; `threads <store> --archive` archives the

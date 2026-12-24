@@ -137,10 +137,11 @@ def sync(ctx, args):
     with tempfile.TemporaryDirectory() as tmp:
         path = fetch(args[0], tmp)
         try:
-            manifest = bundle.read_bundle(path)[0]
+            manifest, files, _ = bundle.read_bundle(path)
             sent = amp.sent_path(manifest.get('from') or '')
             reply = bundle.role_reply(manifest, recorded_thread)
             manifest, lines = bundle.apply(path, sent, reply)
+            amp.record_received(manifest['store'], files)
         except (OSError, ValueError, KeyError) as e:
             raise Die(f'{args[0]}: {e}') from None
     for line in lines:

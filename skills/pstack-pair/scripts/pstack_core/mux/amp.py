@@ -337,17 +337,46 @@ def load_json(path):
     return doc if isinstance(doc, dict) else {}
 
 
-def record_sent(thread, entry):
-    """outbox.json's entry for thread, under a lock beside it."""
-    path = outbox_path()
+def edit_json(path, edit):
+    """The JSON object at path after `edit(doc)` changed it, written back under a lock beside it."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(f'{path}.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         doc = load_json(path)
-        doc[thread] = entry
+        edit(doc)
         with open(f'{path}.tmp', 'w', encoding='utf-8') as f:
             json.dump(doc, f, indent=1, sort_keys=True)
         os.replace(f'{path}.tmp', path)
+    return doc
+
+
+def record_sent(thread, entry):
+    """outbox.json's entry for thread."""
+    edit_json(outbox_path(), lambda doc: doc.__setitem__(thread, entry))
+
+
+def received_path():
+    """The digests of every role file this side was given: {path: [digest]}. The store's copy may change afterwards (a later unit rewrites a report's
+    `head:`, a rotation deletes the READY file), and the file its role sent has still arrived."""
+    return os.path.join(state_dir(), 'received.json')
+
+
+def record_received(store, files):
+    """Records that the role files among `files` ({store-relative path: bytes}) reached the store."""
+    got = {
+        os.path.realpath(os.path.join(store, rel)): hashlib.sha256(data).hexdigest()[
+            :12
+        ]
+        for rel, data in files.items()
+        if os.path.dirname(rel) in ROLE_DIRS.values()
+    }
+
+    def add(doc):
+        for path, digest in got.items():
+            doc[path] = sorted({*(doc.get(path) or []), digest})
+
+    if got:
+        edit_json(received_path(), add)
 
 
 def threads_path():
@@ -357,16 +386,12 @@ def threads_path():
 
 
 def record_thread(thread, update):
-    """threads.json's entry for thread, with `update` merged into it, under a lock beside it."""
-    path = threads_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(f'{path}.lock', 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        doc = load_json(path)
+    """threads.json's entry for thread, with `update` merged into it."""
+
+    def merge(doc):
         doc[thread] = {**(doc.get(thread) or {}), **update}
-        with open(f'{path}.tmp', 'w', encoding='utf-8') as f:
-            json.dump(doc, f, indent=1, sort_keys=True)
-        os.replace(f'{path}.tmp', path)
+
+    doc = edit_json(threads_path(), merge)
     amp_routing.mirror(thread, doc[thread])
 
 
@@ -454,7 +479,7 @@ def message_texts(message):
 
 
 ANNOUNCE_RE = re.compile(
-    r'^pstack-[a-z-]+ (?:REPORT|ADVICE) (/\S+)\n(?:[^\n]+\n)*?sha256: ([0-9a-f]{12})',
+    r'^pstack-[a-z-]+ (?:REPORT|ADVICE) (/\S+)\n(?:[^\n]+\n)*?sha256: ([0-9a-f]{12})(?:\n+store: \S+ at ([0-9a-f]{40}))?',
     re.M,
 )
 # The directory of a store a role's files go to, by role.
@@ -462,19 +487,28 @@ ROLE_DIRS = {'sidekick': 'reports', 'verifier': 'verdicts', 'consultant': 'advic
 
 
 def unsynced_files(role):
-    """The files of `role` the master's thread was sent whose latest announcement quotes a digest this orb's copy does not hold (a file still
-    to sync, or one rewritten since)."""
+    """The files of `role` the master's thread was sent whose latest announcement never reached this orb: the store's copy has another digest and
+    no sync brought the announced one (record_received), or, under git, the commit announced with it is not in the store's branch."""
     latest = {}
     for message in export(own_thread()).get('messages') or []:
         if message.get('role') == 'user':
-            for path, digest in ANNOUNCE_RE.findall(message_texts(message)):
-                latest[path] = digest
+            for path, digest, commit in ANNOUNCE_RE.findall(message_texts(message)):
+                latest[path] = digest, commit
+    received = load_json(received_path())
     return [
         path
-        for path, digest in latest.items()
+        for path, (digest, commit) in latest.items()
         if os.path.basename(os.path.dirname(path)) == ROLE_DIRS.get(role)
         and file_digest(path) != digest
+        and digest not in (received.get(os.path.realpath(path)) or [])
+        and not (commit and fetched(path, commit))
     ]
+
+
+def fetched(path, commit):
+    """Whether the git store that holds path has the store commit in its branch; False for a store that is not git's."""
+    root = gitstore.root_of(path)
+    return bool(root) and git.ok(root, 'merge-base', '--is-ancestor', commit, 'HEAD')
 
 
 def head_missing(store):
@@ -886,12 +920,9 @@ class Amp(Subagents):
         if root:
             # Under git the message announces a commit of the store branch; the report is here once that commit is.
             at = re.search(r'store: \S+ at ([0-9a-f]{40})', text)
-            held = at and git.ok(
-                root, 'merge-base', '--is-ancestor', at.group(1), 'HEAD'
-            )
             return (
                 f'announced {at.group(1)[:9]} not yet fetched'
-                if at and not held
+                if at and not fetched(path, at.group(1))
                 else None
             )
         if quoted and file_digest(path) == quoted.group(1):
@@ -914,7 +945,7 @@ class Amp(Subagents):
         latest = {}
         for m in FILE_RE.finditer(json.dumps(export(thread).get('messages') or [])):
             latest[m.group(1)] = m.group(2, 3)
-        pulled = []
+        pulled = {}
         for rel, (digest, payload) in sorted(latest.items()):
             path = os.path.join(store, rel)
             if os.path.exists(path):
@@ -929,8 +960,9 @@ class Amp(Subagents):
             with open(f'{path}.pulled', 'wb') as f:
                 f.write(data)
             os.replace(f'{path}.pulled', path)
-            pulled.append(rel)
-        return pulled
+            pulled[rel] = data
+        record_received(store, pulled)
+        return list(pulled)
 
     def unrecorded_step(self, name):
         thread = self.role_thread(name)
