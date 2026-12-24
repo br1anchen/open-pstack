@@ -9,11 +9,21 @@ from pathlib import Path
 
 from pstack_core import git, mux
 from pstack_core.commands import nest
+from pstack_core.commands.metrics import parse_event
 from pstack_core.errors import Die, Exit, ToolFailed
 from pstack_core.steplog import StepLog
-from pstack_core.store import event, load, now, pair_file, read, read_text, who
+from pstack_core.store import (
+    event,
+    events,
+    load,
+    now,
+    pair_file,
+    read,
+    read_text,
+    who,
+)
 
-from . import kpy
+from . import kpy, verdict_ledger
 
 LAYERS = ('gate', 'policy', 'self', 'verify', 'review', 'triage', 'escalation')
 HINT = """encode a repeated class at the highest level that works (the correct skill):
@@ -124,6 +134,36 @@ def catch(ctx, args):
     event(store, 'master', 'catch', '-', layer)
     sys.stdout.write(f'caught at {layer}: {text}\n')
     return 0
+
+
+def uncaught(store):
+    """[(verdict path, units)] of each rejected landing verdict over units whose own verdict was clean before it, with no `catch` recorded since: each
+    is a miss a layer let through, which the ledger learns from only when the master names the layer."""
+    caught = [
+        e.time for e in map(parse_event, events(store)) if e and e.kind == 'catch'
+    ]
+    clean, found = set(), []
+    for row in verdict_ledger.load(store):
+        if row.unit != 'landing':
+            if row.status.startswith('clean'):
+                clean.add(row.unit[:3])
+            continue
+        verdict = verdict_ledger.full(store, row.verdict)
+        units = sorted(clean & kpy.kitchen_py.packet_units(Path(verdict)))
+        at = verdict_ledger.recorded_at(row.at)
+        since = any(at is None or t is None or t >= at for t in caught)
+        if row.status == 'reject' and units and not since:
+            found.append((verdict, units))
+    return found
+
+
+def catch_lines(store):
+    """One `catch:` line per miss that uncaught finds, with the command that records it."""
+    return ''.join(
+        f'catch: {verdict} rejects work whose own verdicts were clean ({", ".join(units)}); name the layer that should have caught it: '
+        f'kitchen.sh catch {store} <{"|".join(LAYERS)}> "<what>" <NNN>\n'
+        for verdict, units in uncaught(store)
+    )
 
 
 def counters(store):
@@ -255,6 +295,7 @@ def retro(ctx, args):
     c = counters(store)
     out = sys.stdout
     out.write(retro_line(store, c) + '\n')
+    out.write(catch_lines(store))
     if c['verified_units'] != 0:
         out.write(
             f'master wakes per verified unit: {c["wakes"] / c["verified_units"]:.1f}\n'

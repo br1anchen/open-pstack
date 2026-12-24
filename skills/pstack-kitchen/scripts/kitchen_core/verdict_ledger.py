@@ -119,7 +119,7 @@ def seq_of(unit):
     return unit.split('-', 1)[0]
 
 
-def _recorded_at(at):
+def recorded_at(at):
     """The epoch of a ledger `at` (UTC, whole seconds), None when it does not parse."""
     try:
         return calendar.timegm(time.strptime(at, AT_FORMAT))
@@ -147,7 +147,7 @@ def verified_step_lines(store):
         row = newest_for(rows, unit)
         if row is None or row.status != 'clean':
             continue
-        recorded = _recorded_at(row.at)
+        recorded = recorded_at(row.at)
         open_ = [t for t in times if recorded is None or t >= recorded]
         if open_:
             since = time.strftime('%H:%M', time.localtime(min(open_)))

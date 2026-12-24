@@ -17403,6 +17403,36 @@ esac
             for ln in lines[1:]
         ]
 
+    def test_a_rejected_landing_over_clean_units_asks_for_a_catch_until_one_is_recorded(
+        self,
+    ):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.landing_stack_of_three()
+        (self.fake / 'verdict-mode').write_text('clean')
+        self.run_sh('verify', str(self.store), '001')
+        (self.fake / 'verdict-mode').write_text('reject')
+        out = self.run_sh(
+            'verify', str(self.store), '--landing', '--base', init, code=None
+        )
+        asks = [ln for ln in out.splitlines() if ln.startswith('catch: ')]
+        self.assertEqual(len(asks), 1, out)
+        self.assertIn('landing-v1.md rejects work', asks[0])
+        self.assertIn('were clean (001);', asks[0])
+        self.assertIn(f'kitchen.sh catch {self.store} <gate|', asks[0])
+        self.assertIn(asks[0], self.run_sh('retro', str(self.store)))
+        self.run_sh('catch', str(self.store), 'verify', 'missed a caller', '001')
+        self.assertNotIn('catch: ', self.run_sh('retro', str(self.store)))
+
+    def test_a_rejected_landing_over_units_never_verified_asks_for_no_catch(self):
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.landing_stack_of_three()
+        (self.fake / 'verdict-mode').write_text('reject')
+        out = self.run_sh(
+            'verify', str(self.store), '--landing', '--base', init, code=None
+        )
+        self.assertIn('status: reject', out)
+        self.assertNotIn('catch: ', out)
+
     def rewrite_ledger(self, edit):
         path = next(
             (Path(self.env['XDG_STATE_HOME']) / 'pstack/kitchen/repos').glob(

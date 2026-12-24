@@ -2642,7 +2642,8 @@ consult, advice. These differ or are new:
   land-check <store>                        every accepted unit verified
   catch <store> <layer> <text> [<unit>]     record a miss found later (audit, human review): layer is
                                             gate, policy, self, verify, review, triage, or escalation;
-                                            the unit (e.g. 003) gives the ledger row its area
+                                            the unit (e.g. 003) gives the ledger row its area; retro, close
+                                            and a rejected landing print `catch:` for each miss none names yet
   new-handoff <store>                       write session-handoff.md from the template, with every unit's state
   rotate-master <store> [--model M]         record the filled handoff and this master's session, and start the
                                             next generation in a pane beside this one (MCP-free, remote control

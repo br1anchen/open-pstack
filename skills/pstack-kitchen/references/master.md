@@ -180,7 +180,10 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
    `verify` printed `audit: yes`, read the unit's whole diff as the pair
    master would; anything the kitchen missed is
    `kitchen.sh catch <store> <layer> "<what>" <NNN>`, naming the layer that
-   should have caught it and the unit it was in.
+   should have caught it and the unit it was in. A landing verdict that
+   rejects a unit whose own verdict was clean is such a miss: `verify`,
+   `retro` and `close` print a `catch:` line for it until a `catch`
+   is recorded.
 8. **Land.** When the last units were folded into the landing verification
    (its packet lists their Acceptance, which the verdict answers line by line),
    its clean verdict comes first, then the review notes for those units, then

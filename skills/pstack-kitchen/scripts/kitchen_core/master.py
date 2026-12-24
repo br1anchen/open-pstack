@@ -66,7 +66,7 @@ from pstack_core.variant import load_skill_variant
 from . import kpy
 from .feedback import feedback_given
 from .landing import playbooks
-from .ledger import counters, retro_line, sync_state
+from .ledger import catch_lines, counters, retro_line, sync_state
 from .verify_wait import warn_unreviewed
 
 
@@ -275,6 +275,7 @@ def close(ctx, args):
                 5,
             )
     sys.stdout.write(f'retro: {retro_line(store, counters(store))}\n')
+    sys.stdout.write(catch_lines(store))
     if synced := sync_state(store, push=True):
         sys.stdout.write(synced + '\n')
     failed = False

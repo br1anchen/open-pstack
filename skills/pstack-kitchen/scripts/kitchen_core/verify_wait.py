@@ -51,6 +51,7 @@ from pstack_core.wait import pending_line, pull_sent
 from . import verdict_ledger
 from . import verify_state as vs
 from .landing import accepted_units, engine_met, review_engine, unit_engine
+from .ledger import catch_lines
 from .units import Verdict
 
 NOT_GIVEN = object()
@@ -614,7 +615,7 @@ class Waiter:
                 say(line + '\n')
             if unit == 'landing':
                 say(
-                    f'next: kitchen.sh revise {store} {verdict}, then kitchen.sh verify {store} --landing again\n'
+                    f'{catch_lines(store)}next: kitchen.sh revise {store} {verdict}, then kitchen.sh verify {store} --landing again\n'
                 )
             elif rejected_count(store, unit) >= 2:
                 say(
