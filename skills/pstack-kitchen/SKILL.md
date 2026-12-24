@@ -162,61 +162,14 @@ and the store are the same; what changes is who carries each message:
 With `PSTACK_MUX=amp`, run from an Amp thread (`AMP_THREAD_ID` set), every
 role is an Amp thread of its own, in an orb of its own, on the model its
 roster entry names. This is how a kitchen on Amp gets model diversity, since
-Amp's Task subagents run the master's model and take no override:
+Amp's Task subagents run the master's model and take no override.
 
-```toml
-# Subscription-first: each chain lists the Claude subscription model, then the
-# ChatGPT subscription model, then a model billed in Amp credits.
-[master]
-kind = "amp"
-args = ["--model", "anthropic/opus"]
-[[master.fallback]]
-kind = "amp"
-args = ["--model", "openai/gpt-6-astra"]
-[[master.fallback]]
-kind = "amp"
-args = ["--model", "google-vertex/gemini-4-carbon"]
-
-[sidekick]
-kind = "amp"
-args = ["--model", "anthropic/sonnet"]
-[[sidekick.fallback]]
-kind = "amp"
-args = ["--model", "openai/gpt-6.1-sol"]
-[[sidekick.fallback]]
-kind = "amp"
-args = ["--model", "zhipuai/glm-5.3"]
-
-[consultant]          # OpenAI first, for a view the other roles lack
-kind = "amp"
-args = ["--model", "openai/gpt-6-astra", "--effort", "high"]
-[[consultant.fallback]]
-kind = "amp"
-args = ["--model", "anthropic/fable"]
-[[consultant.fallback]]
-kind = "amp"
-args = ["--model", "google-vertex/gemini-4-carbon"]
-
-[verifier]
-kind = "amp"
-args = ["--model", "anthropic/sonnet", "--orb-size", "a1.small"]
-[[verifier.fallback]]
-kind = "amp"
-args = ["--model", "openai/gpt-6.1-sol", "--orb-size", "a1.small"]
-[[verifier.fallback]]
-kind = "amp"
-args = ["--model", "google-vertex/gemini-4-hydrogen", "--orb-size", "a1.small"]
-
-[verifier.escalated]
-kind = "amp"
-args = ["--model", "anthropic/opus", "--orb-size", "a1.large"]
-[[verifier.escalated.fallback]]
-kind = "amp"
-args = ["--model", "openai/gpt-6-astra", "--orb-size", "a1.large"]
-[[verifier.escalated.fallback]]
-kind = "amp"
-args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
-```
+When the host has no roster file, a kitchen under Amp threads uses
+[references/amp-roster.toml](references/amp-roster.toml), and `init` says so.
+It gives every role a chain, the master's next generation included. To change a
+role, copy that file to `~/.config/pstack/kitchen.toml` and edit the copy: a
+roster file of your own replaces the default whole, so a role it leaves out is
+unset.
 
 - A verifier's evidence (the files it keeps under `.verifier/` and the screenshots it saves under `.amp/in/artifacts/` during the verification) is copied into
   `verdicts/<verdict stem>-evidence/` when it notifies, so it travels with the verifier's reply in the store bundle, or with the verdict's commit under the git store. The master's later bundles do not carry it (a master hand-over does).

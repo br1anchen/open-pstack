@@ -19957,7 +19957,17 @@ class RexMuxTests(unittest.TestCase):
     def test_amp_threads_are_chosen_by_name_or_inside_a_thread_whose_orb_holds_their_registry(
         self,
     ):
-        choose = lambda env, allowed=True: type(mux.choose(env, allowed)).__name__
+        with mock.patch.object(
+            sys, 'path', [str(root / 'skills/pstack-kitchen/scripts'), *sys.path]
+        ):
+            import kitchen
+
+        def choose(env, allowed=True):
+            chosen = type(mux.choose(env, allowed)).__name__
+            # kitchen.py states the rule for itself: it picks the default roster by it.
+            self.assertEqual(kitchen.under_amp(env), chosen == 'Amp', env)
+            return chosen
+
         with tempfile.TemporaryDirectory() as state:
             thread = {'AMP_THREAD_ID': 'T-1', 'XDG_STATE_HOME': state}
             self.assertEqual(choose({'PSTACK_MUX': 'amp'}, False), 'Amp')

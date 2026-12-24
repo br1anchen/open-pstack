@@ -29,6 +29,7 @@ import tempfile
 import time
 import tomllib
 import zlib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict, TypeGuard
@@ -498,6 +499,28 @@ def roster_path() -> Path:
         os.environ.get('PSTACK_KITCHEN_ROSTER')
         or Path.home() / '.config/pstack/kitchen.toml'
     )
+
+
+# The roster of a run under Amp threads whose host has no roster file.
+AMP_ROSTER = Path(__file__).resolve().parents[1] / 'references/amp-roster.toml'
+
+
+def under_amp(env: Mapping[str, str]) -> bool:
+    """Whether the roles of a kitchen started here are Amp threads. pstack_core.mux.choose states the same rule; kitchen.py imports nothing from
+    pstack_core, and a test runs both on the same environments."""
+    want = env.get('PSTACK_MUX', '')
+    if want or env.get('HERDR_ENV') == '1' or env.get('REX_BLOCK'):
+        return want == 'amp'
+    state = env.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')
+    return bool(
+        env.get('AMP_THREAD_ID') or env.get('AMP_CURRENT_THREAD_ID')
+    ) and os.path.isfile(os.path.join(state, 'pstack/amp/registry.json'))
+
+
+def roster_source() -> Path:
+    """The file the roles are read from: the host's roster, or the Amp default when the host has none and the roles are Amp threads."""
+    path = roster_path()
+    return AMP_ROSTER if not path.exists() and under_amp(os.environ) else path
 
 
 # The checkout that holds .git, or a bare repository's git dir: one per repo
@@ -2372,7 +2395,7 @@ def pick_alternate(entries: list[dict], runs_dir: Path, run: str) -> int:
 
 
 def roster_data() -> tuple[Path, dict]:
-    path = roster_path()
+    path = roster_source()
     try:
         data = tomllib.loads(path.read_text()) if path.exists() else {}
     except tomllib.TOMLDecodeError as e:

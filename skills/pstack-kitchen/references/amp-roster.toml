@@ -1,0 +1,53 @@
+# The roster a kitchen uses under Amp threads when the host has none. To change it, copy this file to ~/.config/pstack/kitchen.toml.
+#
+# Subscription-first: each chain lists the Claude subscription model, then the
+# ChatGPT subscription model, then a model billed in Amp credits.
+[master]
+kind = "amp"
+args = ["--model", "anthropic/opus"]
+[[master.fallback]]
+kind = "amp"
+args = ["--model", "openai/gpt-6-astra"]
+[[master.fallback]]
+kind = "amp"
+args = ["--model", "google-vertex/gemini-4-carbon"]
+
+[sidekick]
+kind = "amp"
+args = ["--model", "anthropic/sonnet"]
+[[sidekick.fallback]]
+kind = "amp"
+args = ["--model", "openai/gpt-6.1-sol"]
+[[sidekick.fallback]]
+kind = "amp"
+args = ["--model", "zhipuai/glm-5.3"]
+
+[consultant]          # OpenAI first, for a view the other roles lack
+kind = "amp"
+args = ["--model", "openai/gpt-6-astra", "--effort", "high"]
+[[consultant.fallback]]
+kind = "amp"
+args = ["--model", "anthropic/fable"]
+[[consultant.fallback]]
+kind = "amp"
+args = ["--model", "google-vertex/gemini-4-carbon"]
+
+[verifier]
+kind = "amp"
+args = ["--model", "anthropic/sonnet", "--orb-size", "a1.small"]
+[[verifier.fallback]]
+kind = "amp"
+args = ["--model", "openai/gpt-6.1-sol", "--orb-size", "a1.small"]
+[[verifier.fallback]]
+kind = "amp"
+args = ["--model", "google-vertex/gemini-4-hydrogen", "--orb-size", "a1.small"]
+
+[verifier.escalated]
+kind = "amp"
+args = ["--model", "anthropic/opus", "--orb-size", "a1.large"]
+[[verifier.escalated.fallback]]
+kind = "amp"
+args = ["--model", "openai/gpt-6-astra", "--orb-size", "a1.large"]
+[[verifier.escalated.fallback]]
+kind = "amp"
+args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]

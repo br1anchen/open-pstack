@@ -123,6 +123,11 @@ def init(ctx, args):
     sys.stdout.write(''.join(lines))
     store, orders = made.store, made.orders
     stamp_skill_builds(ctx, store)
+    host, used = kpy.kitchen_py.roster_path(), kpy.kitchen_py.roster_source()
+    if used != host:
+        sys.stdout.write(
+            f'roster: none at {host}; using the Amp default {used} (copy it there to change a role)\n'
+        )
     choose_alternate(store)
     found = validated(store)
     if found is None:

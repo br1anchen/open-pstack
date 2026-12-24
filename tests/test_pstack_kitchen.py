@@ -21596,6 +21596,35 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn(f'archived {verifier} (verifier)', out)
         self.assertEqual(archived.read_text().split(), [verifier])
 
+    def test_with_no_host_roster_an_amp_kitchen_runs_its_roles_on_the_shipped_default(
+        self,
+    ):
+        missing = Path(self.tmp.name) / 'none/kitchen.toml'
+        self.env['PSTACK_KITCHEN_ROSTER'] = str(missing)
+        default = skill / 'references/amp-roster.toml'
+        self.assertIn(
+            f'roster: none at {missing}; using the Amp default {default.resolve()} (copy it there to change a role)\n',
+            self.run_sh('init', 'bare'),
+        )
+        store = self.store.parent / 'bare'
+        self.run_sh('spawn', str(store), code=4)
+        self.assertEqual(self.sidekick_models_started('bare'), ['anthropic/sonnet'])
+        # A role that hits its limit steps down the default's chain.
+        self.run_sh('failover', str(store), '--reason', 'limit', code=4)
+        self.assertEqual(
+            self.sidekick_models_started('bare'),
+            ['anthropic/sonnet', 'openai/gpt-6.1-sol'],
+        )
+        # A roster file replaces the default whole, and another multiplexer has no default.
+        missing.parent.mkdir()
+        missing.write_text('[consultant]\nkind = "amp"\n')
+        self.assertNotIn('roster: ', self.run_sh('init', 'own'))
+        out = self.run_sh('spawn', str(self.store.parent / 'own'), code=1)
+        self.assertIn('no [sidekick] kind in the host roster', out)
+        missing.unlink()
+        self.env['PSTACK_MUX'] = 'subagents'
+        self.assertNotIn('roster: ', self.run_sh('init', 'single'))
+
     def is_archived(self, thread):
         return (self.fake / 'amp-shelved' / thread).exists()
 
