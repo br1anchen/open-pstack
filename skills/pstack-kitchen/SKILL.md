@@ -587,10 +587,11 @@ args = ["--model", "google-vertex/gemini-4-carbon", "--orb-size", "a1.large"]
   A thread with a pending row is never archived by a sweep (`threads --archive`,
   `take-master`, `dispatch`, `verify --wait`, `close`): `update_thread` cannot set
   a parent on an archived thread (it fails with an internal error), so the sweep
-  says `kept <thread>: nest pending` until `--done` closes the row. A pending
-  thread the registry already marks archived is listed as `(<role>, archived)`
-  with three calls to make: `update_thread(thread=<T>, archived=false)`, then the
-  parent call, then `update_thread(thread=<T>, archived=true)`. `--done` cannot
+  says `kept <thread>: nest pending` until `--done` closes the row. `nest`
+  unarchives a pending thread that is archived (by this orb's record or by Amp's
+  own) before it lists it, and `--done` archives it again (`archived again:
+  <thread>`), so each thread takes one call, its parent. One amp refuses to
+  archive again is tried by the next `nest`. `--done` cannot
   check the parent: neither `amp threads export` nor `get_thread_status`
   carries a parent field, so mark a thread done only when `update_thread`
   returned without an error and its result shows the expected parent.

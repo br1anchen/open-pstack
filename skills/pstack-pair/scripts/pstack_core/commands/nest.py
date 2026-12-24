@@ -6,7 +6,8 @@ and the master sets the parents with its own Amp thread tool (`nest`). A row who
 import os
 import sys
 import time
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 
 from ..errors import Die
 from ..store import event, listing, load, member, pair_file, peek, text_at, update
@@ -14,6 +15,9 @@ from ..variant import load_variant_class
 
 TSV = 'nest-pending.tsv'
 PENDING, NESTED = 'pending', 'nested'
+# An archived thread takes no parent, so `nest` unarchives it (reopened) and `nest --done` archives it again (rearchived). The rows are in the store,
+# so the next master still archives a thread the last one reopened.
+REOPENED, REARCHIVED = 'reopened', 'rearchived'
 TOP_LEVEL = '-'
 # Set to a thread id, `nest` tells the master to ask that thread to set the parents instead of calling update_thread itself.
 VIA = 'PSTACK_NEST_VIA'
@@ -237,10 +241,72 @@ def add_pending(store, thread, role, parent):
     """A pending row for `thread` under `parent` (TOP_LEVEL for none), unless it has a row for that parent already. Whether a row was added."""
     if any(r.thread == thread and r.anchor == parent for r in rows(store)):
         return False
-    with open(f'{store}/{TSV}', 'a', encoding='utf-8') as f:
-        f.write(f'{stamp()}\t{thread}\t{role}\t{parent}\t{PENDING}\n')
+    append(store, Row(thread, role, parent, PENDING))
     event(store, 'master', 'nest-pending', '-', f'{thread} {under(parent)}')
     return True
+
+
+def append(store, row):
+    with open(f'{store}/{TSV}', 'a', encoding='utf-8') as f:
+        f.write(f'{stamp()}\t{row.thread}\t{row.role}\t{row.anchor}\t{row.state}\n')
+
+
+def reopened(store):
+    """{thread: its row} of the threads `nest` unarchived and has not archived again."""
+    found = {}
+    for r in rows(store):
+        if r.state == REOPENED:
+            found[r.thread] = r
+        elif r.state == REARCHIVED:
+            found.pop(r.thread, None)
+    return found
+
+
+def reopen(store):
+    """Unarchives each pending thread that is archived, so update_thread can set its parent. What this side recorded or Amp says counts: another
+    master's orb may have archived it, or a person."""
+    from ..mux import amp
+
+    known, open_now = amp.load_json(amp.threads_path()), reopened(store)
+    todo = [r for r in pending(store) if r.thread not in open_now]
+
+    def archived(row):
+        return bool(
+            (known.get(row.thread) or {}).get('archived')
+            or amp.export(row.thread).get('archived')
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        shelved = [
+            r for r, yes in zip(todo, pool.map(archived, todo), strict=True) if yes
+        ]
+    for r in shelved:
+        # Recorded first: a command killed in between leaves a thread that is archived once more, never one left open.
+        append(store, replace(r, state=REOPENED))
+        ran = amp.run(['amp', 'threads', 'archive', '--unarchive', r.thread])
+        if ran.returncode:
+            append(store, replace(r, state=REARCHIVED))
+            sys.stdout.write(
+                f'warn: amp threads archive --unarchive {r.thread} failed: {(ran.stderr or ran.stdout).strip()}; '
+                f'call update_thread(thread={r.thread}, archived=false) before its parent call and archived=true after it\n'
+            )
+
+
+def rearchive(store, threads):
+    """Archives again each of threads that `nest` unarchived; one that amp refuses stays recorded as reopened, and the next `nest` tries it again."""
+    from ..mux import amp
+
+    open_now = reopened(store)
+    for r in [open_now[t] for t in dict.fromkeys(threads) if t in open_now]:
+        ran = amp.run(['amp', 'threads', 'archive', r.thread])
+        if ran.returncode:
+            sys.stdout.write(
+                f'warn: amp threads archive {r.thread} failed: {(ran.stderr or ran.stdout).strip()}; the next nest tries it again\n'
+            )
+            continue
+        amp.record_thread(r.thread, {'role': r.role, 'archived': int(time.time())})
+        append(store, replace(r, state=REARCHIVED))
+        sys.stdout.write(f'archived again: {r.thread}\n')
 
 
 def under(parent):
@@ -255,7 +321,8 @@ def status_line(store):
 
 def nest(ctx, args):
     """nest <store> [--discover | --done <thread>...]: the threads waiting for a parent and how to set it; --discover first records the run's
-    threads that have no row (a run migrated or started before nesting) and its anchor; --done marks threads nested."""
+    threads that have no row (a run migrated or started before nesting) and its anchor; --done marks threads nested. An archived thread is
+    unarchived before it is listed and archived again by --done."""
     usage = f'usage: {ctx.prog} nest <store> [--discover | --done <thread>...]'
     if not args:
         raise Die(usage)
@@ -270,6 +337,9 @@ def nest(ctx, args):
         discover(store)
     elif rest:
         raise Die(usage)
+    waiting = {r.thread for r in pending(store)}
+    rearchive(store, [t for t in reopened(store) if t not in waiting])
+    reopen(store)
     text = instructions(store, ctx.prog)
     sys.stdout.write(text or 'nest: nothing pending\n')
     return 0
@@ -282,9 +352,11 @@ def instructions(store, prog):
     todo = pending(store)
     shelved = {
         t for t, e in amp.load_json(amp.threads_path()).items() if e.get('archived')
-    }
+    } - reopened(store).keys()
+    # Only a command that starts a thread lists an archived one: `nest` has unarchived it by now.
+    note = f', archived: run {prog} nest {store} first'
     lines = [
-        f'nest-pending: {r.thread} ({r.role}{", archived" if r.thread in shelved else ""}) {under(r.anchor)}'
+        f'nest-pending: {r.thread} ({r.role}{note if r.thread in shelved else ""}) {under(r.anchor)}'
         for r in todo
     ]
     who = f'ask {os.environ[VIA]} to ' if os.environ.get(VIA) else ''
@@ -297,12 +369,6 @@ def instructions(store, prog):
         lines.append(
             f'nest: {who}call update_thread(thread=<T>, parent_thread=null) for each top-level row, {then}'
         )
-    lines += [
-        f'nest: {who}for archived {r.thread}: call update_thread(thread={r.thread}, archived=false), then its parent call, '
-        f'then update_thread(thread={r.thread}, archived=true)'
-        for r in todo
-        if r.thread in shelved
-    ]
     return ''.join(f'{line}\n' for line in lines)
 
 
@@ -315,15 +381,15 @@ def process_prog():
 
 
 def done(store, threads):
-    """Marks each of threads (all recorded for the run) nested; one that is nested already is left as it is."""
+    """Marks each of threads (all recorded for the run) nested and archives again those `nest` unarchived; one that is nested already stays so."""
     waiting = {r.thread: r for r in pending(store)}
     for thread in dict.fromkeys(threads):
         r = waiting.get(thread)
         if r is None:
             sys.stdout.write(f'nested: {thread} (already)\n')
             continue
-        with open(f'{store}/{TSV}', 'a', encoding='utf-8') as f:
-            f.write(f'{stamp()}\t{thread}\t{r.role}\t{r.anchor}\t{NESTED}\n')
+        append(store, replace(r, state=NESTED))
         event(store, 'master', 'nest', '-', f'{thread} {under(r.anchor)}')
         sys.stdout.write(f'nested: {thread} {under(r.anchor)}\n')
+    rearchive(store, threads)
     return 0

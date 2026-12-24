@@ -92,12 +92,12 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
    instruction right after it, so act on it then: call `update_thread` for
    each thread `kitchen.sh nest <store>` lists (amp module, through code_exec,
    `{thread, parent_thread: <anchor>}`; `parent_thread: null` for a row listed
-   as `top-level`; for a row listed `archived`, first `{thread, archived: false}`
-   and afterwards `{thread, archived: true}`), then run
+   as `top-level`), then run
    `kitchen.sh nest <store> --done <thread>...` only for threads whose
    `update_thread` returned without an error and showed the expected parent:
    `--done` cannot check it, and a sweep keeps a thread (`kept: nest pending`)
-   until it is done. A `verified-step: NNN since hh:mm` line in `kitchen.sh status` is a reminder that a step was recorded on unit NNN at or after its newest clean verdict was recorded: run `verify` again or `verify --landing` before land-check. It reads recorded order only, so it can miss a step a verifier started before; land-check decides. A `snooze-due: N role threads` line in `kitchen.sh status` means role threads
+   until it is done. `nest` unarchives an archived thread before it lists it and
+   `--done` archives it again, so its parent is the only call you make. A `verified-step: NNN since hh:mm` line in `kitchen.sh status` is a reminder that a step was recorded on unit NNN at or after its newest clean verdict was recorded: run `verify` again or `verify --landing` before land-check. It reads recorded order only, so it can miss a step a verifier started before; land-check decides. A `snooze-due: N role threads` line in `kitchen.sh status` means role threads
    have no open work: after a review note, an answered consult or a verdict,
    run `kitchen.sh snooze <store>`, call `update_thread` for each thread it
    lists (`{thread, snooze: "indefinite"}`), then `kitchen.sh snooze <store>

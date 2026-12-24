@@ -21596,31 +21596,64 @@ class AmpKitchenTests(KitchenScriptTests):
         self.assertIn(f'archived {verifier} (verifier)', out)
         self.assertEqual(archived.read_text().split(), [verifier])
 
-    def test_nest_lists_an_archived_pending_thread_with_the_unarchive_parent_rearchive_calls(
+    def is_archived(self, thread):
+        return (self.fake / 'amp-shelved' / thread).exists()
+
+    def archived_pending(self, n):
+        """An archived thread, waiting for a parent, that only Amp knows is archived: another master's orb archived it."""
+        thread = amp_thread(n)
+        (self.fake / 'amp-shelved').mkdir(exist_ok=True)
+        (self.fake / 'amp-shelved' / thread).touch()
+        self.add_nest_row(thread, 'sidekick', AMP_MASTER)
+        return thread
+
+    def test_nest_unarchives_an_archived_pending_thread_and_done_archives_only_that_one_again(
         self,
     ):
-        shelved = amp_thread(9)
-        self.retire_threads(
-            {shelved: {'name': 'demo-sidekick', 'role': 'sidekick', 'store': str(self.store), 'archived': 1}}
-        )  # fmt: skip
-        self.add_nest_row(shelved, 'sidekick', AMP_MASTER)
+        shelved, live = self.archived_pending(9), amp_thread(1)
         lines = self.run_sh('nest', str(self.store)).splitlines()
-        self.assertIn(
-            f'nest-pending: {shelved} (sidekick, archived) under {AMP_MASTER}', lines
-        )
-        self.assertIn(
-            f'nest: for archived {shelved}: call update_thread(thread={shelved}, archived=false), '
-            f'then its parent call, then update_thread(thread={shelved}, archived=true)',
-            lines,
-        )
+        self.assertIn(f'nest-pending: {shelved} (sidekick) under {AMP_MASTER}', lines)
+        self.assertNotIn('archived=', '\n'.join(lines))
+        self.assertFalse(self.is_archived(shelved))
+        # Asked again before the parents are set, it changes nothing.
+        self.assertEqual(self.run_sh('nest', str(self.store)).splitlines(), lines)
+        out = self.run_sh('nest', str(self.store), '--done', live, shelved)
+        self.assertIn(f'nested: {shelved} under {AMP_MASTER}\n', out)
         self.assertEqual(
-            [
-                line
-                for line in lines
-                if 'archived=false' in line and shelved not in line
-            ],
-            [],
+            [ln for ln in out.splitlines() if ln.startswith('archived again:')],
+            [f'archived again: {shelved}'],
         )
+        self.assertTrue(self.is_archived(shelved))
+        self.assertFalse(self.is_archived(live))
+        self.assertNotIn(shelved, self.run_sh('threads', str(self.store)))
+
+    def test_a_thread_nest_could_not_archive_again_is_archived_by_the_next_nest(self):
+        shelved = self.archived_pending(9)
+        self.run_sh('nest', str(self.store))
+        failing = self.fake / 'amp-archive-fail'
+        failing.write_text('Error: offline\n')
+        out = self.run_sh('nest', str(self.store), '--done', shelved)
+        self.assertIn(f'nested: {shelved} under {AMP_MASTER}\n', out)
+        self.assertIn(
+            f'warn: amp threads archive {shelved} failed: Error: offline', out
+        )
+        failing.unlink()
+        self.assertIn(
+            f'archived again: {shelved}\n', self.run_sh('nest', str(self.store))
+        )
+        self.assertTrue(self.is_archived(shelved))
+        self.assertNotIn('archived again', self.run_sh('nest', str(self.store)))
+
+    def test_nest_says_which_calls_to_make_when_amp_refuses_to_unarchive(self):
+        shelved = self.archived_pending(9)
+        (self.fake / 'amp-archive-fail').write_text('Error: offline\n')
+        out = self.run_sh('nest', str(self.store))
+        self.assertIn(
+            f'warn: amp threads archive --unarchive {shelved} failed: Error: offline; '
+            f'call update_thread(thread={shelved}, archived=false) before its parent call and archived=true after it\n',
+            out,
+        )
+        self.assertIn(f'nest-pending: {shelved} (sidekick) under {AMP_MASTER}', out)
 
     def test_the_first_rotation_of_a_store_without_an_anchor_anchors_on_the_old_master(
         self,
@@ -23728,7 +23761,7 @@ class AmpKitchenTests(KitchenScriptTests):
             (AMP_MASTER, 'master'),
             (verifier1, 'verifier'),
             (verifier2, 'verifier'),
-            (shelved, 'sidekick, archived'),
+            (shelved, 'sidekick'),
             (amp_thread(1), 'sidekick'),
         ):
             with self.subTest(thread=thread):
