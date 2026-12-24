@@ -145,7 +145,7 @@ def init(ctx, args):
         n += 1
         with open(orders, 'a') as f:
             f.write(
-                f'{n}. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: {", ".join(found.review_self)} (kitchen.toml review.self).\n'
+                f'{n}. Before reporting done, the sidekick runs these skills on its diff and fixes what they find: {", ".join(found.review_self)} (kitchen.toml review.self).{amp_self_review(store, found.review_self)}\n'
             )
     if 'kitchen.toml landing.mode' not in text:
         n += 1
@@ -155,6 +155,30 @@ def init(ctx, args):
             )
     worktree_setup(ctx, store, found)
     return 0
+
+
+def amp_self_review(store, skills):
+    """What the review.self order adds when the roles are Amp threads: how to run no-comments, whose subagent type Amp's Task lacks. A skill that is
+    neither in the repo, nor in this orb's skills, nor in this build is warned about, since a role's orb starts from the same three."""
+    if not kpy.kitchen_py.under_amp(os.environ):
+        return ''
+    roots = (
+        Path(repo_root(store), '.agents/skills'),
+        Path.home() / '.agents/skills',
+        Path(__file__).resolve().parents[3],
+    )
+    for name in skills:
+        if not any((r / name / 'SKILL.md').is_file() for r in roots):
+            sys.stdout.write(
+                f"warn: review.self names {name}, which is not in {', '.join(map(str, roots))}; the sidekick's orb may lack it too: "
+                "commit it to the repo's .agents/skills or drop it from review.self\n"
+            )
+    if 'no-comments' not in skills:
+        return ''
+    return (
+        " Amp's Task has no `comment-sicko` type: for no-comments, give a Task subagent the text of "
+        '~/.agents/skills/pstack/references/agents/comment-sicko.md and the scope as its prompt.'
+    )
 
 
 def worktree_setup(ctx, store, found):

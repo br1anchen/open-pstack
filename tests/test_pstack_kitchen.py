@@ -21625,6 +21625,35 @@ class AmpKitchenTests(KitchenScriptTests):
         self.env['PSTACK_MUX'] = 'subagents'
         self.assertNotIn('roster: ', self.run_sh('init', 'single'))
 
+    def test_init_says_how_an_amp_sidekick_runs_review_self_and_warns_of_a_skill_its_orb_lacks(
+        self,
+    ):
+        order = "Amp's Task has no `comment-sicko` type"
+        prompt = '.agents/skills/pstack/references/agents/comment-sicko.md'
+        self.assertTrue(
+            (skill.parent / prompt.removeprefix('.agents/skills/')).is_file()
+        )
+        orders = (self.store / 'standing-orders.md').read_text()
+        [line] = [ln for ln in orders.splitlines() if 'kitchen.toml review.self' in ln]
+        self.assertIn(order, line)
+        self.assertIn(prompt, line)
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'self = ["no-comments"]', 'self = ["in-repo", "code-cleaner"]'
+            )
+        )
+        own = self.repo / '.agents/skills/in-repo/SKILL.md'
+        own.parent.mkdir(parents=True)
+        own.write_text('---\nname: in-repo\n---\n')
+        out = self.run_sh('init', 'cleaner')
+        self.assertIn('warn: review.self names code-cleaner, which is not in ', out)
+        self.assertNotIn('review.self names in-repo', out)
+        store = self.store.parent / 'cleaner'
+        self.assertNotIn(order, (store / 'standing-orders.md').read_text())
+        self.env['PSTACK_MUX'] = 'subagents'
+        self.assertNotIn('warn: review.self', self.run_sh('init', 'single'))
+
     def is_archived(self, thread):
         return (self.fake / 'amp-shelved' / thread).exists()
 
