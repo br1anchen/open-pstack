@@ -2659,32 +2659,46 @@ def _event_rows(store: Path) -> list[list[str]]:
     return [line.split('\t') for *_, line in sorted(found)]
 
 
+# The outcomes a packet keeps when its verification closed with no verdict (verify_state.set_outcome).
+CLOSED_WITHOUT_VERDICT = ('cancelled', 'stalled', 'missing', 'provider', 'start-failed')
+
+
+def verdict_files(store: Path) -> list[Path]:
+    """The run's verdict files by name, packets left out, and so is a void verdict: one its verifier wrote after the verification closed without it."""
+    return [
+        v
+        for v in sorted((store / 'verdicts').glob('*-v[0-9]*.md'))
+        if not v.stem.endswith('-packet')
+        and _header(v.with_name(f'{v.stem}-packet.md'), 'verifier-outcome')
+        not in CLOSED_WITHOUT_VERDICT
+    ]
+
+
 def run_counters(store: Path) -> dict:
     """One run's counters, read-only. Every file is optional: an older or partial store gives zeros."""
     pair = _json(store / 'pair.json')
     events = [e + [''] * (6 - len(e)) for e in _event_rows(store)]
-    done = 0
-    for brief in sorted((store / 'briefs').glob('[0-9][0-9][0-9]-*.md')):
-        report = store / 'reports' / (re.sub(r'-a\d+$', '', brief.stem) + '.md')
-        done += _header(report, 'status') == 'done'
+    done = sum(
+        _header(store / 'reports' / b.name, 'status') == 'done'
+        for b in (store / 'briefs').glob('[0-9][0-9][0-9]-*.md')
+    )
     verified: set[str] = set()
+    rejected: set[str] = set()
     gates_only: set[str] = set()
-    clean_first = 0
     landing = None
-    for v in sorted((store / 'verdicts').glob('*-v[0-9]*.md')):
-        if v.stem.endswith('-packet'):
-            continue
+    for v in verdict_files(store):
         status = _header(v, 'status')
         ok = status.startswith('clean')
         if v.name.startswith('landing-'):
             landing = status.split(' ')[0] or None
             continue
+        units = {u[:3] for u in _header(v, 'units').split()}
         if ok:
-            units = _header(v, 'units').split()
-            verified.update(units)
+            verified |= units
             if 'gates only' in status:
-                gates_only.update(units)
-            clean_first += v.stem.endswith('-v1')
+                gates_only |= units
+        elif status.startswith('reject'):
+            rejected |= units
     wakes = sum(e[2] == 'master' and e[3] == 'wake' for e in events)
     catches: dict[str, int] = {}
     for e in events:
@@ -2724,7 +2738,7 @@ def run_counters(store: Path) -> dict:
         'done_units': done,
         'verified_units': len(verified),
         'gates_only_units': len(gates_only),
-        'clean_first_try': clean_first,
+        'clean_first_try': len(verified - rejected),
         'landing': landing,
         'wakes': wakes,
         'wakes_per_verified': round(wakes / len(verified), 1) if verified else None,
@@ -2820,8 +2834,8 @@ def sidekick_breakdown(store: Path, pair: dict, events: list[list[str]]) -> list
         model = model_of(path.name)
         if model:
             row(model)['steers_and_fixes'] += 1
-    for v in sorted((store / 'verdicts').glob('*-v[0-9]*.md')):
-        if v.stem.endswith('-packet') or v.name.startswith('landing-'):
+    for v in verdict_files(store):
+        if v.name.startswith('landing-'):
             continue
         status = _header(v, 'status').split(' ')[0]
         for unit in _header(v, 'units').split():
@@ -3063,8 +3077,8 @@ def retro_rows(store: Path, run: str, ts: str) -> list[tuple[str, ...]]:
                         match,
                     )
                 )
-    for v in sorted((store / 'verdicts').glob('*-v[0-9]*.md')):
-        if v.stem.endswith('-packet') or _header(v, 'status').split(' ')[0] != 'reject':
+    for v in verdict_files(store):
+        if _header(v, 'status').split(' ')[0] != 'reject':
             continue
         units = _header(v, 'units').split()
         rows.append(
@@ -4146,8 +4160,7 @@ def lesson_rows(
             _header(v, 'units').split(),
             _header(v, 'verifier') == 'gates',
         )
-        for v in sorted((store / 'verdicts').glob('*-v[0-9]*.md'), key=order)
-        if not v.stem.endswith('-packet')
+        for v in sorted(verdict_files(store), key=order)
     ]
     by_unit: dict[str, list[dict[str, str]]] = {}
     for b in sorted((store / 'briefs').glob('[0-9][0-9][0-9]-*.md')):

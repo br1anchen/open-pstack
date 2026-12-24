@@ -4971,15 +4971,15 @@ class CoreTests(unittest.TestCase):
             {
                 'a store with briefs only': (
                     0,
-                    'run: 0 unit reports, 0 verified units (0 clean verdicts on the first try), 0 master w',
+                    'run: 0 unit reports, 0 verified units (0 clean on the first try), 0 master w',
                 ),
                 'units, verdicts, steers and events': (
                     0,
-                    'run demo: 1 unit reports, 2 verified units (1 clean verdicts on the first try), 0 master w',
+                    'run demo: 1 unit reports, 2 verified units (1 clean on the first try), 0 master w',
                 ),
                 'no verified unit': (
                     0,
-                    'run: 1 unit reports, 0 verified units (0 clean verdicts on the first try), 0 master w',
+                    'run: 1 unit reports, 0 verified units (0 clean on the first try), 0 master w',
                 ),
                 'a git_root that is not a repository': (
                     1,
@@ -6640,7 +6640,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(
             idle['stdout'].splitlines(),
             [
-                'retro: run demo: 0 unit reports, 0 verified units (0 clean verdicts on the first try), 0 master wakes, 0 escalations, 0 failovers',
+                'retro: run demo: 0 unit reports, 0 verified units (0 clean on the first try), 0 master wakes, 0 escalations, 0 failovers',
                 'closed verifier v1 (p3)',
                 'closed consultant c1 (p2)',
                 'closed sidekick s1 (p1)',

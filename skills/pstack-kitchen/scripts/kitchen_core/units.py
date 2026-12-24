@@ -37,6 +37,8 @@ from pstack_core.store import (
 )
 from pstack_core.variant import commit_of
 
+from . import kpy
+
 
 def has_pair(store):
     """Whether the store has a pair.json."""
@@ -490,10 +492,6 @@ def verdict_cover(store, seq, verdict, indexes=None):
     return Cover('holds')
 
 
-# The outcomes a packet keeps when its verification closed with no verdict (verify_state.set_outcome).
-CLOSED_WITHOUT_VERDICT = ('cancelled', 'stalled', 'missing', 'provider', 'start-failed')
-
-
 def packet_of(verdict):
     return (verdict[:-3] if verdict.endswith('.md') else verdict) + '-packet.md'
 
@@ -501,7 +499,8 @@ def packet_of(verdict):
 def void_verdict(path):
     """Whether the verdict file was written after its verification closed without one: a cancelled, stalled or failed-over verifier that kept
     running. Such a verdict is void; nothing counts it, whatever its status."""
-    return header_field(packet_of(path), 'verifier-outcome') in CLOSED_WITHOUT_VERDICT
+    outcome = header_field(packet_of(path), 'verifier-outcome')
+    return outcome in kpy.kitchen_py.CLOSED_WITHOUT_VERDICT
 
 
 class Verdict:

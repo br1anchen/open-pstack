@@ -4294,9 +4294,45 @@ class FleetTests(unittest.TestCase):
         )
         self.assertEqual(
             (a['clean_first_try'], a['build'], a['started'], a['last']),
-            (2, 'abc123', 100, 400),
+            (3, 'abc123', 100, 400),
         )
         self.assertEqual(builds['abc123']['runs'], 1)
+
+    def test_counts_are_of_units_not_of_brief_or_verdict_files(self):
+        self.store(
+            'u',
+            pair={},
+            briefs=['001-a', '002-gate-a11'],
+            reports=[('001-a', 'done'), ('002-gate-a11', 'done')],
+            verdicts=[
+                ('001-a-v1', 'inconclusive', '001-a'),
+                ('001-a-v2', 'clean', '001-a'),
+                ('002-gate-a11-v1', 'clean', '001 002'),
+            ],
+        )
+        u = self.fleet()[0]['u']
+        self.assertEqual(
+            (u['done_units'], u['verified_units'], u['clean_first_try']), (2, 2, 2)
+        )
+
+    def test_a_void_verdict_counts_for_nothing(self):
+        store = self.store(
+            'v',
+            pair={'sidekick_models': {'001-a': 'amp m/one', '002-b': 'amp m/one'}},
+            verdicts=[
+                ('001-a-v1', 'reject', '001'),
+                ('001-a-v2', 'clean', '001'),
+                ('002-b-v1', 'clean', '002'),
+            ],
+        )
+        self.packet('v', '001-a-v1', outcome='stalled')
+        self.packet('v', '001-a-v2', outcome='clean')
+        self.packet('v', '002-b-v1', outcome='cancelled')
+        c = kitchen.run_counters(store)
+        self.assertEqual((c['verified_units'], c['clean_first_try']), (1, 1))
+        [row] = c['by_sidekick']
+        self.assertEqual((row['rejections'], row['first_pass']), (0, '1/1'))
+        self.assertEqual(kitchen.retro_rows(store, 'v', 'T'), [])
 
     def test_a_verdict_slug_containing_packet_still_counts(self):
         self.store(
@@ -13523,7 +13559,7 @@ esac
         self.assertNotIn('filed with:', text)
         self.assertRegex(
             text,
-            r'retro: run demo: 0 unit reports, 0 verified units \(0 clean verdicts on the first try\)',
+            r'retro: run demo: 0 unit reports, 0 verified units \(0 clean on the first try\)',
         )
         self.assertRegex(
             text,
@@ -17067,7 +17103,7 @@ esac
             )
         out = self.run_sh('retro', str(self.store))
         self.assertIn(
-            'run demo: 0 unit reports, 3 verified units (1 clean verdicts on the first try)',
+            'run demo: 0 unit reports, 3 verified units (2 clean on the first try)',
             out,
         )
         counters = json.loads(
