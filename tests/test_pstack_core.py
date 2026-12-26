@@ -14353,7 +14353,7 @@ class CoreTests(unittest.TestCase):
             'a brief with a placeholder': (1, 'still has unfilled placeholders'),
             'too few arguments': (
                 1,
-                'usage: kitchen.sh queue <store> <brief-path> [--replace] | kitchen.sh queue <store> --clear',
+                'usage: kitchen.sh queue <store> <brief-path> [--replace] [--defer-rotation WHY] | kitchen.sh queue <store> --clear',
             ),
             'no pair.json': (
                 1,

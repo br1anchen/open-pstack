@@ -183,6 +183,10 @@ consult, advice. These differ or are new:
                                             plan with advice, landing units need land-check to pass; waits quietly,
                                             or returns once the brief is delivered with --send-only; a due
                                             rotation runs first, up to a minute plus the READY wait
+  queue <store> <brief-path> [--replace] [--defer-rotation WHY] | <store> --clear
+                                            the pair's queue; refused while the master's rotation is due unless
+                                            --defer-rotation says why this brief cannot wait for it
+                                            (a full or compacted master thread is never deferred)
   wait <store> [...] [--max MIN]            the pair's wait, quiet through check-ins with nothing flagged; returns
                                             for a report, steps, a block, a flagged check-in, or after --max (60)
   step <store> <sha> <summary> [--resolves n1,n2 | 001-n1]

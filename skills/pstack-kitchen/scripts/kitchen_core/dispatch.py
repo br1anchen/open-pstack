@@ -252,29 +252,26 @@ def dispatch(ctx, args):
 
 
 def queue(ctx, args):
+    if len(args) < 2:
+        raise Die(
+            'usage: kitchen.sh queue <store> <brief-path> [--replace] [--defer-rotation WHY] | kitchen.sh queue <store> --clear'
+        )
     args = list(args)
     # A brief path may be given relative to the store (briefs/NNN-x.md), as for dispatch.
-    if len(args) >= 2:
-        pair_file(args[0])
+    pair_file(args[0])
     if (
-        len(args) >= 2
-        and args[1] != '--clear'
+        args[1] != '--clear'
         and not os.path.isfile(args[1])
         and os.path.isfile(f'{args[0]}/{args[1]}')
     ):
         args[1] = f'{args[0]}/{args[1]}'
-    if len(args) >= 2 and args[1] != '--clear':
+    if args[1] != '--clear':
         tail, defer = split_defer(args[2:])
         args[2:] = tail
         landing = os.path.isfile(args[1]) and is_landing(args[1])
         if refused := rotate_gate(args[0], defer, landing):
             return refused
-    if (
-        len(args) >= 2
-        and args[1] != '--clear'
-        and os.path.isfile(args[1])
-        and not is_landing(args[1])
-    ):
+    if args[1] != '--clear' and os.path.isfile(args[1]) and not is_landing(args[1]):
         captured = io.StringIO()
         with contextlib.redirect_stdout(captured):
             classify_brief(args[0], args[1])
