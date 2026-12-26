@@ -631,8 +631,8 @@ def say_landing_verification(
                 )
             else:
                 say(
-                    f"landing verdict {landing_verdict} at {verdict_head_rev[:9]}, not in HEAD's history (rebased or another branch); verify --landing "
-                    'again\n'
+                    f"landing verdict {landing_verdict} at {verdict_head_rev[:9]}, not in HEAD's history (rebased or another branch); "
+                    'verify --landing proves HEAD as it is now; land-check needs it only for a unit it calls unverified\n'
                 )
     else:
         say(

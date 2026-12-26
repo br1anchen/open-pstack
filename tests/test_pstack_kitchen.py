@@ -16762,7 +16762,7 @@ esac
         )
         out = self.run_sh('land-check', str(self.store))
         if merged:
-            self.assertNotIn('verify --landing again', out)
+            self.assertNotIn("not in HEAD's history", out)
         return out, landing, heads[1]
 
     def test_a_landing_verdict_whose_stack_was_rebase_merged_says_landed_rebased(self):
@@ -16772,7 +16772,7 @@ esac
             out,
         )
 
-    def test_a_landing_verdict_whose_stack_was_rebased_but_not_merged_asks_for_a_new_one(
+    def test_a_landing_verdict_whose_stack_was_rebased_but_not_merged_says_it_is_off_heads_history(
         self,
     ):
         out, landing, head = self.landing_verdict_then_merged(
@@ -16871,7 +16871,8 @@ esac
         )
         out = self.run_sh('land-check', str(self.store), code=0)
         self.assertIn(
-            f"landing verdict {landing} at {side[:9]}, not in HEAD's history (rebased or another branch); verify --landing again",
+            f"landing verdict {landing} at {side[:9]}, not in HEAD's history (rebased or another branch); "
+            'verify --landing proves HEAD as it is now; land-check needs it only for a unit it calls unverified\n',
             out,
         )
         self.assertNotIn('behind HEAD', out)
