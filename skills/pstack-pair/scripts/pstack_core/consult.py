@@ -272,6 +272,16 @@ def discuss_with_consultant(ctx, args, one_wake=False):
     return rc
 
 
+def consult_unit(store, seq):
+    """The file a consult on unit SEQ is about: its brief, else its plan; '' when it has neither."""
+    for directory in ('briefs', 'plans'):
+        if found := sorted(
+            glob.glob(f'{glob.escape(store)}/{directory}/{glob.escape(seq)}-*.md')
+        ):
+            return found[0]
+    return ''
+
+
 def new_consult(ctx, args):
     """Consults on a unit are capped at three; a fourth means the design is wrong and belongs in a plan round. A glance, the short diff read at a
     check-in, sits outside that cap, one per unit."""
@@ -285,13 +295,10 @@ def new_consult(ctx, args):
     pair_file(store)
     if kind not in CONSULT_KINDS:
         raise Die('--kind must be design, finding, objection, review, or glance')
-    base = glob.escape(store)
-    units = sorted(glob.glob(f'{base}/briefs/{glob.escape(seq)}-*.md')) + sorted(
-        glob.glob(f'{base}/plans/{glob.escape(seq)}-*.md')
-    )
-    if not units:
+    unit = consult_unit(store, seq)
+    if not unit:
         raise Die(f'no plan or brief for unit {seq}')
-    unit = units[0]
+    base = glob.escape(store)
     slug = os.path.basename(unit)[4:-3]
     glances = counted = 0
     for consult in sorted(

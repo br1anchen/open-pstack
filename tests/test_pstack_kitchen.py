@@ -14778,6 +14778,16 @@ esac
         )
         return consult
 
+    def test_new_consult_refuses_a_plan_the_send_would_refuse(self):
+        plan = self.contract_plan('1. First.\n   playbook: feature', '2. Second.')
+        words = ('new-consult', str(self.store), '001', '--kind', 'design')
+        self.assertIn('Steps block 2 names no playbook:', self.run_sh(*words, code=2))
+        self.assertEqual(list(self.store.glob('consults/*')), [])
+        plan.write_text(
+            plan.read_text().replace('2. Second.', '2. Second.\n   playbook: bug-fix')
+        )
+        self.assertTrue(Path(self.run_sh(*words).strip()).is_file())
+
     def send_consult(self, consult):
         return self.run_sh(
             'consult', str(self.store), str(consult), '--timeout', '1', code=4
@@ -14895,8 +14905,10 @@ esac
         )
 
     def test_a_consult_on_a_plan_with_an_unmapped_block_is_refused(self):
-        plan = self.contract_plan('1. First.\n   playbook: old-label')
+        plan = self.contract_plan('1. First.\n   playbook: feature')
         consult = self.consult_file([])
+        # The plan changed after new-consult had checked it.
+        plan.write_text(plan.read_text().replace('feature', 'old-label'))
         out = self.run_sh('consult', str(self.store), str(consult), code=2)
         self.assertIn(f"{plan}: Steps block 1: playbook 'old-label' is not mapped", out)
         self.assertNotIn('CONSULT', (self.fake / 'calls.log').read_text())

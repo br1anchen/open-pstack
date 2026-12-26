@@ -401,7 +401,7 @@ class KitchenCommand:
 
 KitchenVariant.commands = {
     **KitchenVariant.commands,
-    'new-consult': consult.new_consult,
+    'new-consult': KitchenCommand('consult_delivery', 'new_consult'),
     'consult': KitchenCommand('consult_delivery', 'consult'),
     'advice': consult.advice,
     'catch': KitchenCommand('ledger', 'catch'),

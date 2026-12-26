@@ -4,6 +4,8 @@ import os
 import re
 
 from pstack_core.consult import consult as core_consult
+from pstack_core.consult import consult_unit
+from pstack_core.consult import new_consult as core_new_consult
 from pstack_core.store import header_field, read_text
 
 from .classify import unit_number
@@ -74,6 +76,13 @@ def deliver_consult_parts(store, path):
     unit = header_field(path, 'unit').strip()
     section = section_for(store, unit) if unit else ''
     write_if_changed(path, put_section(text, section, CONSULT_SECTION, CONSULT_BEFORE))
+
+
+def new_consult(ctx, args):
+    """The core's new-consult, once the unit's parts compose: a plan that `consult` would refuse is refused before there is a file to fill."""
+    if len(args) >= 2 and os.path.isfile(f'{args[0]}/pair.json'):
+        section_for(args[0], consult_unit(args[0], args[1]))
+    return core_new_consult(ctx, args)
 
 
 def consult(ctx, args):
