@@ -133,6 +133,7 @@ class Kitchen:
     generated: list[Generated] = field(default_factory=list)
     playbook_target_tokens: int = 1500
     landing_plan: str = ''
+    landing_trunk: str = ''
     min_free_gib: float = 0.0
 
 
@@ -140,6 +141,17 @@ def _check_keys(table: dict, where: str, allowed: set[str]) -> None:
     unknown = set(table) - allowed
     if unknown:
         raise KitchenError(f'{where}: unknown key {", ".join(sorted(unknown))}')
+
+
+def _trunk(value) -> str:
+    """`landing.trunk`: a branch as `git branch -a` names it, without `remotes/`."""
+    if not isinstance(value, str) or (
+        value and not re.fullmatch(r'(?!refs/|remotes/)[\w.][\w./+@-]*', value)
+    ):
+        raise KitchenError(
+            'landing.trunk: expected a branch, such as "upstream/main" or "main"'
+        )
+    return value
 
 
 def _strings(value, where: str) -> list[str]:
@@ -403,7 +415,7 @@ def parse(data: dict) -> Kitchen:
     ver = {k: _choice(v, f'verify.{k}', VERIFY_KINDS) for k, v in verify.items()}
 
     landing = data.get('landing', {})
-    _check_keys(landing, 'landing', {'mode', 'plan'})
+    _check_keys(landing, 'landing', {'mode', 'plan', 'trunk'})
     if not isinstance(landing.get('plan', ''), str):
         raise KitchenError(
             'landing.plan: expected a string, such as "bun run release:gate -- --from {base} --to {head} --list"'
@@ -443,6 +455,7 @@ def parse(data: dict) -> Kitchen:
             playbooks.get('target_tokens', 1500), 'playbooks.target_tokens', 1
         ),
         landing_plan=landing.get('plan', ''),
+        landing_trunk=_trunk(landing.get('trunk', '')),
         min_free_gib=_gib(resources.get('min_free_gib', 0), 'resources.min_free_gib'),
     )
 
@@ -4554,6 +4567,16 @@ def open_kitchen(inv: Invocation) -> tuple[Path, Kitchen, Source]:
     root = repo_root(inv.root)
     kitchen, source = load(root, inv.at, inv.config)
     return root, kitchen, source
+
+
+def landing_trunk(inv: Invocation) -> str:
+    """`[landing].trunk` of the repo's kitchen, '' when it is unset or the repo has no kitchen."""
+    root = repo_root(inv.root)
+    try:
+        locate(root, inv.at, inv.config)
+    except KitchenError:
+        return ''
+    return load(root, inv.at, inv.config)[0].landing_trunk
 
 
 def kitchen_warnings(kitchen: Kitchen) -> list[str]:

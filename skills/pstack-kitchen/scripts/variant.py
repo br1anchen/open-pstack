@@ -298,6 +298,21 @@ class KitchenVariant(TrioVariant):
 
             record_skill_build(ctx, words[1])
 
+    @functools.cache  # noqa: B019 - one variant per process
+    def trunk_setting(self, root):
+        """`[landing].trunk` of the repo's kitchen, read once per checkout; None, with a warning, for a kitchen that does not parse."""
+        load_kitchen_core()
+        from kitchen_core import kpy
+
+        try:
+            return kpy.kitchen_py.landing_trunk(kpy.kitchen_py.Invocation(str(root)))
+        except kpy.KitchenError as e:
+            sys.stdout.flush()
+            sys.stderr.write(
+                f'warn: landing.trunk was not read, so trunk is unknown: {e}\n'
+            )
+            return None
+
     def before_notify(self, ctx, store, file):
         """A verdict sent to the master takes its evidence with it: the verifier's `.verifier/` files and the screenshots it saved are copied beside
         the verdict (verdicts/<stem>-evidence/) before the bundle is packed or the branch published. Under Amp threads every hand-back, whatever

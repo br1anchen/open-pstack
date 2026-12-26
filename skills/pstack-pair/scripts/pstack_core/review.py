@@ -2,6 +2,7 @@ import functools
 import glob
 import os
 import re
+import sys
 
 from . import git
 from .errors import Unfilled
@@ -66,21 +67,52 @@ def open_notes(store, brief):
     return found
 
 
+def no_trunk_setting(root):
+    """The trunk a variant's config names for the checkout: none here."""
+    return ''
+
+
+# cli.main puts the variant's own `trunk_setting` here; the kitchen's reads [landing].trunk.
+trunk_setting = no_trunk_setting
+
+
+@functools.cache
+def warn_unknown_trunk(name):
+    """Says once per command that the configured trunk cannot be used."""
+    sys.stdout.flush()
+    sys.stderr.write(
+        f'warn: landing.trunk {name} names no commit here other than the checked-out branch, so trunk is unknown; fetch it or correct kitchen.toml\n'
+    )
+
+
 def trunk_ref(root):
+    """The ref of the repo's trunk, never the checked-out branch, or None. A trunk the config names is the only candidate: when it does not
+    resolve the answer is None, not origin's default branch, which may be stale."""
     current = git.out(root, 'symbolic-ref', '--quiet', 'HEAD') or ''
-    origin = git.out(root, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD') or ''
-    for ref in [
-        *origin.split(),
-        'refs/remotes/origin/main',
-        'refs/remotes/origin/master',
-        'refs/heads/main',
-        'refs/heads/master',
-    ]:
+    name = trunk_setting(root)
+    if name is None:
+        return None
+    if name:
+        refs = [f'refs/remotes/{name}', f'refs/heads/{name}']
+    else:
+        origin = (
+            git.out(root, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD') or ''
+        )
+        refs = [
+            *origin.split(),
+            'refs/remotes/origin/main',
+            'refs/remotes/origin/master',
+            'refs/heads/main',
+            'refs/heads/master',
+        ]
+    for ref in refs:
         if (
             ref != current
             and git.out(root, 'rev-parse', '--verify', '--quiet', ref) is not None
         ):
             return ref
+    if name:
+        warn_unknown_trunk(name)
     return None
 
 

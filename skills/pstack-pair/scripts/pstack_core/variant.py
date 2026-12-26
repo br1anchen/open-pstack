@@ -184,6 +184,11 @@ class Variant:
     def startup(self, ctx, words):
         """Runs once per invocation, after the entry checks and before dispatch, for every command word."""
 
+    def trunk_setting(self, root):
+        """The trunk branch the variant's config names for this checkout (review.trunk_ref), '' for origin's default branch, or None when the config
+        cannot be read."""
+        return ''
+
     def status_lines(self, store):
         """Lines `status` prints after the snooze lines, each ending in a newline; the pair adds none."""
         return ''

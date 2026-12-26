@@ -189,7 +189,8 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
    its clean verdict comes first, then the review notes for those units, then
    `kitchen.sh land-check <store>`. Review the stack as a
    whole for anything between units, then the landing brief. Review it from
-   where it leaves trunk (origin's default branch, else main or master), the
+   where it leaves trunk (`[landing].trunk` in kitchen.toml, else origin's
+   default branch, else main or master), the
    base `verify --landing` prints, so a rebase never pulls trunk's commits
    into it. The landing goes only as far as `[landing].mode` allows and the
    kitchen never merges; the human lands.

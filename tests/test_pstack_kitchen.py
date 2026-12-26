@@ -8064,6 +8064,47 @@ esac
             (self.store / 'verdicts/landing-v2-packet.md').read_text(),
         )
 
+    def test_a_landing_starts_at_the_configured_trunk_not_a_stale_origin(self):
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        kitchen = self.repo / '.agents/kitchen.toml'
+        self.write(
+            '.agents/kitchen.toml',
+            kitchen.read_text() + '\n[landing]\ntrunk = "mirror/main"\n',
+        )
+        self.git('update-ref', 'refs/remotes/origin/main', self.commit('config'))
+        self.write('docs/trunk.md', '# moved on\n')
+        trunk = self.commit('trunk moved')
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 41\n')
+        self.write('tests/test_app.py', 'x = 41\n')
+        self.done(b, self.commit('on the new trunk'))
+        # The mirror was never fetched: no fallback to the stale origin/main.
+        out = self.run_sh('verify', str(self.store), '--landing', code=1)
+        self.assertEqual(
+            out.count('warn: landing.trunk mirror/main names no commit'), 1
+        )
+        self.assertIn('pass --base', out)
+        self.git('update-ref', 'refs/remotes/mirror/main', trunk)
+        out = self.run_sh('verify', str(self.store), '--landing')
+        self.assertIn('landing base: merge-base of remotes/mirror/main and HEAD', out)
+        self.assertIn(
+            f'range: {trunk}..',
+            (self.store / 'verdicts/landing-v1-packet.md').read_text(),
+        )
+
+    def test_a_landing_trunk_must_be_a_branch(self):
+        text = (self.repo / '.agents/kitchen.toml').read_text()
+        b = self.brief('001', 'util', ['src/**'])
+        for value in ('["x"]', '"--all"', '"refs/remotes/x/main"', '"a b"'):
+            with self.subTest(value):
+                self.write(
+                    '.agents/kitchen.toml', f'{text}\n[landing]\ntrunk = {value}\n'
+                )
+                self.assertIn(
+                    'landing.trunk: expected a branch',
+                    self.run_sh('classify', str(self.store), str(b), code=1),
+                )
+
     def verify_block(self, brief, commands):
         text = brief.read_text()
         brief.write_text(

@@ -4,7 +4,7 @@ import re
 import shutil
 import sys
 
-from . import gates, mux, permission, send, spawn, wait
+from . import gates, mux, permission, review, send, spawn, wait
 from .commands import (
     init,
     metrics,
@@ -145,6 +145,7 @@ def main(argv):
         program = mux.get().program
         if program and shutil.which(program) is None:
             raise Die(f'{program} is required on PATH')
+        review.trunk_setting = variant.trunk_setting
         variant.startup(ctx, words)
         if not words:
             sys.stdout.write(variant.usage)

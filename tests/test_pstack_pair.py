@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -746,6 +747,16 @@ class RangeFloorTests(unittest.TestCase):
     def test_with_no_trunk_ref_the_base_stays(self):
         c1 = self.commit('b.txt')
         self.assertEqual(self.floor(self.c0, c1), (self.c0, ''))
+
+    def test_an_unreadable_trunk_setting_does_not_fall_back_to_origin(self):
+        trunk = self.commit('t.txt')
+        self.git('update-ref', 'refs/remotes/origin/main', trunk)
+        own = self.commit('own.txt')
+        self.assertEqual(self.floor(self.c0, own)[0], trunk)
+        from pstack_core import review
+
+        with unittest.mock.patch.object(review, 'trunk_setting', lambda root: None):
+            self.assertEqual(self.floor(self.c0, own), (self.c0, ''))
 
     def test_a_detached_head_still_finds_trunk(self):
         trunk = self.commit('t.txt')
