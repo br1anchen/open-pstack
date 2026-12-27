@@ -175,9 +175,7 @@ not in that set: give CI config an escalate path, and let manifests escalate.
   its steps from the changed paths (a `release:gate --list` style plan), set
   `[landing].plan` to the command that lists them, with `{base}` and `{head}`
   for the range, so the landing verifier runs the steps no profile's
-  `landing` commands cover. When the repo syncs through a remote other than
-  `origin`, set `[landing].trunk` to that remote's trunk (`"upstream/main"`),
-  or a stale `origin/main` pulls trunk's commits into the landing range.
+  `landing` commands cover.
 
 ## 4. Verification skill
 
