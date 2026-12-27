@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -746,6 +747,69 @@ class RangeFloorTests(unittest.TestCase):
     def test_with_no_trunk_ref_the_base_stays(self):
         c1 = self.commit('b.txt')
         self.assertEqual(self.floor(self.c0, c1), (self.c0, ''))
+
+    def test_trunk_is_the_freshest_copy_among_the_remotes_of_origins_repository(self):
+        self.git('remote', 'add', 'origin', 'git@github.com:o/r.git')
+        self.git('update-ref', 'refs/remotes/origin/main', self.c0)
+        trunk = self.commit('t.txt')
+        own = self.commit('own.txt')
+        self.git('remote', 'add', 'mirror', 'https://github.com/o/r.git')
+        self.assertEqual(self.floor(self.c0, own), (self.c0, ''))  # never fetched
+        self.git('update-ref', 'refs/remotes/mirror/main', trunk)
+        for url, same in (
+            ('https://github.com/o/r.git', True),
+            ('https://user@GitHub.com/o/r/', True),
+            ('ssh://git@github.com:22/o/r', True),
+            ('https://github.com/fork/r.git', False),
+            ('https://example.com/o/r.git', False),
+        ):
+            with self.subTest(url):
+                self.git('remote', 'set-url', 'mirror', url)
+                rev, note = self.floor(self.c0, own)
+                self.assertEqual(rev, trunk if same else self.c0)
+                self.assertEqual('leaves remotes/mirror/main' in note, same)
+
+    def test_an_origin_behind_an_ssh_alias_or_insteadof_is_still_the_same_repository(
+        self,
+    ):
+        fake = Path(self.tmp.name) / 'bin'
+        fake.mkdir()
+        (fake / 'ssh').write_text(
+            '#!/bin/sh\n[ "$1 $2 $3" = "-G -- github.com-work" ] && echo "hostname github.com" || echo "hostname $3"\n'
+        )
+        (fake / 'ssh').chmod(0o755)
+        self.git('config', 'url.git@github.com:.insteadOf', 'gh:')
+        self.git('remote', 'add', 'origin', 'gh:o/r')
+        self.git('remote', 'add', 'mirror', 'https://github.com/o/r.git')
+        self.git('update-ref', 'refs/remotes/origin/main', self.c0)
+        trunk = self.commit('t.txt')
+        self.git('update-ref', 'refs/remotes/mirror/main', trunk)
+        own = self.commit('own.txt')
+        path = f'{fake}{os.pathsep}{os.environ["PATH"]}'
+        with unittest.mock.patch.dict(os.environ, {'PATH': path}):
+            for url, want in (
+                ('gh:o/r', trunk),
+                ('git@github.com-work:o/r.git', trunk),
+                ('git@elsewhere:o/r.git', self.c0),
+            ):
+                with self.subTest(url):
+                    self.git('remote', 'set-url', 'origin', url)
+                    self.assertEqual(self.floor(self.c0, own)[0], want)
+
+    def test_a_second_remote_that_is_behind_or_diverged_does_not_replace_origin(self):
+        self.git('remote', 'add', 'origin', 'git@github.com:o/r.git')
+        self.git('remote', 'add', 'mirror', 'https://github.com/o/r.git')
+        trunk = self.commit('t.txt')
+        self.git('update-ref', 'refs/remotes/origin/main', trunk)
+        own = self.commit('own.txt')
+        self.git('checkout', '-q', '--detach', self.c0)
+        diverged = self.commit('d.txt')
+        for mirror in (self.c0, trunk, diverged):
+            with self.subTest(mirror):
+                self.git('update-ref', 'refs/remotes/mirror/main', mirror)
+                rev, note = self.floor(self.c0, own)
+                self.assertEqual(rev, trunk)
+                self.assertIn('leaves remotes/origin/main', note)
 
     def test_a_detached_head_still_finds_trunk(self):
         trunk = self.commit('t.txt')

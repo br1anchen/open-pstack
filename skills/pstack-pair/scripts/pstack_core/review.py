@@ -2,6 +2,7 @@ import functools
 import glob
 import os
 import re
+import subprocess
 
 from . import git
 from .errors import Unfilled
@@ -66,7 +67,63 @@ def open_notes(store, brief):
     return found
 
 
+def repository(url):
+    """(host, path) of the repository a remote URL names, the same for its ssh, scp-like and https forms; ('', the path) for a local one."""
+    m = re.fullmatch(r'[a-z+]+://(?:[^/@]*@)?([^/:]+)(?::\d+)?/(.+)', url) or (
+        re.fullmatch(r'(?:[^/@:]+@)?([^/:]+):(?!//)(.+)', url)
+    )
+    host, path = (m[1].lower(), m[2].strip('/')) if m else ('', url.rstrip('/'))
+    return host, path.removesuffix('.git')
+
+
+def ssh_host(url):
+    """The host of a remote URL, an ssh Host alias resolved by ssh's own config (`ssh -G` connects to nothing)."""
+    host = repository(url)[0]
+    if not host or re.match(r'(?!ssh)[a-z+]+://', url):
+        return host
+    try:
+        r = subprocess.run(
+            ['ssh', '-G', '--', host],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors='replace',
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return host
+    m = re.search(r'^hostname (.+)$', r.stdout, re.MULTILINE)
+    return m[1].lower() if m else host
+
+
+def same_repository(a, b):
+    (host_a, path_a), (host_b, path_b) = repository(a), repository(b)
+    return path_a == path_b and (host_a == host_b or ssh_host(a) == ssh_host(b))
+
+
+def freshest(root, ref):
+    """ref, a branch of origin, or the same branch of another remote of origin's repository when that copy is strictly ahead: a clone that
+    syncs through a second remote (https beside an ssh origin) leaves origin's copy stale."""
+    branch = ref.removeprefix('refs/remotes/origin/')
+    origin = git.out(root, 'remote', 'get-url', 'origin')
+    if branch == ref or not origin:
+        return ref
+    for name in (git.out(root, 'remote') or '').splitlines():
+        other = f'refs/remotes/{name}/{branch}'
+        if (
+            name != 'origin'
+            and git.ok(root, 'merge-base', '--is-ancestor', ref, other)
+            and not git.ok(root, 'merge-base', '--is-ancestor', other, ref)
+            and same_repository(git.out(root, 'remote', 'get-url', name) or '', origin)
+        ):
+            ref = other
+    return ref
+
+
 def trunk_ref(root):
+    """The ref of the repo's trunk, never the checked-out branch, or None: origin's default branch, or another remote's newer copy of it
+    (freshest), else main or master."""
     current = git.out(root, 'symbolic-ref', '--quiet', 'HEAD') or ''
     origin = git.out(root, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD') or ''
     for ref in [
@@ -80,7 +137,7 @@ def trunk_ref(root):
             ref != current
             and git.out(root, 'rev-parse', '--verify', '--quiet', ref) is not None
         ):
-            return ref
+            return freshest(root, ref)
     return None
 
 

@@ -8064,6 +8064,25 @@ esac
             (self.store / 'verdicts/landing-v2-packet.md').read_text(),
         )
 
+    def test_a_landing_starts_at_the_fetched_copy_of_trunk_not_a_stale_origin(self):
+        self.git('remote', 'add', 'origin', 'git@github.com:o/r.git')
+        self.git('remote', 'add', 'mirror', 'https://github.com/o/r.git')
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.write('docs/trunk.md', '# moved on\n')
+        trunk = self.commit('trunk moved')
+        self.git('update-ref', 'refs/remotes/mirror/main', trunk)
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 41\n')
+        self.write('tests/test_app.py', 'x = 41\n')
+        self.done(b, self.commit('on the new trunk'))
+        out = self.run_sh('verify', str(self.store), '--landing')
+        self.assertIn('landing base: merge-base of remotes/mirror/main and HEAD', out)
+        self.assertIn(
+            f'range: {trunk}..',
+            (self.store / 'verdicts/landing-v1-packet.md').read_text(),
+        )
+
     def verify_block(self, brief, commands):
         text = brief.read_text()
         brief.write_text(
