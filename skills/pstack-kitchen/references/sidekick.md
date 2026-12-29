@@ -87,6 +87,11 @@ differ:
   receipts (one for each request your thread holds) in a single commit after your code is pushed, and the master archives your thread only
   on those receipts. Write nothing to the store after them: a later progress line, step or note edit belongs to the next request. A
   refused push leaves no receipt; run the same command again.
+- **A command that runs no test fails.** `no tests ran: ...` from `step` or
+  `finish` means the command exited 0 but its test runner counted nothing. Fix
+  what it selects: a wrong path, a filter that matches nothing, a skipped test.
+  A line that says `(allowed)` is a pass the kitchen file permits; when your
+  change should have had a test there, add one.
 - **`finish` reruns the brief's Verify commands.** For a done report it runs
   every command in the brief's Verify block exactly as written, each on its
   own from the repo root, at the report's `head:`. The checkout must be at

@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from pstack_core import git, mux
+from pstack_core import mux
 from pstack_core.commands.report import require_pair
 from pstack_core.commands.scratch import make_scratch, scratch_root
 from pstack_core.errors import (
@@ -74,7 +74,7 @@ from .verify_launch import (
     verifier_identity,
 )
 from .verify_options import parse_options
-from .verify_packet import Packet, write_packet
+from .verify_packet import Packet, commits_in_range, untested_gates, write_packet
 from .verify_wait import (
     CLOSED_BY_ANOTHER_CALL,
     Waiter,
@@ -569,6 +569,8 @@ def verify(ctx, args):
             f'batch of {json.dumps(data["diff_lines"])} diff lines is over review.max_batch_diff; verify each unit',
             2,
         )
+    for line in untested_gates(store, root, allunits, c.base, c.head):
+        out(f'warn: no tests ran (allowed): {line}\n')
     return start_verification(ctx, store, argv, o, root, allunits, c)
 
 
@@ -599,12 +601,6 @@ def gates_verdict(ctx, store, verdict, last, slug, allunits, base, head):
             text += '\t'.join(row) + '\n'
     text += '```\n'
     write_text(verdict, text)
-
-
-def commits_in_range(root, base, head):
-    """The 9-character prefixes of the commits in base..head (gates.tsv's commit column); None when git cannot list them."""
-    listed = git.run(root, 'rev-list', f'{base}..{head}', quiet=True)
-    return {c[:9] for c in listed.stdout.split()} if listed.returncode == 0 else None
 
 
 class Sink:

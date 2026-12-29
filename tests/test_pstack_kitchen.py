@@ -1361,6 +1361,73 @@ class GateTests(KitchenTests):
             self.run_kitchen('gate', 'app', 'fast', '--only', '2', code=1),
         )
 
+    # What each runner printed, captured from the real tool with every test filtered out or skipped (exit 0), and with one test run.
+    RAN_NONE = {
+        'vitest, no file': '\n RUN  v5.1.2 /r\n\nNo test files found, exiting with code 0\n',
+        'vitest, all skipped': ' Test Files  1 skipped (1)\n      Tests  2 skipped (2)\n   Start at  21:47:57\n',
+        'vitest, coloured': '\x1b[2m Test Files \x1b[22m \x1b[33m1 skipped\x1b[39m\x1b[90m (1)\x1b[39m\n\x1b[2m      Tests \x1b[22m \x1b[33m2 skipped\x1b[39m\x1b[90m (2)\x1b[39m\n',
+        'vitest related': '\n RUN  v5.1.2 /r\n\nNo affected test files found, exiting with code 0\n',
+        'bun, no file': 'The following filters did not match any test files:\n nomatch\n1 files were searched [14.00ms]\n',
+        'bun, all skipped': '\n 0 pass\n 2 skip\n 0 fail\nRan 2 tests across 1 file. [550.00ms]\n',
+        'nextest': '    Starting 0 tests across 1 binary (2 tests skipped)\n     Summary [   0.000s] 0 tests run: 0 passed, 2 skipped\n',
+        'pytest': '======================= 1 skipped, 1 deselected in 0.10s =======================\n',
+        'pytest -q': 's                [100%]\n1 skipped, 1 deselected in 0.01s\n',
+        'pytest || true': '\nno tests ran in 0.00s\n',
+        'cargo test': 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n',
+        'behind a task prefix': 'web:test:  0 pass\nweb:test:  6 skip\napps/api test:       Tests  2 skipped (2)\n',
+    }
+    RAN_SOME = {
+        'vitest': ' Test Files  1 passed (1)\n      Tests  1 passed | 1 skipped (2)\n',
+        'bun': '\n 10 pass\n 2 skip\n 0 fail\n',
+        'nextest': '     Summary [   0.007s] 1 test run: 1 passed, 1 skipped\n',
+        'pytest': '========= 1 passed, 1 skipped in 72.34s (0:01:12) =========\n',
+        'pytest, an expected failure': '1 xfailed in 0.01s\n',
+        'cargo test, then empty doc tests': 'test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests c\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n',
+        'one of two packages': 'a:test: No test files found, exiting with code 0\nb:test:       Tests  3 passed (3)\n',
+        'a linter': 'Found 0 warnings and 0 errors.\n0 errors in 1.2s\n0 fail\n',
+        'nothing': '',
+    }
+
+    def test_a_command_that_exits_0_after_running_no_test_fails_the_gate(self):
+        self.write(
+            '.agents/kitchen.toml',
+            KITCHEN.replace(
+                'fast = ["test -f src/app.py"]', 'fast = ["cat out.txt", "echo second"]'
+            ),
+        )
+        for name, text in self.RAN_NONE.items():
+            with self.subTest(name):
+                self.write('out.txt', text)
+                out = self.run_kitchen('gate', 'app', 'fast', code=2)
+                self.assertIn('app fast: FAIL', out)
+                self.assertIn('no tests ran: app fast: cat out.txt\n', out)
+                self.assertNotIn('second', out)
+        for name, text in self.RAN_SOME.items():
+            with self.subTest(name):
+                self.write('out.txt', text)
+                out = self.run_kitchen('gate', 'app', 'fast')
+                self.assertIn('app fast: pass', out)
+                self.assertNotIn('no tests ran', out)
+
+    def test_a_listed_command_may_run_no_test_and_the_list_names_only_real_commands(
+        self,
+    ):
+        fast = 'fast = ["cat out.txt", "cat  out.txt"]\nallow_no_tests = ["{}"]'
+        toml = lambda cmd: KITCHEN.replace(
+            'fast = ["test -f src/app.py"]', fast.format(cmd)
+        )
+        self.write('out.txt', ' 0 pass\n 6 skip\n 0 fail\n')
+        self.write('.agents/kitchen.toml', toml('cat out.txt'))
+        out = self.run_kitchen('gate', 'app', 'fast', '--only', '0')
+        self.assertIn('app fast: pass', out)
+        self.assertIn('no tests ran (allowed): app fast: cat out.txt\n', out)
+        self.run_kitchen('gate', 'app', 'fast', '--only', '1', code=2)
+        self.write('.agents/kitchen.toml', toml('cat out'))
+        self.assertIn(
+            "profile.app.allow_no_tests: 'cat out' is not a command of this profile",
+            self.run_kitchen('validate', code=1),
+        )
+
     def test_gate_and_brief_verify_give_their_commands_the_base_and_a_tmpdir_without_writing_os_environ(
         self,
     ):
@@ -7298,6 +7365,70 @@ esac
         row = (self.store / 'gates.tsv').read_text().splitlines()[-1].split('\t')
         self.assertEqual(row[3:], ['pass', 'app', 'waived:test-touch'])
         self.assertIn('\ttest-touch-waived\t', (self.store / 'events.tsv').read_text())
+
+    def test_a_step_and_a_finish_refuse_a_command_that_ran_no_test_and_retro_names_it(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'fast = ["test ! -e FAIL"]', 'fast = ["cat ran.txt"]'
+            )
+        )
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.verify_block(b, 'cat tests/ran.txt')
+        self.dispatch(b)
+        self.write('ran.txt', 'No test files found, exiting with code 0\n')
+        self.write('src/util.py', 'X = 2\n')
+        self.write('tests/ran.txt', ' 0 pass\n 6 skip\n 0 fail\n')
+        out = self.run_sh(
+            'step', str(self.store), self.commit('none ran'), 'one', code=2
+        )
+        self.assertIn('no tests ran: app fast: cat ran.txt', out)
+        self.run_sh('retro', str(self.store))
+        (row,) = [r for r in self.ledger()[1] if r['kind'] == 'gate-fail']
+        self.assertEqual((row['class'], row['match']), ('app', 'fast no tests'))
+        self.write('ran.txt', '3 passed in 0.10s\n')
+        sha = self.commit('one ran')
+        self.assertIn(
+            'gates: pass (app)', self.run_sh('step', str(self.store), sha, 'one')
+        )
+        self.done(b, sha)
+        out = self.run_sh(
+            'finish', str(self.store), str(self.store / 'reports' / b.name), code=2
+        )
+        self.assertIn('no tests ran: brief Verify: cat tests/ran.txt', out)
+
+    def test_an_allowed_gate_that_ran_no_test_reaches_the_review_and_the_verifier(self):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'fast = ["test ! -e FAIL"]',
+                'fast = ["cat ran.txt"]\nallow_no_tests = ["cat ran.txt"]',
+            )
+        )
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('ran.txt', 'No test files found, exiting with code 0\n')
+        self.write('src/util.py', 'X = 2\n')
+        self.write('tests/test_app.py', 'x = 2\n')
+        sha = self.commit('none ran')
+        out = self.run_sh('step', str(self.store), sha, 'one')
+        self.assertIn('gates: pass (app)', out)
+        self.assertIn('gates: no tests ran (allowed): app fast: cat ran.txt', out)
+        self.done(b, sha)
+        line = f'unit 001: app fast: cat ran.txt (at {sha[:9]})'
+        out = self.run_sh('verify', str(self.store), '001')
+        self.assertIn(f'warn: no tests ran (allowed): {line}\n', out)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        self.assertIn('## Gates that ran no tests\n', packet)
+        self.assertIn(f'- {line}\n', packet)
+        init = self.git('rev-list', '--max-parents=0', 'HEAD')
+        self.run_sh('verify', str(self.store), '--landing', '--base', init)
+        self.assertIn(
+            f'- {line}\n',
+            (self.store / 'verdicts/landing-v1-packet.md').read_text(),
+        )
 
     def test_verified_step_warns_only_when_the_newest_ledger_row_is_clean(self):
         from kitchen_core import verdict_ledger

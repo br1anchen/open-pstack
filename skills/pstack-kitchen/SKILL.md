@@ -643,7 +643,9 @@ its children may do beyond these shared rules.
    a plan round with it.
 2. **Steps.** The sidekick commits each step and records it with
    `kitchen.sh step`, which runs the touched profiles' fast gates and the
-   policy check and records only a passing step. The master does not read a
+   policy check and records only a passing step. A command whose test runner
+   says it ran no test does not pass, unless the kitchen file allows it to
+   (`allow_no_tests`). The master does not read a
    routine unit's steps. At done, `kitchen.sh finish` reruns the brief's
    Verify commands exactly as written at the report's head, and the report
    reaches the master only when every one exits 0. Each passing command's

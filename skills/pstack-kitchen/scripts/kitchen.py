@@ -96,6 +96,7 @@ class Profile:
     wrap: str | None
     retry_under_load: bool = True
     min_orb_size: str = ''
+    allow_no_tests: list[str] = field(default_factory=list)
     path_res: list[re.Pattern] = field(default_factory=list)
     test_res: list[re.Pattern] = field(default_factory=list)
 
@@ -237,6 +238,7 @@ def parse(data: dict) -> Kitchen:
                 'wrap',
                 'retry_under_load',
                 'min_orb_size',
+                'allow_no_tests',
             },
         )
         wrap = p.get('wrap')
@@ -259,10 +261,20 @@ def parse(data: dict) -> Kitchen:
         if require_tests and not tests:
             raise KitchenError(f'{where}: require_tests needs tests globs')
         heavy = _heavy_stages(p.get('heavy', False), f'{where}.heavy')
+        commands = {s: _strings(p.get(s, []), f'{where}.{s}') for s in STAGES}
+        allow_no_tests = _strings(
+            p.get('allow_no_tests', []), f'{where}.allow_no_tests'
+        )
+        for cmd in allow_no_tests:
+            if not any(cmd in listed for listed in commands.values()):
+                raise KitchenError(
+                    f'{where}.allow_no_tests: {cmd!r} is not a command of this profile; copy one exactly'
+                )
         profiles[name] = Profile(
             name=name,
             paths=paths,
-            commands={s: _strings(p.get(s, []), f'{where}.{s}') for s in STAGES},
+            commands=commands,
+            allow_no_tests=allow_no_tests,
             features=_strings(p.get('features', []), f'{where}.features'),
             tests=tests,
             require_tests=require_tests,
@@ -1510,6 +1522,7 @@ def _run_gate(
                 waited,
                 env,
                 p.retry_under_load,
+                p.allow_no_tests,
             )
         out['waited'] = waited
         if commands and not inside:
@@ -1531,6 +1544,7 @@ def _run_commands(
     waited: float,
     env: dict[str, str],
     retry: bool,
+    allow_no_tests: list[str],
 ) -> dict:
     results = []
     for i, cmd in commands:
@@ -1569,16 +1583,17 @@ def _run_commands(
                 'exit': run_command(root, cmd, again, env),
                 'log': str(again),
             }
-        if code != 0:
+        r.update(no_tests_result(cmd, code, log, allow_no_tests))
+        if not command_passed(r):
             r['tail'] = log.read_text(errors='replace').splitlines()[-20:]
         results.append(r)
-        if code != 0 and not keep_going:
+        if not command_passed(r) and not keep_going:
             break
     out = {
         'profile': profile,
         'stage': stage,
         'role': role,
-        'passed': all(r['exit'] == 0 for r in results),
+        'passed': all(command_passed(r) for r in results),
         'commands': results,
         'waited': waited,
     }
@@ -1597,6 +1612,64 @@ def run_command(root: Path, cmd: str, log: Path, env: dict[str, str]) -> int:
             env=env,
             check=False,
         ).returncode
+
+
+ANSI = re.compile(r'\x1b\[[0-9;]*m')
+# The line each runner sums a run up in, after the `pkg:task: ` prefix a task runner (turbo, pnpm -r) may put before it.
+TEST_SUMMARY = re.compile(
+    r"""^(?:[\w@./#:-]+(?:[ ][\w:-]+)?:[ ])?\s*(?:
+        No[ ](?:affected[ ])?test[ ]files[ ]found                  # vitest --passWithNoTests, vitest related
+      | Tests\s+(?:no[ ]tests|\d+[ ](?:passed|failed|skipped|todo|expected[ ]fail))\b  # vitest
+      | The[ ]following[ ]filters[ ]did[ ]not[ ]match[ ]any[ ]test[ ]files  # bun test --pass-with-no-tests
+      | (?:\d+[ ]pass|[1-9]\d*[ ]fail)\b                          # bun test
+      | Summary[ ]\[[^]]*\]\s+\d+(?:/\d+)?[ ]tests?[ ]run:        # cargo nextest
+      | test[ ]result:[ ]                                          # cargo test
+      | (?:=+[ ])?(?:no[ ]tests[ ]ran|[1-9]\d*[ ](?:passed|failed|skipped|deselected|xfailed|xpassed))
+        (?:,[ ]\d+[ ][a-z ]+)*[ ]in[ ][\d.]+s\b                    # pytest
+    )""",
+    re.X,
+)
+TESTS_RAN = re.compile(
+    r'\b[1-9]\d* (?:pass|fail|passed|failed|xfailed|xpassed|errors?|expected fail|measured)\b'
+)
+
+
+def ran_no_tests(log: Path) -> bool:
+    """Whether the test runners' own summaries in a command's output say that no test ran: at least one summary, and none that counts a test. A
+    skipped or filtered-out test did not run. Output with no summary this knows (a linter, another runner) says nothing, so it is False."""
+    summaries = [
+        line
+        for line in ANSI.sub('', log.read_text(errors='replace')).splitlines()
+        if TEST_SUMMARY.match(line)
+    ]
+    return bool(summaries) and not any(TESTS_RAN.search(line) for line in summaries)
+
+
+def no_tests_result(cmd: str, code: int, log: Path, allowed: list[str]) -> dict:
+    """The `no_tests` entry of a command that exited 0 and ran no test: `allowed` when the kitchen file lists it, else `refused`."""
+    if code != 0 or not ran_no_tests(log):
+        return {}
+    return {'no_tests': 'allowed' if cmd in allowed else 'refused'}
+
+
+def command_passed(r: dict) -> bool:
+    return r['exit'] == 0 and r.get('no_tests') != 'refused'
+
+
+def no_tests_lines(where: str, commands: list[dict]) -> list[str]:
+    """One line per command that ran no test. kitchen_core/step.py reads the allowed ones back from a step's log, and gate_failures the refused."""
+    lines = []
+    for r in commands:
+        if verdict := r.get('no_tests'):
+            allowed = verdict == 'allowed'
+            lines.append(
+                f'no tests ran{" (allowed)" if allowed else ""}: {where}: {" ".join(r["command"].split())}'
+            )
+            if not allowed:
+                lines.append(
+                    "  it exited 0 but its runner counted no test, so it proves nothing: fix what it selects, or list a gate that may run none in its profile's allow_no_tests"
+                )
+    return lines
 
 
 def _complete(text: str) -> bool:
@@ -1806,6 +1879,7 @@ def run_brief_verify(
                     }
                 ]
         else:
+            allowed = [c for p in kitchen.profiles.values() for c in p.allow_no_tests]
             for i, cmd in enumerate(commands):
                 log = log_dir / f'verify-{i}.log'
                 start = time.monotonic()
@@ -1816,7 +1890,8 @@ def run_brief_verify(
                     'seconds': round(time.monotonic() - start, 1),
                     'log': str(log),
                 }
-                if code != 0:
+                r.update(no_tests_result(cmd, code, log, allowed))
+                if not command_passed(r):
                     r['tail'] = log.read_text(errors='replace').splitlines()[-20:]
                 else:
                     r.update(output_summary(log))
@@ -1826,7 +1901,7 @@ def run_brief_verify(
             shutil.rmtree(tmp, ignore_errors=True)
         if pool:
             pool.close()
-    out['passed'] = all(r['exit'] == 0 for r in out['commands'])
+    out['passed'] = all(command_passed(r) for r in out['commands'])
     if result:
         result.write_text(json.dumps(out))
     return out
@@ -2313,9 +2388,9 @@ def doctor(
                 red.append(
                     f'{p.name}: '
                     + '; '.join(
-                        f'{c["command"]} exit {c["exit"]} ({c["log"]})'
+                        f'{c["command"]} {"exit " + str(c["exit"]) if c["exit"] else "ran no tests"} ({c["log"]})'
                         for c in g['commands']
-                        if c['exit']
+                        if not command_passed(c)
                     )
                 )
         head = git(root, 'rev-parse', 'HEAD', check=False).strip()
@@ -3085,6 +3160,7 @@ def _section(path: Path, title: str) -> str:
 
 GATE_FAIL = re.compile(r'^(\S+) (fast|behavioral|landing): FAIL')
 GATE_EXIT = re.compile(r'^\s+exit [1-9]\d* \S+s (.+?)  log: ')
+GATE_NO_TESTS = re.compile(r'^no tests ran: (\S+) (fast|behavioral|landing): (.+)$')
 GATE_OUT = re.compile(r'^\s+\| ?(.*)$')
 POLICY_LINE = re.compile(r'^\S+?(?::\d+)?: \[([a-z0-9-]+)\] ')
 # A failing command's checks, from the task runner's own words: turbo's
@@ -3120,6 +3196,9 @@ def gate_failures(store: Path, unit: str, sha: str) -> list[tuple[str, str, str]
                 cmds.append((profile, stage, m.group(1), []))
             elif (m := GATE_OUT.match(ln)) and cmds:
                 cmds[-1][3].append(m.group(1))
+            elif m := GATE_NO_TESTS.match(ln):
+                profile, stage, cmd = m.groups()
+                found.append((profile, f'{stage} no tests', f'ran no tests: {cmd}'))
             elif m := POLICY_LINE.match(ln):
                 policy.append(('policy', m.group(1), ln.strip()))
         for profile, stage, cmd, out_lines in cmds:
@@ -7047,6 +7126,7 @@ def main(argv: list[str] | None = None) -> int:
                 for x in r['commands']
                 if x.get('flaky')
             ][:1]
+            lines += no_tests_lines(f'{args.profile} {args.stage}', r['commands'])
             emit(r, args.json, '\n'.join(lines))
             return 0 if r['passed'] else 2
         if args.cmd == 'brief-verify':
@@ -7080,6 +7160,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 if x.get('warn'):
                     lines.append(f'    warn: {x["warn"]}')
+            lines += no_tests_lines('brief Verify', r['commands'])
             emit(r, args.json, '\n'.join(lines))
             return 0 if r['passed'] else 2
         if args.cmd == 'policy':

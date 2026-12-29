@@ -112,6 +112,9 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    selects, each in the scratch, and give each step's exit status in
    Evidence. A failing step is a finding; a step you could not run leaves the
    verdict inconclusive.
+   A `Gates that ran no tests` section lists commands that passed without
+   running a test. They prove nothing: prove what they would have covered
+   another way, or name it under Not covered.
 4. Prove each Acceptance line the commands do not reach, the way a user
    would: through the repo's verification skill and the feature-map files the
    packet lists (launch, doctor, drive, capture evidence, clean up), or the

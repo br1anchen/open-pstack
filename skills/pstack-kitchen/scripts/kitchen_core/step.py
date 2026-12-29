@@ -340,6 +340,17 @@ def test_touch_waived(job):
     return found.group(1) if found else ''
 
 
+def record_untested(store, brief, full, job):
+    """Logs a `gate-no-tests` event for each command in the job's log that ran no test and that the kitchen file allows to run none, and returns
+    those commands; verify shows them to the verifier and the master, since such a pass proves nothing."""
+    ran_none = re.findall(
+        r'(?m)^no tests ran \(allowed\): (.+)$', read_text(f'{job}/out')
+    )
+    for command in ran_none:
+        event(store, 'sidekick', 'gate-no-tests', brief, f'{full[:9]} {command}')
+    return ran_none
+
+
 def settle_gates(store, unit, full, job):
     """Consumes the finished job and appends the step's row to gates.tsv."""
     open(f'{job}/consumed', 'w').close()
@@ -387,7 +398,7 @@ def report_failed_gates(store, unit, brief, full, job, summary):
     raise ToolFailed(2)
 
 
-def report_passed_gates(store, brief, job, run):
+def report_passed_gates(store, brief, full, job, run):
     """What a passing step says: the profiles that ran, or that none covers the change, and a pass that needed a rerun under load, which retro uses
     to show which suites flake on a loaded machine."""
     if run.state == 'none':
@@ -398,6 +409,10 @@ def report_passed_gates(store, brief, job, run):
     if waived := test_touch_waived(job):
         sys.stdout.write(f'policy: {waived}; the review sees it\n')
         event(store, 'sidekick', 'test-touch-waived', brief, waived)
+    for command in record_untested(store, brief, full, job):
+        sys.stdout.write(
+            f'gates: no tests ran (allowed): {command}; the verifier and the review see it\n'
+        )
     names = '\n'.join(
         m.group(1)
         for m in (
@@ -479,7 +494,7 @@ def step(ctx, args):
     run = settle_gates(store, unit, full, job)
     if not run.passed:
         report_failed_gates(store, unit, brief, full, job, summary)
-    report_passed_gates(store, brief, job, run)
+    report_passed_gates(store, brief, full, job, run)
     git.pin(root, read(store, 'slug'), full)
     status = core_step.step(ctx, args)
     if status == 0:
@@ -649,5 +664,6 @@ def finish(ctx, args):
             'commands cannot pass, write the report as blocked with this output under Questions, then kitchen.sh finish\n'
         )
         raise Exit(2)
+    record_untested(store, brief, head, job)
     event(store, 'sidekick', 'finish-verify-pass', brief, head[:9])
     return finish_and_notice(ctx, args)

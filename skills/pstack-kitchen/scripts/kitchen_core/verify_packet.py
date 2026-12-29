@@ -8,7 +8,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pstack_core import git, mux
-from pstack_core.store import expected_report, header_field, read, read_text, write_text
+from pstack_core.commands.metrics import parse_event
+from pstack_core.store import (
+    events,
+    expected_report,
+    header_field,
+    read,
+    read_text,
+    write_text,
+)
 
 from . import kpy, verdict_ledger
 from .evidence import evidence_dir
@@ -611,6 +619,35 @@ def prove_section(p, parts):
     parts.append('verification skill: ' + ''.join(s + ' ' for s in skills) + '\n')
 
 
+def commits_in_range(root, base, head):
+    """The 9-character prefixes of the commits in base..head (gates.tsv's commit column); None when git cannot list them."""
+    listed = git.run(root, 'rev-list', f'{base}..{head}', quiet=True)
+    return {c[:9] for c in listed.stdout.split()} if listed.returncode == 0 else None
+
+
+def untested_gates(store, root, units, base, head):
+    """One line per command that the kitchen file allows to run no test and that ran none for these units, or, for a landing, which names no
+    unit, at a commit of base..head: `unit 001: app fast: <command> (at <short>, ...)`."""
+    in_range = (not units and commits_in_range(root, base, head)) or set()
+    commits = {}
+    for e in map(parse_event, events(store)):
+        if e is None or e.kind != 'gate-no-tests':
+            continue
+        sha, _, command = e.detail.partition(' ')
+        if e.unit[:3] in units or sha in in_range:
+            commits.setdefault((e.unit[:3], command), {})[sha] = None
+    return [
+        f'unit {unit}: {command} (at {", ".join(shas)})'
+        for (unit, command), shas in commits.items()
+    ]
+
+
+UNTESTED_RULE = (
+    '## Gates that ran no tests\n\nThe kitchen file allows these commands to run no test, and they ran none, so their pass proves nothing here. '
+    'Prove what they would have\ncovered another way, or name it under Not covered.'
+)
+
+
 def write_packet(path, packet):
     """The verifier's packet, written even when a step fails midway, so what was gathered stays."""
     p, parts = packet, []
@@ -626,6 +663,11 @@ def write_packet(path, packet):
             )
         diff = git.run(p.root, 'diff', '--stat', f'{p.base}...{p.head}').stdout
         parts.append(f'## Changed\n\n```\n{tail_lines(diff, 40)}\n```\n\n')
+        untested = untested_gates(p.store, p.root, p.units, p.base, p.head)
+        if untested:
+            parts.append(
+                f'{UNTESTED_RULE}\n\n' + ''.join(f'- {u}\n' for u in untested) + '\n'
+            )
         prove_section(p, parts)
     finally:
         write_text(path, ''.join(parts))

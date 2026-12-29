@@ -66,6 +66,7 @@ silently doing nothing.
 | `.sample` | `0.1` | share of clean routine units the master audits in full |
 | `.heavy` | `false` | `true`, or a list of stages from `fast`, `behavioral`, `landing`: those stages' gates take one of `resources.max_parallel_heavy` machine-wide slots, so a verifier's build never races the sidekick's. `true` means all three. A 30-second fast gate should not queue behind a verifier's behavioral build, so a repo that builds only there opts in with `heavy = ["behavioral", "landing"]`. A heavy gate takes its heavy slot before its machine gate slot |
 | `.retry_under_load` | `true` | `false` keeps the failure of a gate command that fails under load: its one rerun (see Commands) no longer counts, it only says whether the failure depends on timing. |
+| `.allow_no_tests` | `[]` | the profile's commands, each copied exactly, that may run no test. Any other gate or brief Verify command whose runner says it ran none fails (see Commands). It is for an affected-only command that has nothing to select for some changes; such a run passes with a warning that reaches the verifier and the review |
 | `.min_orb_size` | `""` (`a1.medium` when `heavy` includes `behavioral`) | the smallest Amp orb this profile's verification needs: one of `a1.tiny`, `a1.small`, `a1.medium`, `a1.large`, `a1.xxlarge`, `a1.3xlarge`. A verifier thread under Amp threads (`PSTACK_MUX=amp`, `kind = "amp"`) whose roster entry names a smaller `--orb-size` starts at the largest size the touched profiles need, and `verify` prints `orb: the verifier's --orb-size a1.small is under a1.large, which profile web needs (min_orb_size); it starts at a1.large`. It raises a size the entry names and never lowers or adds one: an entry that names none starts at the Amp project's default, which the kitchen cannot read, so `verify` prints a warning that says to name `--orb-size` in the roster's verifier entries and changes nothing. Every other kind of verifier, and an `amp` CLI in a Herdr or Rex pane (which has no orb), is left alone. Give a profile a size when its gates are heavy at a smaller scale than `heavy` says, such as a cargo build or a full web suite |
 | `.wrap` | `[run].wrap` | this profile's wrap; `""` runs it unwrapped |
 | `[playbooks].target_tokens` | `1500` | the token target (characters divided by four) for the `## Playbook:` section dispatch writes into a routine or escalated brief: the sidekick's parts of the unit's stamped composition. It is a target, not a cap. The role's authority and the inventory of every part always go in; the text of each part follows while the estimate stays within the target (parts that come from a repo overlay first, then the workflow's, each in composition order), and every part past it is listed under `Pending reads` with the `kitchen.sh playbook-part <store> <NNN> <role> <part-id>` call that prints it from the stored composition. `validate` rejects a value that is not an integer of 1 or more |
@@ -237,7 +238,19 @@ diagnosis, its log beside the first (`<name>.rerun.log`). A rerun that passes
 prints `reran at load <load> (log: <path>): passed, so the failure depends on
 timing: look for a race or a tight timeout`; one that fails prints `failed
 again (exit <n>)`. It is for a repo whose flaky gates have each turned out to
-hide a race, not a slow machine. Each gate also runs with its own short `TMPDIR` under `/tmp`, removed
+hide a race, not a slow machine.
+
+A command that exits 0 after running no test fails too, in `gate`, `step` and
+`finish`: `no tests ran: <profile> <stage>: <command>`. The kitchen reads the
+summary that vitest, `bun test`, cargo nextest, pytest or `cargo test` prints; a
+skipped or filtered-out test did not run. When one command runs several suites,
+one test in any of them is enough. Output with no such summary is judged by its
+exit status alone. A command listed in the profile's `allow_no_tests` passes
+instead and prints `no tests ran (allowed): ...`. `step` and `finish` record it,
+and `verify` prints a `warn:` line for it and lists it in the verifier's packet
+under `Gates that ran no tests`.
+
+Each gate also runs with its own short `TMPDIR` under `/tmp`, removed
 when it ends (`PSTACK_KITCHEN_GATE_TMP` moves it). Every command sees `PSTACK_KITCHEN_STEP_BASE`, the commit the step or unit
 is checked against, so an affected-only command covers every commit of a
 multi-commit step (`turbo run test --filter=...[$PSTACK_KITCHEN_STEP_BASE]`;

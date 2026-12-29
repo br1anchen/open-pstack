@@ -107,7 +107,9 @@ One profile per area with its own proof. For each:
   repo's affected-only entry point (changed-files test mode, a workspace
   filter from `$PSTACK_KITCHEN_STEP_BASE`, a per-package test) over the whole suite: steps queue
   for the machine's gate slots, and a five-minute gate that takes thirteen
-  under load stalls the sidekick.
+  under load stalls the sidekick. A test command that runs nothing fails the
+  gate, so list an affected-only command in the profile's `allow_no_tests` when
+  some changes rightly select no test.
 - `behavioral`: e2e, journey, or app-driving commands the verifier runs at
   the unit's commit.
 - The release gate's cheap static checks (test inventories, name-based

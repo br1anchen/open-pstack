@@ -225,6 +225,8 @@ The detail behind step 6 of [master.md](master.md).
      lane override), so read such a unit for security yourself and add a
      `security: <what you checked>` line to its review note; land-check warns
      about a unit whose note has none.
+     A `warn: no tests ran (allowed): ...` line from `verify` names a gate that
+     passed without running a test: read whether the unit's change needed one.
      Decide each blocking finding:
      fixed (a note, or a fix brief to the sidekick with `playbook: review-fix`,
      queued behind its running unit when it is busy), a follow-up in the
