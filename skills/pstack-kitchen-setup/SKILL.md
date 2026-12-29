@@ -110,6 +110,8 @@ One profile per area with its own proof. For each:
   under load stalls the sidekick. A test command that runs nothing fails the
   gate, so list an affected-only command in the profile's `allow_no_tests` when
   some changes rightly select no test.
+- `budget_s`: optional; the seconds a stage should stay within, so `retro`
+  names a gate that grows past it. Start from the times `doctor --run` measures.
 - `behavioral`: e2e, journey, or app-driving commands the verifier runs at
   the unit's commit.
 - The release gate's cheap static checks (test inventories, name-based

@@ -24,6 +24,7 @@ from pstack_core.store import (
 )
 
 from . import kpy, verdict_ledger
+from .verify_packet import duration
 
 LAYERS = ('gate', 'policy', 'self', 'verify', 'review', 'triage', 'escalation')
 HINT = """encode a repeated class at the highest level that works (the correct skill):
@@ -264,6 +265,7 @@ def sidekick_costs(threads, usages):
     ]
 
 
+SLOW_GATES = 'slow gates (timed beside whatever else the machine ran; time one alone before you act on it):\n'
 ROLE_COSTS = (
     'cost by role (dollars are Amp credits: orbs and metered models; a model on your own subscription adds $0.00, so compare its output tokens; '
     'each thread counts whole):\n'
@@ -281,6 +283,27 @@ def role_costs(roles, usages):
             f'{role}: {cost_of(used)}, output tokens {tokens}, requests {requests} {over(used)}'
         )
     return lines
+
+
+def slow_gate_lines(store, since):
+    """One line per gate that ran over its budget or much slower than before this run, under a heading; '' when none did."""
+    if since is None:
+        return ''
+    lines = []
+    for g in kpy.kitchen_py.slow_gates(
+        kpy.kitchen_py.Invocation(read(store, 'git_root')), since
+    ):
+        why = []
+        if g['budget_s'] is not None:
+            why.append(f'over its {duration(g["budget_s"])} budget')
+        if g['earlier'] is not None:
+            why.append(
+                f'was {duration(g["earlier"])} over the {g["earlier_runs"]} runs before this one'
+            )
+        lines.append(
+            f'  {g["gate"]}: median {duration(g["seconds"])} over {g["runs"]} run{"" if g["runs"] == 1 else "s"}, {"; ".join(why)}\n'
+        )
+    return SLOW_GATES + ''.join(lines) if lines else ''
 
 
 def record_run(store):
@@ -356,6 +379,7 @@ def retro(ctx, args):
             )
             + '\n'
         )
+        out.write(slow_gate_lines(store, c['started']))
         due = kpy.kitchen_py.maintenance(
             kpy.kitchen_py.Invocation(root), run_changed(store, root)
         )

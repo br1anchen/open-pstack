@@ -97,6 +97,7 @@ class Profile:
     retry_under_load: bool = True
     min_orb_size: str = ''
     allow_no_tests: list[str] = field(default_factory=list)
+    budget_s: dict[str, float] = field(default_factory=dict)
     path_res: list[re.Pattern] = field(default_factory=list)
     test_res: list[re.Pattern] = field(default_factory=list)
 
@@ -193,6 +194,21 @@ def _heavy_stages(value, where: str) -> frozenset[str]:
     return frozenset(value)
 
 
+def _budgets(value, where: str, commands: dict[str, list[str]]) -> dict[str, float]:
+    """Seconds per stage: { fast = 120, behavioral = 600 }, each for a stage that has commands."""
+    if not isinstance(value, dict):
+        raise KitchenError(f'{where}: expected a table such as {{ fast = 120 }}')
+    _check_keys(value, where, set(STAGES))
+    for stage, seconds in value.items():
+        if not _number(seconds) or not math.isfinite(seconds) or seconds <= 0:
+            raise KitchenError(
+                f'{where}.{stage}: expected a positive number of seconds'
+            )
+        if not commands[stage]:
+            raise KitchenError(f'{where}.{stage}: the profile has no {stage} commands')
+    return {stage: float(seconds) for stage, seconds in value.items()}
+
+
 def parse(data: dict) -> Kitchen:
     _check_keys(
         data,
@@ -239,6 +255,7 @@ def parse(data: dict) -> Kitchen:
                 'retry_under_load',
                 'min_orb_size',
                 'allow_no_tests',
+                'budget_s',
             },
         )
         wrap = p.get('wrap')
@@ -275,6 +292,7 @@ def parse(data: dict) -> Kitchen:
             paths=paths,
             commands=commands,
             allow_no_tests=allow_no_tests,
+            budget_s=_budgets(p.get('budget_s', {}), f'{where}.budget_s', commands),
             features=_strings(p.get('features', []), f'{where}.features'),
             tests=tests,
             require_tests=require_tests,
@@ -1418,14 +1436,26 @@ def verify_deadline(root: Path, profiles: list[str], with_setup: bool) -> dict:
     }
 
 
-def passing_runs(root: Path, profiles: list[str], stage: str) -> dict[str, list[float]]:
-    """Each profile's passing runs of a stage, oldest first, in seconds."""
+def passing_runs(
+    root: Path,
+    profiles: list[str],
+    stage: str,
+    since: float = 0,
+    before: float = math.inf,
+) -> dict[str, list[float]]:
+    """Each profile's passing runs of a stage, oldest first, in seconds; with since and before, those that ended from since on and before before."""
     runs: dict[str, list[float]] = {p: [] for p in profiles}
     path = state_dir(root) / TIMINGS
     if path.exists():
         for line in path.read_text().splitlines():
             f = line.split('\t')
-            if len(f) >= 6 and f[1] in runs and f[2] == stage and f[4] == 'pass':
+            if (
+                len(f) >= 6
+                and f[1] in runs
+                and f[2] == stage
+                and f[4] == 'pass'
+                and since <= float(f[0]) < before
+            ):
                 runs[f[1]].append(float(f[5]))
     return runs
 
@@ -1459,6 +1489,44 @@ def gate_median(
         'profiles': measured,
         'unmeasured': [p for p in profiles if p not in measured],
     }
+
+
+# A gate is much slower when its median grew by half and by at least this many seconds, so a two-second lint that takes four is no news.
+SLOWER_FACTOR = 1.5
+SLOWER_SECONDS = 30
+
+
+def slow_gates(inv: 'Invocation', since: float) -> list[dict]:
+    """The gates whose passing runs from `since` on (a kitchen run's start) have a median over their budget_s, or much slower than the median of the
+    last ten passing runs before it. The second needs three runs on each side; a budget is judged on any run."""
+    root, kitchen, _ = open_kitchen(inv)
+    found = []
+    for p in kitchen.profiles.values():
+        for stage in STAGES:
+            now = passing_runs(root, [p.name], stage, since=since)[p.name]
+            if not now:
+                continue
+            past = passing_runs(root, [p.name], stage, before=since)[p.name][-10:]
+            median, budget = statistics.median(now), p.budget_s.get(stage)
+            earlier = statistics.median(past) if min(len(now), len(past)) >= 3 else None
+            over = budget is not None and median > budget
+            slower = (
+                earlier is not None
+                and median >= SLOWER_FACTOR * earlier
+                and median - earlier >= SLOWER_SECONDS
+            )
+            if over or slower:
+                found.append(
+                    {
+                        'gate': f'{p.name} {stage}',
+                        'seconds': median,
+                        'runs': len(now),
+                        'budget_s': budget if over else None,
+                        'earlier': earlier if slower else None,
+                        'earlier_runs': len(past),
+                    }
+                )
+    return found
 
 
 def _run_gate(

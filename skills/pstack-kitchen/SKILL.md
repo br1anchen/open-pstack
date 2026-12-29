@@ -702,6 +702,13 @@ its children may do beyond these shared rules.
 7. **Learn.** `kitchen.sh retro` shows where the master was needed and what
    repeated; each repeated class becomes a rule, a lint, a profile command, or
    a standing order. A gap in the kitchen itself goes to `kitchen.sh feedback`.
+   Under `slow gates` retro names each gate whose median passing run since the
+   run started is over its profile's `budget_s`, or at least 1.5 times and 30
+   seconds slower than the median of the ten passing runs before it (three runs
+   on each side). `timings.tsv` counts every kitchen on the machine, and load
+   inflates it, so time a named gate alone before changing it. Under Amp
+   threads the roles' gates run on their own orbs, so retro sees those times only
+   when `PSTACK_KITCHEN_STATE_BRANCH` names a branch.
    Retro also names the maintain pass of each `.agents/skills/verify-*` and
    `formal-*` skill whose covered code the run's steps touched
    (`maintain-verification-skill`, `maintain-formal-verification-skill`); the

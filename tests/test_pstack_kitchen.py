@@ -1409,6 +1409,26 @@ class GateTests(KitchenTests):
                 self.assertIn('app fast: pass', out)
                 self.assertNotIn('no tests ran', out)
 
+    def test_a_budget_is_positive_seconds_for_a_stage_that_has_commands(self):
+        for value, problem in (
+            ('{ fast = 0 }', 'budget_s.fast: expected a positive number of seconds'),
+            ('{ fast = true }', 'budget_s.fast: expected a positive number of seconds'),
+            ('{ slow = 5 }', 'budget_s: unknown key slow'),
+            (
+                '{ landing = 5 }',
+                'budget_s.landing: the profile has no landing commands',
+            ),
+            ('5', 'budget_s: expected a table such as { fast = 120 }'),
+        ):
+            with self.subTest(value):
+                self.write(
+                    '.agents/kitchen.toml',
+                    KITCHEN.replace('sample = 0.2', f'budget_s = {value}'),
+                )
+                self.assertIn(
+                    f'profile.app.{problem}', self.run_kitchen('validate', code=1)
+                )
+
     def test_a_listed_command_may_run_no_test_and_the_list_names_only_real_commands(
         self,
     ):
@@ -17775,6 +17795,71 @@ esac
         self.assertRegex(out, r'2 gate-fail\s+app\s+in 1 runs')
         out = self.run_sh('retro', str(self.store))
         self.assertRegex(out, r'2 gate-fail\s+app\s+in 1 runs')
+
+    def test_retro_names_gates_over_budget_or_much_slower_than_before_the_run(self):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nbudget_s = { behavioral = 240 }'
+            )
+        )
+        start = int(
+            (self.store / 'events.tsv').read_text().splitlines()[0].split('\t')[1]
+        )
+
+        def slow(before, after):
+            path = next(
+                (Path(self.env['XDG_STATE_HOME']) / 'pstack/kitchen/repos').glob('*')
+            )
+            rows = [(start - 1, *r) for r in before] + [(start, *r) for r in after]
+            (path / 'timings.tsv').write_text(
+                ''.join(
+                    f'{t}\t{p}\t{s}\tverifier\t{r}\t{n}\t0\t0\t{n}\n'
+                    for t, p, s, r, n in rows
+                )
+            )
+            out = self.run_sh('retro', str(self.store))
+            head = 'slow gates (timed beside whatever else the machine ran; time one alone before you act on it):\n'
+            if head not in out:
+                self.assertNotIn('slow gates', out)
+                return []
+            return [
+                ln
+                for ln in out.split(head)[1].split('\n')
+                if re.match(r'  \w+ (fast|behavioral|landing): ', ln)
+            ]
+
+        self.run_sh('retro', str(self.store))
+        runs = lambda stage, *seconds: [('app', stage, 'pass', n) for n in seconds]
+        self.assertEqual(
+            slow(runs('behavioral', 900), runs('behavioral', 200, 307, 400)),
+            ['  app behavioral: median 5m 7s over 3 runs, over its 4m 0s budget'],
+        )
+        self.assertEqual(slow([], runs('behavioral', 240)), [])
+        self.assertEqual(
+            slow(runs('fast', 5, 5, 5, *[60] * 10), runs('fast', 80, 90, 100)),
+            [
+                '  app fast: median 1m 30s over 3 runs, was 1m 0s over the 10 runs before this one'
+            ],
+        )
+        for name, before, after in (
+            ('under 1.5 times', [60] * 3, [89] * 3),
+            ('under 30 seconds', [10] * 3, [39] * 3),
+            ('too few before', [60] * 2, [900] * 3),
+            ('too few now', [60] * 3, [900] * 2),
+        ):
+            with self.subTest(name):
+                self.assertEqual(slow(runs('fast', *before), runs('fast', *after)), [])
+        with self.subTest('a failing run is not timed'):
+            failed = [('app', 'behavioral', 'fail', 900)]
+            self.assertEqual(slow([], failed), [])
+        with self.subTest('both reasons'):
+            self.assertEqual(
+                slow(runs('behavioral', *[100] * 3), runs('behavioral', *[300] * 3)),
+                [
+                    '  app behavioral: median 5m 0s over 3 runs, over its 4m 0s budget; was 1m 40s over the 3 runs before this one'
+                ],
+            )
 
     def ledger(self):
         path = next(
