@@ -824,6 +824,15 @@ def pack_build(path):
     return digest.hexdigest()[:16]
 
 
+def branch_sync(store):
+    """(the line that announces a git-backed store, the sync command that reads it) for a message, which then carries no bundle."""
+    branch = f'{gitstore.BRANCH_PREFIX}{gitstore.slug_of(store)}'
+    return (
+        f'\n\nstore: {branch} at {gitstore.head_of(store)}',
+        f'{SYNC} --branch {store} {branch}`: it refreshes the store branch and fetches the code it announces.',
+    )
+
+
 def install_line(build):
     """The shell line that installs the build attached as pstack-build.tgz, once per orb: unpacked under ~/.local/share/pstack-builds/<id>
     and linked into the agents' skill roots by its own installer."""
@@ -1400,9 +1409,7 @@ class Amp(Subagents):
             build = ''
         rules = RETURN if full_rules else RETURN_SHORT
         if on_branch:
-            branch = f'{gitstore.BRANCH_PREFIX}{gitstore.slug_of(store)}'
-            announce = f'\n\nstore: {branch} at {gitstore.head_of(store)}'
-            sync = f'{SYNC} --branch {store} {branch}`: it refreshes the store branch and fetches the code it announces.'
+            announce, sync = branch_sync(store)
         else:
             announce = ''
             sync = f'{SYNC} <the pstack-{name}.tgz attachment URL below>`: it merges the {store} store and its commits into your orb.'
@@ -1534,7 +1541,7 @@ class Amp(Subagents):
         behind the turn): the bundle is packed under the master's .git, where upload_thread_file reaches it and no store bundle carries it, and the
         message and the record are written under relays/. (record, how) with how 'made', 'pending' (the same text is still waiting to be relayed) or
         'delivered' (it was relayed into the turn the thread is still in, and waits in it). A pending relay whose thread has ended a turn since is marked stale and
-        made anew. ({'size': bytes}, 'too-large') when the bundle is over upload_thread_file's limit; (None, '') when there is nothing to relay with."""
+        made anew. Under the git store the message names the branch, published first, and there is no bundle. ({'size': bytes}, 'too-large') when the bundle is over upload_thread_file's limit; (None, '') when there is nothing to relay with."""
         found = self.entry(name)
         thread = (found[1].get('thread') or '') if found else ''
         if store:
@@ -1560,24 +1567,30 @@ class Amp(Subagents):
             if same and self.in_turn_at(thread, int(same.get('done_at') or 0)):
                 return same, 'delivered'
             msg_id = uuid.uuid4().hex[:12]
-            path = os.path.join(repo, '.git', 'pstack-relay', f'{msg_id}.tgz')
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            bundle.pack(
-                store,
-                path,
-                self.sender(),
-                {'name': name, 'pane': found[1]['pane']},
-                self.agents(),
-                text,
-            )
-            size = os.path.getsize(path)
-            if size > RELAY_LIMIT:
-                os.remove(path)
-                return {'size': size}, 'too-large'
-            upload_to = f'.git/pstack-relay-{msg_id}.tgz'
+            if gitstore.is_git(store):
+                gitstore.publish_role(store, 'master')
+                path = upload_to = ''
+                announce, sync = branch_sync(store)
+            else:
+                path = os.path.join(repo, '.git', 'pstack-relay', f'{msg_id}.tgz')
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                bundle.pack(
+                    store,
+                    path,
+                    self.sender(),
+                    {'name': name, 'pane': found[1]['pane']},
+                    self.agents(),
+                    text,
+                )
+                size = os.path.getsize(path)
+                if size > RELAY_LIMIT:
+                    os.remove(path)
+                    return {'size': size}, 'too-large'
+                upload_to = f'.git/pstack-relay-{msg_id}.tgz'
+                announce = ''
+                sync = f'{SYNC} {repo}/{upload_to}`: it merges the {store} store and its commits into your orb.'
             message = (
-                f'{text}\n\npstack: before you act on this message, run `{SYNC} {repo}/{upload_to}`: '
-                f'it merges the {store} store and its commits into your orb.'
+                f'{text}{announce}\n\npstack: before you act on this message, run `{sync}'
                 + ('' if MASTER_RE.search(name) else RETURN)
                 + f'\n\n{MSG_ID} {msg_id}'
             )

@@ -429,7 +429,9 @@ unset.
   again until the thread has ended a turn, and prints `relayed: <id> for
   <name> (<thread>) (already relayed; ...)` instead. A bundle over
   `upload_thread_file`'s 4 MiB, or a checkout with no `.git`, falls back to
-  `queued ...`: the CLI delivers it after the turn. A message to an idle role
+  `queued ...`: the CLI delivers it after the turn. Under the git store a relay
+  has no bundle: `steer` publishes the store first and prints no
+  `upload_thread_file` line, so the relay takes the other two calls. A message to an idle role
   still goes by the CLI.
   Every message ends with a `pstack-msg: <id>` line. The same text sent again
   to a thread that has not ended a turn since is not delivered twice (`not

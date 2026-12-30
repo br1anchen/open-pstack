@@ -14,7 +14,7 @@ from ..store import event, pair_file
 
 def print_relay(prog, store, name, record, how, kind, arg, detail='relay-pending'):
     """What a relay the master must send with its own tools prints: the too-large fallback, and for a relay that was made, is still pending or was
-    already delivered, its id with the three calls the master makes, logging `kind` (arg) with `detail` when the relay was made. Whether the
+    already delivered, its id with the calls the master makes (no upload when the relay has no bundle, under the git store), logging `kind` (arg) with `detail` when the relay was made. Whether the
     master carries the send (a caller falls back to sending it through the CLI)."""
     if how == 'too-large':
         # relay returns 'too-large' only with the bundle's size; the None case is the next line's.
@@ -31,11 +31,15 @@ def print_relay(prog, store, name, record, how, kind, arg, detail='relay-pending
         return True
     if how == 'made':
         event(store, 'master', kind, arg, detail)
+    upload = (
+        f'relay: upload_thread_file path={record["bundle"]} destination={record["upload_to"]} thread={thread}\n'
+        if record['bundle']
+        else ''
+    )
     again = '' if how == 'made' else ' (already pending; not made again)'
     print(
         f'relay-pending: {rid} for {name} ({thread}){again}\n'
-        f'relay: upload_thread_file path={record["bundle"]} destination={record["upload_to"]} thread={thread}\n'
-        f'relay: send_thread_message to {thread} with the text of {record["message"]}\n'
+        f'{upload}relay: send_thread_message to {thread} with the text of {record["message"]}\n'
         f'relay: then run {prog} relay-done {store} {rid}'
     )
     return True

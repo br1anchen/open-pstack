@@ -28723,6 +28723,39 @@ class AmpGitKitchenTests(AmpKitchenTests):
         )
         return result.returncode, result.stdout + result.stderr
 
+    def test_a_steer_to_a_working_thread_is_relayed_with_no_upload_however_large_the_commits(
+        self,
+    ):
+        sidekick = amp_thread(1)
+        steer = self.working_sidekick_steer()
+        (self.repo / 'big.bin').write_bytes(os.urandom(5 * 1024 * 1024))
+        self.commit('big')
+        before = self.thread_messages(sidekick)
+        out = self.run_sh('steer', str(self.store), str(steer))
+        [record_file] = self.relays_dir().glob('*.json')
+        rid = json.loads(record_file.read_text())['id']
+        self.assertEqual(
+            out.splitlines()[-3:],
+            [
+                f'relay-pending: {rid} for demo-sidekick ({sidekick})',
+                f'relay: send_thread_message to {sidekick} with the text of {self.relays_dir()}/{rid}.md',
+                f'relay: then run kitchen.sh relay-done {self.store} {rid}',
+            ],
+        )
+        self.assertEqual(self.thread_messages(sidekick), before)
+        self.assertIn('steers/001-util-s1.md', self.branch_tree())
+        message = (self.relays_dir() / f'{rid}.md').read_text()
+        self.assertIn(f'sync --branch {self.store} kitchen/demo`', message)
+        self.assertNotIn('.tgz', message)
+        self.assertIn(
+            f'relayed: {rid} to demo-sidekick',
+            self.run_sh('relay-done', str(self.store), rid),
+        )
+        self.assertIn(
+            f'relayed: {rid} for demo-sidekick',
+            self.run_sh('steer', str(self.store), str(steer)),
+        )
+
     def test_a_relay_and_a_request_are_pending_in_the_branch_records_and_take_master_in_a_fresh_clone_rebuilds_the_threads(
         self,
     ):
