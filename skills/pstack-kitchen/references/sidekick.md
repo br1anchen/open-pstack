@@ -105,6 +105,13 @@ differ:
   Verify commands ran`, or `tracked files changed while ...` with the files);
   put the checkout back at `head:` and run `finish` again. Exit 4 means they are still running, as with
   `step`: run the same `finish` again at once.
+- **Each Acceptance line names a `proof:` and a `break:`.** Build the proof the
+  line names, so that it fails when the break is made; the verifier makes the
+  break to check. When the brief's `verify:` line starts with `gates`, no
+  verifier runs, so you make each break yourself once your work is committed:
+  edit, run only that line's proof, quote the failure in the report under
+  `## Breaks` as `<unit>.<line number>: caught`, for example `001.2: caught`,
+  and restore the file before `finish`. A proof that still passes is not done.
 - **Before `finish`,** stop the background shells you started. Rotation and `close` end a Claude with
   "Exit and stop tasks", so anything still running at the end of the unit is stopped.
 - **After a verifier's rejection,** the fix brief's Context names the

@@ -281,6 +281,12 @@ class EmptyScope(PairError):
     """A brief lists nothing it may write."""
 
 
+class UnprovedBrief(PairError):
+    """An escalated brief has an Acceptance line with no proof or no break."""
+
+    code = 2
+
+
 class KindRequired(PairError):
     """spawn was given no agent kind."""
 

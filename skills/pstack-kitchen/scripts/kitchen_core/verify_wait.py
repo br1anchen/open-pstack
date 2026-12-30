@@ -48,7 +48,7 @@ from pstack_core.store import (
 )
 from pstack_core.wait import pending_line, pull_sent
 
-from . import verdict_ledger
+from . import breaks, verdict_ledger
 from . import verify_state as vs
 from .landing import accepted_units, engine_met, review_engine, unit_engine
 from .ledger import catch_lines
@@ -607,29 +607,28 @@ class Waiter:
                 )
             else:
                 say('audit: no\n')
+            say(breaks.unanswered(verdict, breaks.break_ids(v.packet)))
             warn_unreviewed(store, say)
             vs.handoff_due(store, say, landing=unit == 'landing')
             return WaiterOutcome(0, self.status)
         if header_field(verdict, 'status').startswith('reject'):
             say(''.join(f'{line}\n' for line in findings(verdict)))
         if status == 'reject':
-            if unit == 'landing':
-                say(
-                    f'{catch_lines(store)}next: kitchen.sh revise {store} {verdict}, then kitchen.sh verify {store} --landing again\n'
-                )
-            elif rejected_count(store, unit) >= 2:
-                say(
-                    f'next: second rejection of {unit}; read the verdict and the unit yourself before another fix\n'
-                )
-            else:
-                say(
-                    f'next: kitchen.sh revise {store} {verdict}, then verify the fix with --covers {unit[:3]}\n'
-                )
+            say(self.after_reject(verdict, unit))
             return WaiterOutcome(2, self.status)
         say(
             "next: read the verdict; an inconclusive or invalid one is the master's to settle\n"
         )
         return WaiterOutcome(2, self.status)
+
+    def after_reject(self, verdict, unit):
+        """The next step after a reject of the unit, or of the landing."""
+        store = self.store
+        if unit == 'landing':
+            return f'{catch_lines(store)}next: kitchen.sh revise {store} {verdict}, then kitchen.sh verify {store} --landing again\n'
+        if rejected_count(store, unit) >= 2:
+            return f'next: second rejection of {unit}; read the verdict and the unit yourself before another fix\n'
+        return f'next: kitchen.sh revise {store} {verdict}, then verify the fix with --covers {unit[:3]}\n'
 
     @staticmethod
     def shown(argv):

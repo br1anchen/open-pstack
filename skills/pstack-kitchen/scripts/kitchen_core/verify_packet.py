@@ -19,6 +19,7 @@ from pstack_core.store import (
 )
 
 from . import kpy, verdict_ledger
+from .breaks import breaks_section
 from .evidence import evidence_dir
 from .landing import clean_verdict_for, is_landing, playbooks
 from .playbook_delivery import provenance, read_composition
@@ -428,6 +429,7 @@ def landing_sections(p, parts):
             + '\n\n'
         )
         parts.append(accepted_amendments(p.store, b))
+    parts.append(breaks_section(folded, second_scratch(p)))
     parts.append(landing_playbook_section(p, stacked))
     parts.append(plan_sections(p))
     parts.append(inputs_section(p.store, stacked))
@@ -499,6 +501,19 @@ def context_section(p):
     return text
 
 
+def second_scratch(p):
+    """The shell lines that make the worktree the verifier breaks things in, at the head it proves, and that take it away."""
+    ident = '000-landing-breaks' if p.landing else f'{p.last}-{p.slug}-breaks'
+    command = f'{p.tool_dir}/kitchen.sh scratch {p.store} {ident}'
+    lines = [f'{command} --at {p.head} # prints its path']
+    if p.data.get('scratch_setup') or []:
+        config = f' --config {p.config}' if p.config else ''
+        lines.append(
+            f'python3 {p.tool_dir}/kitchen.py{config} --repo <that path> setup'
+        )
+    return '\n'.join([*lines, f'{command} --remove # last'])
+
+
 def unit_sections(p, parts):
     """Adds the packet's opening for named units to parts: the header, then each unit's Goal and Acceptance, its commands, and the lessons that apply to the briefs."""
     parts += [
@@ -522,6 +537,9 @@ def unit_sections(p, parts):
         parts.append(accepted_amendments(p.store, b))
         parts.append(unit_playbook_section(p.store, b, u, shown))
         parts.append(brief_commands(p.store, p.root, b, u))
+    parts.append(
+        breaks_section([unit_brief(p.store, u) for u in p.units], second_scratch(p))
+    )
     if p.covered:
         parts.append(context_section(p))
     parts.append(inputs_section(p.store, [unit_brief(p.store, u) for u in p.units]))

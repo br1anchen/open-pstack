@@ -651,7 +651,7 @@ HINTS = {
         f'{KITCHEN}/verify_wait.py',
         at(
             f'{KITCHEN}/verify_wait.py',
-            'then verify the fix with --covers',
+            'say(self.after_reject(',
             'WaiterOutcome(2',
         ),
     ): ['verify the fix with --covers'],

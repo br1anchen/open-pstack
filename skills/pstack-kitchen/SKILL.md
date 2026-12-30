@@ -661,7 +661,12 @@ its children may do beyond these shared rules.
 3. **Verify.** `kitchen.sh verify` per the unit's verify mode: `gates` (the
    step gates were the proof), `batch` (one verifier for several routine
    units), or `unit`. The verifier proves the brief's Acceptance at the
-   unit's head and writes a verdict with evidence; a fix is verified with
+   unit's head and writes a verdict with evidence. Each Acceptance line names
+   its `proof:` and the `break:` that proof must catch; the verifier makes the
+   break in a second scratch and quotes the failure, and a proof that still
+   passes is a reject (a `gates` unit's sidekick does this in its report).
+   `classify` refuses an escalated brief with a line that lacks either and
+   warns on a routine one. A fix is verified with
    the unit it fixes (`--covers`). `verify` returns at an interval (`--every MIN`) while the
    verifier works, so the master is never held in one long call;
    `--until-verdict` instead returns once, on the verdict, for a caller that

@@ -45,7 +45,7 @@ from pstack_core.store import (
 )
 from pstack_core.variant import commit_of
 
-from . import kpy, verdict_ledger
+from . import breaks, kpy, verdict_ledger
 from . import verify_state as vs
 from .classify import brief_kitchen, kitchen_snapshot
 from .landing import latest_landing_verdict, manifest_warning
@@ -377,6 +377,14 @@ def refuse_after_reject(store, units):
             )
 
 
+def warn_unbroken(ctx, store, units):
+    """A gates-mode unit has no verifier, so its sidekick makes the breaks: warns for each its report does not answer."""
+    for unit in units:
+        brief = brief_or_nothing(ctx, store, unit)
+        ids = [ident for ident, _ in breaks.breaks_of(brief)]
+        out(breaks.unanswered(f'{store}/reports/{os.path.basename(brief)}', ids))
+
+
 def refuse_under_disk_floor(c):
     """A verifier on this machine under the repo's free-disk floor fails for want of space, not for the code, so refuse before anything is recorded or
     started. A gates-mode verdict starts no verifier, and under Amp threads the verifier's orb is its own: the packet's first command checks that one."""
@@ -419,23 +427,28 @@ def pulled_deadline_minutes(store, root, data, o):
     return deadline_minutes(store, root, data, o)
 
 
+def verify_by_gates(ctx, store, o, allunits, c):
+    """The verdict a gates-mode verification writes at once, with no verifier; returns its status."""
+    last, brief, slug, verdict, _ = verdict_paths(store, o.landing, allunits)
+    refuse_after_reject(store, [u for u in allunits if u not in o.covered])
+    pin_evidence(SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits))
+    gates_verdict(ctx, store, verdict, last, slug, allunits, c.base, c.head)
+    verdict_ledger.append(store, verdict, allunits, 'clean', c.head)
+    event(store, 'master', 'verify', brief, 'gates:clean')
+    wake(ctx, store, brief, 'verify:clean')
+    out(f'verdict: {verdict}\nstatus: clean (gates only; mode gates)\n')
+    warn_unbroken(ctx, store, allunits)
+    warn_unreviewed(store)
+    vs.handoff_due(store, landing=o.landing)
+    return 0
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
     last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
     if c.mode == 'gates':
-        refuse_after_reject(store, [u for u in allunits if u not in o.covered])
-        pin_evidence(
-            SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits)
-        )
-        gates_verdict(ctx, store, verdict, last, slug, allunits, c.base, c.head)
-        verdict_ledger.append(store, verdict, allunits, 'clean', c.head)
-        event(store, 'master', 'verify', brief, 'gates:clean')
-        wake(ctx, store, brief, 'verify:clean')
-        out(f'verdict: {verdict}\nstatus: clean (gates only; mode gates)\n')
-        warn_unreviewed(store)
-        vs.handoff_due(store, landing=o.landing)
-        return 0
+        return verify_by_gates(ctx, store, o, allunits, c)
     # The verifier is chosen first, so a bad entry (a model id its agent refuses) exits with the earlier verifier untouched; that one, if still running, is then stopped or this call refuses.
     refuse_under_disk_floor(c)
     entry, kind, args_list = chosen_verifier(store, root, c, brief, o)

@@ -120,6 +120,13 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    packet lists (launch, doctor, drive, capture evidence, clean up), or the
    CLI or HTTP surface the line describes. Exercise the real path, not an
    internal setter or a test-only endpoint.
+   Then show that each proof can fail. The packet's `Breaks` section lists the
+   Acceptance lines that name a `break:`, and the commands that make a second
+   scratch for it. Make each break there, run only that line's proof, quote
+   the failure, and restore the files. A proof that still passes is a finding
+   and a reject. When the edit no longer applies, make an equivalent one and
+   say which. Answer every id in the verdict's `Breaks` section; `verify`
+   warns about each one a clean verdict leaves out.
 5. Try to break it within the brief's scope: the edge the Acceptance implies
    (empty input, the error path, a second run), and the nearest feature the
    change could have regressed.

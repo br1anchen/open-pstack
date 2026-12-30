@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from pstack_core.checkin import scope_entries
-from pstack_core.errors import Die, EmptyScope, KitchenPyFailed, Unfilled
+from pstack_core.errors import Die, EmptyScope, KitchenPyFailed, Unfilled, UnprovedBrief
 from pstack_core.panes import agent_status
 from pstack_core.review import placeholder_line
 from pstack_core.store import (
@@ -25,7 +25,7 @@ from pstack_core.store import (
     write_text,
 )
 
-from . import kpy
+from . import breaks, kpy
 from .landing import playbooks, section
 
 ACCEPTANCE_WORDS = ('git', 'python3', 'test', 'grep', 'awk', 'uv', 'bash', 'rg')
@@ -141,6 +141,29 @@ def acceptance_warnings(text, gates):
             f'Acceptance runs {command}, which Verify does not; add it to Verify (wrap a "prints nothing" check as test -z "$(...)")',
         )
     return list(warned.values())
+
+
+def proof_check(text, data):
+    """(the warnings about a brief's Acceptance, the gaps that refuse it). A line that does not name its proof and the break that proof must catch
+    refuses an escalated brief and warns on a routine one. A brief that still has placeholders is a draft and is not judged; dispatch refuses it."""
+    warnings = acceptance_warnings(text, data.get('gates') or [])
+    if placeholder_line(text) is not None:
+        return warnings, []
+    suggestion = breaks.wants_generated_inputs(text, data.get('generated_inputs'))
+    if suggestion:
+        warnings.append(suggestion)
+    gaps = breaks.unproved(text)
+    if data.get('risk') == 'escalated':
+        return warnings, gaps
+    return warnings + gaps, []
+
+
+def refuse_unproved(gaps):
+    if gaps:
+        listed = ''.join(f'  {gap}\n' for gap in gaps)
+        raise UnprovedBrief(
+            f'an escalated brief names the proof and the break of each Acceptance line, as references/brief-template.md shows:\n{listed}',
+        )
 
 
 PROBE_WORDS = frozenset({'rg', 'grep', 'wc', 'head', 'tail', 'cut'})
@@ -542,10 +565,8 @@ def classify_brief(store, brief):
         *stamp_security(brief, data.get('security') or []),
     ]
     lines += [f'warn: {warning}' for warning in data.get('warnings') or []]
-    lines += [
-        f'warn: {warning}'
-        for warning in acceptance_warnings(read_text(brief), data.get('gates') or [])
-    ]
+    proofs, gaps = proof_check(read_text(brief), data)
+    lines += [f'warn: {warning}' for warning in proofs]
     lines += verify_probes(brief, read(store, 'git_root'))
     if data.get('bookkeeping'):
         lines.append(
@@ -561,6 +582,7 @@ def classify_brief(store, brief):
         sys.stdout.write(
             f'next: kitchen.sh consultant {store} --reason "{first_reason}", then a plan round with it\n'
         )
+    refuse_unproved(gaps)
 
 
 def classify(ctx, args):

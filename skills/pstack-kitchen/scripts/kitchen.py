@@ -100,6 +100,7 @@ class Profile:
     budget_s: dict[str, float] = field(default_factory=dict)
     path_res: list[re.Pattern] = field(default_factory=list)
     test_res: list[re.Pattern] = field(default_factory=list)
+    generated_input_res: list[re.Pattern] = field(default_factory=list)
 
 
 @dataclass
@@ -256,6 +257,7 @@ def parse(data: dict) -> Kitchen:
                 'min_orb_size',
                 'allow_no_tests',
                 'budget_s',
+                'generated_inputs',
             },
         )
         wrap = p.get('wrap')
@@ -312,6 +314,12 @@ def parse(data: dict) -> Kitchen:
             ),
             path_res=[glob_regex(g) for g in paths],
             test_res=[glob_regex(g) for g in tests],
+            generated_input_res=[
+                glob_regex(g)
+                for g in _strings(
+                    p.get('generated_inputs', []), f'{where}.generated_inputs'
+                )
+            ],
         )
 
     escalate = data.get('escalate', {})
@@ -919,6 +927,11 @@ def classify(
         'min_free_gib': kitchen.min_free_gib,
         'landing_plan': kitchen.landing_plan,
         'security': security,
+        'generated_inputs': [
+            path
+            for path, _, _ in changed
+            if any(matches(path, p.generated_input_res) for p in profiles)
+        ],
     }
 
 

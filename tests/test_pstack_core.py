@@ -5832,7 +5832,11 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(
             (whole['Acceptance'], whole['Verify']),
             (
-                f'\n- Finding 1 of {verdict} no longer holds: It broke.\n- Every Acceptance line of the unit briefs in Context still holds at the new head.\n\n',
+                f'\n- Finding 1 of {verdict} no longer holds: It broke.\n'
+                '  proof: {{example test | generated inputs | model | driven flow, then the command or flow that shows it}}\n'
+                "  break: the unit's parent\n"
+                '- Every Acceptance line of the unit briefs in Context still holds at the new head.\n'
+                '  proof: driven flow (the proofs those briefs name)\n  break: none, each of those lines names its own\n\n',
                 landing.LANDING_VERIFY,
             ),
         )
@@ -18102,7 +18106,7 @@ class CoreTests(unittest.TestCase):
     def launch_brief(self, n, slug, extra=''):
         return (
             f'# Brief {n}: {slug}\n\nplaybook: feature\ntimebox: 30\ncommit: yes\nplan: none\nrisk: routine\n{extra}\n## Goal\n\nDo {slug}.\n\n## Scope\n\nmay write:\n- src/**\n\n'
-            'must not write:\n- lib/**\n\n## Acceptance\n\n- works\n\n## Verify\n\n```bash\ntrue\n```\n'
+            'must not write:\n- lib/**\n\n## Acceptance\n\n- works\n  proof: example test (`true`)\n  break: drop it\n\n## Verify\n\n```bash\ntrue\n```\n'
         )
 
     def launch_world(self, **extra):

@@ -42,6 +42,12 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
      Steps of fifteen to thirty minutes that name the files and functions,
      Acceptance a script or command can check. The sidekick may run a cheaper
      model; a decision you leave open is one it may get wrong.
+     Under each Acceptance line write its `proof:` (an example test, generated
+     inputs, a model or a driven flow, then what runs it) and its `break:`,
+     the small edit that makes the line false and that the proof must catch.
+     A bug fix may write `break: the unit's parent`, and a line nothing can
+     break writes `break: none, <reason>`. Classify warns when a routine line
+     lacks either and refuses an escalated brief.
    - **Escalated:** start the consultant with
      `kitchen.sh consultant <store> --reason "<the first escalate line>"`
      (a kind that fails its preflight or start fails over to the roster's

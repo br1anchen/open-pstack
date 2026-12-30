@@ -49,6 +49,13 @@ line, then `held` or `broken`, and the Evidence block that shows it. "none"
 when the packet has no such section. A line left unanswered is a line not
 proved, and the review reads this section.>
 
+## Breaks
+
+<One line per id in the packet's Breaks section: `001.1: caught`, or
+`001.1: missed` (the proof still passed: a finding, and a reject), then the
+Evidence block that quotes the failure, and the edit you made when it was not
+the one named. "none" when the packet has no such section.>
+
 ## Not covered
 
 <Acceptance lines or surfaces you did not exercise, and why, or "none".>

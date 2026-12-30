@@ -1008,14 +1008,16 @@ def lines(texts, name):
 
 
 def finding_lines(verdict):
-    """One Acceptance line per numbered finding in the verdict's Findings, each with the finding's first sentence."""
+    """One Acceptance line per numbered finding in the verdict's Findings, each with the finding's first sentence, a proof left
+    for the master and the unit's parent as its break."""
     found = []
     for line in section(read_text(verdict), 'Findings').splitlines():
         m = re.match(r'\s*(\d+)\.\s+(.*\S)', line)
         if m:
             first = re.match(r'.*?[.!?](?=\s|$)', m[2])
             found.append(
-                f'- Finding {m[1]} of {verdict} no longer holds: {first[0] if first else m[2]}'
+                f'- Finding {m[1]} of {verdict} no longer holds: {first[0] if first else m[2]}\n'
+                "  proof: {{example test | generated inputs | model | driven flow, then the command or flow that shows it}}\n  break: the unit's parent"
             )
     return found
 
@@ -1038,7 +1040,8 @@ def fix_brief_fills(verdict, store, briefs, olds, landing):
             + '\n'.join(
                 [
                     *finding_lines(verdict),
-                    '- Every Acceptance line of the unit briefs in Context still holds at the new head.',
+                    '- Every Acceptance line of the unit briefs in Context still holds at the new head.\n'
+                    '  proof: driven flow (the proofs those briefs name)\n  break: none, each of those lines names its own',
                 ]
             )
             + '\n\n',

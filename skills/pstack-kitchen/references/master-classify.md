@@ -16,6 +16,15 @@ command boundaries: `test -f a` is not run by `test -f ab`), so `finish` would n
 "prints nothing" check as `test -z "$(...)"`, or say in the brief why not;
 `queue` prints it too.
 
+A `warn: Acceptance line <n> (...) names no proof` (or `names no break`) line
+means the verifier cannot tell whether that line's proof is able to fail: add
+the missing `proof:` or `break:` line under it. On an escalated brief classify
+exits 2 instead, after it has printed and stamped everything else, and so do
+`dispatch` and `queue`. A brief with unfilled placeholders is not judged.
+A `warn: Scope covers <path>, which the kitchen lists
+under generated_inputs` line suggests proving a line with generated inputs; it
+never refuses.
+
 Classify also runs the brief's read-only Verify lines once at the current
 tree: a pipeline of `rg`, `grep`, `wc`, `head`, `tail` or `cut`
 stages (or `git grep`, `git ls-files`), `test -e|-f|-d|-s <path>`,

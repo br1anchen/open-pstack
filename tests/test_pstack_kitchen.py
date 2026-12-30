@@ -5212,6 +5212,7 @@ esac
             '- {{one repo-relative path or glob per line, in full (never relative to the line above); `quote` a path that contains a comma; a note may follow after " — ". The kitchen classifies the unit from these lines.}}',
             '\n'.join(f'- {g} — scope' for g in scope),
         )
+        text = text.replace('proof: {{example test', 'proof: example test (x) {{')
         if acceptance is not None:
             text = re.sub(
                 r'(## Acceptance\n\n).*?(\n## )',
@@ -6187,7 +6188,7 @@ esac
             seq, 'acc', ['src/util.py'], acceptance=acceptance, verify=verify
         )
         out = self.run_sh('classify', str(self.store), str(brief))
-        return [l for l in out.splitlines() if l.startswith('warn: Acceptance')]
+        return [l for l in out.splitlines() if l.startswith('warn: Acceptance runs')]
 
     def test_classify_warns_on_an_acceptance_command_verify_does_not_run(self):
         warned = self.acceptance_warns(
@@ -8862,6 +8863,164 @@ esac
         if stall:
             (self.fake / 'stall').touch()
         return b, self.run_sh('verify', str(self.store), '001', code=code)
+
+    PROVED = '- it adds\n  proof: example test (`true`)\n  break: '
+
+    def test_classify_refuses_an_escalated_line_with_no_proof_or_break_and_warns_on_a_routine_one(
+        self,
+    ):
+        """An item continues over indented lines; only an escalated brief is refused, by dispatch and queue too."""
+        gaps = {
+            '- it adds': 'names no proof and names no break',
+            '- it adds\n  proof: example test (x)': 'names no break',
+            '- it adds\n  break: drop it': 'names no proof',
+            '- it adds\n  proof: I looked\n  break: drop it': 'has a proof that is none of',
+            f'{self.PROVED}none': 'says break: none with no reason',
+            f'{self.PROVED}drop it': '',
+            f'{self.PROVED}none, wording only': '',
+            '- it adds\n  two numbers\n  - proof: driven flow,\n    the sum page\n  - break: drop it': '',
+        }
+        for n, (line, gap) in enumerate(gaps.items(), 1):
+            for risk, seq in (('routine', f'{n:03}'), ('escalated', f'{n + 50:03}')):
+                with self.subTest(line=line, risk=risk):
+                    b = self.brief(
+                        seq,
+                        'acc',
+                        ['src/util.py'],
+                        acceptance=['- fine\n  proof: model (m)\n  break: x', line],
+                    )
+                    b.write_text(
+                        b.read_text().replace(
+                            'risk: set by', f'risk: {risk} (set by', 1
+                        )
+                    )
+                    refused = bool(gap) and risk == 'escalated'
+                    out = self.run_sh(
+                        'classify', str(self.store), str(b), code=2 if refused else 0
+                    )
+                    self.assertEqual(
+                        'Acceptance line 2 (it adds' in out, bool(gap), out
+                    )
+                    self.assertIn(gap, out)
+                    self.assertNotIn('Acceptance line 1', out)
+                    self.assertEqual(
+                        'warn: Acceptance line' in out, bool(gap) and not refused
+                    )
+        sent = (self.fake / 'calls.log').read_text().count('BRIEF')
+        b = self.store / 'briefs/051-acc.md'
+        self.assertIn(
+            'an escalated brief names the proof and the break of each Acceptance line, as references/brief-template.md shows:',
+            self.dispatch(b, code=2),
+        )
+        self.assertIn(
+            'names no proof', self.run_sh('queue', str(self.store), str(b), code=2)
+        )
+        self.assertEqual((self.fake / 'calls.log').read_text().count('BRIEF'), sent)
+
+    def test_classify_suggests_generated_inputs_for_a_listed_path_no_line_proves_with_them(
+        self,
+    ):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\ngenerated_inputs = ["src/util.py"]', 1
+            )
+        )
+        for n, (scope, proof, suggested) in enumerate(
+            (
+                ('src/util.py', 'example test (x)', True),
+                ('src/util.py', 'generated inputs (x)', False),
+                ('src/app.py', 'example test (x)', False),
+            ),
+            1,
+        ):
+            with self.subTest(scope=scope, proof=proof):
+                b = self.brief(
+                    f'{n:03}',
+                    'gen',
+                    [scope],
+                    acceptance=[f'- it adds\n  proof: {proof}\n  break: x'],
+                )
+                out = self.run_sh('classify', str(self.store), str(b))
+                self.assertEqual(
+                    'consider `proof: generated inputs`' in out, suggested, out
+                )
+
+    def breaks_unit(self):
+        """A done unit whose first and third Acceptance lines name a break to make."""
+        b = self.brief(
+            '001',
+            'util',
+            ['src/**', 'tests/**'],
+            acceptance=[
+                f'{self.PROVED}return 0',
+                f'{self.PROVED}none, wording only',
+                f"{self.PROVED}the unit's parent",
+            ],
+        )
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 9\n')
+        self.write('tests/test_app.py', 'x = 9\n')
+        head = self.commit('util')
+        self.done(b, head)
+        return b, head
+
+    def test_the_packet_lists_the_breaks_and_a_clean_verdict_that_skips_or_misses_one_is_warned_about(
+        self,
+    ):
+        _, head = self.breaks_unit()
+        (self.fake / 'verdict-mode').write_text('slow')
+        for k, (answers, warned) in enumerate(
+            (
+                ('001.1: caught\n- `001.3`: caught', []),
+                ('001.1: caught', ['does not say whether the proof of 001.3']),
+                ('001.1: missed\n001.3: caught', ['001.1 was missed']),
+            ),
+            1,
+        ):
+            with self.subTest(answers):
+                self.run_sh('verify', str(self.store), '001', '--every', '0', code=4)
+                verdict = self.store / f'verdicts/001-util-v{k}.md'
+                verdict.write_text(
+                    '# V\n\nstatus: clean\nunits: 001\n\n## Findings\n\nnone\n\n## Evidence\n\n```\n$ true\nok\n```\n\n'
+                    f'## Breaks\n\n{answers}\n'
+                )
+                out = self.run_sh('verify', str(self.store), '--wait')
+                self.assertEqual(out.count('warning: breaks:'), len(warned), out)
+                for text in warned:
+                    self.assertIn(text, out)
+        packet = (self.store / 'verdicts/001-util-v1-packet.md').read_text()
+        section = packet.split('\n## Breaks\n')[1].split('\n## ')[0]
+        self.assertIn('- 001.1: it adds\n', section)
+        self.assertIn('- 001.3: it adds\n', section)
+        self.assertIn("  break: the unit's parent\n", section)
+        self.assertNotIn('001.2', section)
+        make, remove = [
+            l.split(' scratch ')[1].split(' #')[0].split()
+            for l in section.splitlines()
+            if ' scratch ' in l and 'kitchen.sh' in l
+        ]
+        path = Path(self.run_sh('scratch', *make).splitlines()[0])
+        self.assertTrue((path / 'src/util.py').is_file())
+        self.assertEqual(make[-1], head)
+        self.run_sh('scratch', *remove)
+        self.assertFalse(path.exists())
+
+    def test_a_gates_unit_whose_report_answers_no_break_is_warned_about(self):
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(
+            toml.read_text().replace(
+                'sample = 0.2', 'sample = 0.2\nverify = "gates"', 1
+            )
+        )
+        b, head = self.breaks_unit()
+        self.run_sh('step', str(self.store), head, 'one')
+        report = self.store / 'reports' / b.name
+        report.write_text(report.read_text() + '\n## Breaks\n\n001.1: caught\n')
+        out = self.run_sh('verify', str(self.store), '001')
+        self.assertIn('gates only', out)
+        self.assertNotIn('001.1', out)
+        self.assertIn('does not say whether the proof of 001.3', out)
 
     def test_verifier_pane_writes_a_clean_verdict_then_goes(self):
         _, out = self.verify_app_unit('clean', 0)
@@ -13044,10 +13203,11 @@ esac
             )
             b.write_text(
                 re.sub(
-                    r'(## Acceptance\n\n)[^\n]*',
+                    r'(## Acceptance\n\n).*?(?=\n\n## )',
                     lambda m, acceptance=acceptance: m.group(1) + acceptance,
                     text,
                     count=1,
+                    flags=re.S,
                 )
             )
             self.dispatch(b)
@@ -17517,13 +17677,14 @@ esac
         text = self.landing_fix_text(verdict)
         accept = text.split('## Acceptance\n', 1)[1].split('\n## ', 1)[0].strip()
         self.assertEqual(
-            accept.splitlines(),
+            [line for line in accept.splitlines() if line.startswith('- ')],
             [
                 f'- Finding 1 of {verdict} no longer holds: The first thing broke.',
                 f'- Finding 2 of {verdict} no longer holds: The second thing broke.',
                 '- Every Acceptance line of the unit briefs in Context still holds at the new head.',
             ],
         )
+        self.assertEqual(accept.count("  break: the unit's parent"), 2)
 
     def test_dispatch_refuses_a_landing_fix_until_its_verify_is_filled(self):
         base, head = self.landing_stack_of_three()

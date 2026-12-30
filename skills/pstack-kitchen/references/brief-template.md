@@ -40,6 +40,8 @@ did not make.}}
 ## Acceptance
 
 - {{checkable criterion, one per line; the verifier proves these and nothing else}}
+  proof: {{example test | generated inputs | model | driven flow, then the command or flow that shows it}}
+  break: {{a small edit that makes the line false, which the proof must catch; "the unit's parent" for a bug fix; "none, <reason>" when nothing can break it}}
 
 ## Verify
 
