@@ -16,12 +16,19 @@ from .gates import require_not_paused
 from .mux import DEVNULL, STALLED, TIMEOUT, amp
 from .panes import agent_status, await_file, require_mux
 from .review import require_filled
-from .send import never_started, require_fresh_session, submit_typed
+from .send import (
+    bootstrap_ready,
+    never_started,
+    require_fresh_session,
+    submit_typed,
+    took_a_brief,
+)
 from .store import (
     event,
     field,
     fill_template,
     header_field,
+    load,
     newest_first,
     now,
     pair_file,
@@ -29,6 +36,7 @@ from .store import (
     read_flag,
     read_text,
     revision,
+    settle_ready,
     update,
     wake,
     who,
@@ -134,6 +142,9 @@ def plan_round_for(store, seq, plan):
     absent or blocked ends the round, and a busy sidekick is deferred while a busy consultant ends it. A role still in its bootstrap turn gets the
     plan where it waits behind that turn (queues_behind_bootstrap)."""
     send, wait_on, deferred, answered = [], [], '', []
+    # A brief sent behind the bootstrap leaves the flag set after READY: settled here, or a sidekick at work on that brief reads as bootstrapping.
+    if bootstrap_ready(store) and took_a_brief(load(store)):
+        settle_ready(store, 'sidekick')
     # Advice the consultant sent while this master was in a turn is taken from its thread, so the round sees it answered.
     sys.stdout.write(pull_sent(store, 'consultant'))
     for role in ('sidekick', 'consultant'):

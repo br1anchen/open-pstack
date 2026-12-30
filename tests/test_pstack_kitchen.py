@@ -22359,6 +22359,37 @@ class AmpKitchenTests(KitchenScriptTests):
                 sum('PLAN' in m for m in self.thread_messages(thread)), 1, thread
             )
 
+    def test_a_plan_waits_for_a_sidekick_at_work_on_the_brief_sent_behind_its_bootstrap(
+        self,
+    ):
+        """The brief queued behind the bootstrap, then READY arrived: nothing had settled it, and the sidekick is now in its unit's turn. The
+        consultant gets the plan; the sidekick's half waits for its report."""
+        sidekick, consultant = amp_thread(1), amp_thread(2)
+        ready = self.ready_path()
+        text = ready.read_text()
+        ready.unlink()
+        self.dispatch(self.brief('001', 'util', ['src/**', 'tests/**']))
+        ready.write_text(text)
+        self.run_sh(
+            'consultant', str(self.store), '--reason', 'contract', '--kind', 'amp',
+            '--', '--model', 'c/one', code=4,
+        )  # fmt: skip
+        self.set_state(sidekick, 'working', '2999-01-01T00:00:00.000Z')
+        plan = self.store / 'plans/002-api.md'
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text('# Plan 002: api\n\nrisk: escalated\n')
+        out = self.run_sh(
+            'discuss', str(self.store), str(plan), '--timeout', '1', code=4
+        )
+        self.assertIn('sidekick_response: deferred', out)
+        self.assertEqual(
+            [
+                sum('PLAN' in m for m in self.thread_messages(t))
+                for t in (sidekick, consultant)
+            ],
+            [0, 1],
+        )
+
     def test_status_exports_each_role_thread_once(self):
         sidekick, consultant = amp_thread(1), amp_thread(2)
         self.run_sh(
