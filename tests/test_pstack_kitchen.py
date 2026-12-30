@@ -22390,6 +22390,33 @@ class AmpKitchenTests(KitchenScriptTests):
             [0, 1],
         )
 
+    def test_dispatch_warns_when_its_start_lacks_the_last_units_commit(self):
+        """A synced orb can leave the master on trunk: the unit would start there, without the work it may build on."""
+        trunk = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', trunk)
+        self.finish_unit('001', 'one', ['src/**', 'tests/**'], 'src/one.py')
+        done = self.git('rev-parse', 'HEAD')
+        self.write('docs/other.md', 'trunk moved\n')
+        cases = {'behind': trunk, 'as it was': done, 'rebased': ''}
+        for number, (how, start) in enumerate(cases.items(), 2):
+            with self.subTest(how):
+                self.git('checkout', '-q', '--detach', start or trunk)
+                if not start:
+                    self.commit('trunk moved')
+                    self.git('cherry-pick', done)
+                head = self.git('rev-parse', 'HEAD')
+                state = self.state()
+                state['dispatch']['brief'] = str(self.store / 'briefs/001-one.md')
+                (self.store / 'pair.json').write_text(json.dumps(state))
+                b = self.brief(f'00{number}', 'next', ['src/**', 'tests/**'])
+                out = self.run_sh('dispatch', str(self.store), str(b), code=None)
+                line = (
+                    f"warn: unit 00{number} starts at {head[:9]}, which lacks unit 001's done commit {done[:9]}; if 00{number} builds on 001, "
+                    f'check {done[:9]} out here, steer the sidekick to start from it, and verify with --base {done[:9]}\n'
+                )
+                self.assertEqual(line in out, how == 'behind', out)
+                self.assertEqual('starts at' in out, how == 'behind', out)
+
     def test_status_exports_each_role_thread_once(self):
         sidekick, consultant = amp_thread(1), amp_thread(2)
         self.run_sh(

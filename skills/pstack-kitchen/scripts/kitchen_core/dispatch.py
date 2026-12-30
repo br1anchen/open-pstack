@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pstack_core import mux, send
+from pstack_core import git, mux, send
 from pstack_core.argv import Spec, read
 from pstack_core.checkin import scope_entries
 from pstack_core.commands import snooze
@@ -35,6 +35,8 @@ from pstack_core.store import (
     read_flag,
     risk_of,
     rotation_required,
+    text_at,
+    unit_name,
 )
 from pstack_core.wait import default_signals
 
@@ -56,7 +58,7 @@ from .playbook_delivery import (
     lean_sections,
     record_sections,
 )
-from .units import has_pair
+from .units import RecordedUnit, carried, has_pair
 from .wait import block, log_checkin_wake, quiet_wait, refused
 
 NUMBER_FLAGS = {'--timeout': 'milliseconds', '--every': 'minutes', '--max': 'minutes'}
@@ -118,6 +120,25 @@ def warn_unplanned_escalation(brief):
         sys.stdout.write(
             f'warn: escalated {playbook} brief has plan: none; an escalated unit normally goes through a plan round (kitchen.sh new-plan, discuss)\n'
         )
+
+
+def warn_missing_unit(store, brief):
+    """Warn when the checkout, whose HEAD becomes the unit's recorded start, lacks the done commit of the unit dispatched before it, as it is or
+    rebased: an orb's sync can leave the master on trunk. Only a warning, since the unit may not build on that one, or a squash may carry it."""
+    before = text_at(peek(load(store), 'dispatch'), 'brief')
+    if not before or unit_name(before) == unit_name(brief):
+        return
+    unit = RecordedUnit(store, before)
+    head = git.out(unit.root, 'rev-parse', 'HEAD') or ''
+    if unit.status != 'done' or not unit.head or not head:
+        return
+    if carried(unit, head).covered:
+        return
+    earlier, this, at = unit_name(before)[:3], unit_name(brief)[:3], unit.head[:9]
+    sys.stdout.write(
+        f"warn: unit {this} starts at {head[:9]}, which lacks unit {earlier}'s done commit {at}; if {this} builds on {earlier}, check {at} out here, "
+        f'steer the sidekick to start from it, and verify with --base {at}\n'
+    )
 
 
 def keeps_session_for(store, brief):
@@ -206,12 +227,13 @@ def dispatch(ctx, args):
             )
         remind_landed(store)
     # a landing brief that land-check passed on a store with no pair.json goes on to the core dispatch, which refuses it
-    carried = None
+    lean = None
     if has_pair(store):
         rotate_if_due(ctx, store, 'brief', brief)
         if not landing:
             # after the rotation: only then is it known which session reads this brief
-            carried = lean_sections(store, brief)
+            lean = lean_sections(store, brief)
+            warn_missing_unit(store, brief)
     # --max belongs to the quiet wait, not to the pair's dispatch.
     held = []
     try:
@@ -230,7 +252,7 @@ def dispatch(ctx, args):
     except Exception as e:
         return refused(ctx, e, held)
     # the brief is with the sidekick: only now does its session hold what the brief carried
-    record_sections(store, carried)
+    record_sections(store, lean)
     outcome = result.outcome
     if (
         outcome is not None

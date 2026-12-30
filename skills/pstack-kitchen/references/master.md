@@ -66,7 +66,10 @@ exit code instead, so a refusal looks like success. Run it unpiped, or put
      `none` for a routine unit. Write
      `steps: master` on a plan-only brief to read every step; classify never
      lowers it.
-5. **Dispatch and wait.** `kitchen.sh dispatch <store> <brief>`, then
+5. **Dispatch and wait.** Your checkout's HEAD is where the unit starts, so
+   check out the branch the run builds on first; a `warn: unit NNN starts at
+   ...` line says HEAD lacks the last unit's commit, and what to do.
+   `kitchen.sh dispatch <store> <brief>`, then
    `kitchen.sh wait <store>`, each in your harness's background mode where it
    has one (Claude Code: run in the background and you are re-invoked when it
    returns), so a wait never holds your turn. The kitchen's wait is quiet: a
