@@ -1,7 +1,7 @@
 # Verdict NNN: <slug>
 
 status: clean | reject | inconclusive
-units: <the packet's units: line, copied as it is (`landing` for a landing packet)>
+units: <the packet's units: line, copied as it is (`landing` for a landing packet, `landed` for a landed one)>
 range: <base>..<head>
 verifier: <your agent kind and model>
 verifier-agent: <copy the verifier-agent: line from the packet>

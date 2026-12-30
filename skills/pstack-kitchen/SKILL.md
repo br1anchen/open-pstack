@@ -703,7 +703,10 @@ its children may do beyond these shared rules.
    `verify --landing` covers it. A unit that only deletes (no added line, new file, rename or mode change) may
    cite `engine: skipped (deletion-only, proof: <command>)` when
    `[review].engine` is set. The landing brief goes as far
-   as `[landing].mode` allows and never merges.
+   as `[landing].mode` allows and never merges. With an `[after_landing]` table
+   in the kitchen file, `kitchen.sh verify --landed` then checks the landed stack
+   where it runs, with a fresh verifier; a reject gives the human a drafted fix
+   and a drafted revert to choose from.
 7. **Learn.** `kitchen.sh retro` shows where the master was needed and what
    repeated; each repeated class becomes a rule, a lint, a profile command, or
    a standing order. A gap in the kitchen itself goes to `kitchen.sh feedback`.

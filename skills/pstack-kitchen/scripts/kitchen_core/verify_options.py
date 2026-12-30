@@ -19,7 +19,7 @@ VERIFY_SPEC = Spec(
         '--head',
         '--covers',
     ),
-    flags=('--until-verdict', '--landing', '--wait', '--cancel'),
+    flags=('--until-verdict', '--landing', '--landed', '--wait', '--cancel'),
     positional=r'[0-9]{3}',
 )
 
@@ -39,6 +39,8 @@ def parse_options(argv):
         wait=False,
         cancel=False,
         landing=False,
+        landed=False,
+        stack='',
         units=[],
         covered=[],
     )
@@ -75,4 +77,5 @@ def parse_options(argv):
             setattr(o, flag[2:], True)
     if o.every_set and o.until_set:
         raise Die('--every and --until-verdict are alternatives')
+    o.stack = 'landing' if o.landing else 'landed' if o.landed else ''
     return o

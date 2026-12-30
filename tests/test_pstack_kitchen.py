@@ -1429,6 +1429,39 @@ class GateTests(KitchenTests):
                     f'profile.app.{problem}', self.run_kitchen('validate', code=1)
                 )
 
+    def test_after_landing_needs_an_environment_a_ready_command_and_something_to_check(
+        self,
+    ):
+        whole = 'environment = "e"\nready = "r"\ncommands = ["c"]\n'
+        for table, problem in (
+            (whole, ''),
+            (
+                'environment = "e"\nready = "r"\nfeatures = ["src/app.py"]\ntimeout = 5\nallow_writes = true\n',
+                '',
+            ),
+            (
+                'ready = "r"\ncommands = ["c"]\n',
+                '.environment: expected a non-empty string',
+            ),
+            (
+                'environment = "e"\ncommands = ["c"]\n',
+                '.ready: expected a non-empty string',
+            ),
+            (
+                'environment = "e"\nready = "r"\n',
+                ': list at least one of commands or features',
+            ),
+            (whole + 'timeout = 0\n', '.timeout: expected an integer >= 1'),
+            (whole + 'allow_writes = "no"\n', '.allow_writes: expected true or false'),
+            (whole + 'deploy = "x"\n', ': unknown key deploy'),
+        ):
+            with self.subTest(table):
+                self.write(
+                    '.agents/kitchen.toml', f'{KITCHEN}\n[after_landing]\n{table}'
+                )
+                out = self.run_kitchen('validate', code=1 if problem else 0)
+                self.assertIn(f'after_landing{problem}' if problem else '', out)
+
     def test_a_listed_command_may_run_no_test_and_the_list_names_only_real_commands(
         self,
     ):
@@ -15949,6 +15982,161 @@ esac
             f'# Verdict\n\nstatus: clean\nunits: landing\nrange: {trunk[:9]}..{tip[:9]}\n\n## Evidence\n\n```\n$ true\n```\n'
         )
         return landing, tip
+
+    AFTER_LANDING = (
+        '\n[after_landing]\nenvironment = "staging, https://staging.example.com"\n'
+        'ready = "git rev-parse refs/remotes/origin/main"\ncommands = ["test -f src/mod2.py"]\n'
+    )
+
+    def landed_world(self, how, table=AFTER_LANDING):
+        """Two units with a clean landing verdict over them, then landed on origin/main `how`; (the trunk commit, the landing verdict)."""
+        toml = self.repo / '.agents/kitchen.toml'
+        toml.write_text(toml.read_text() + table)
+        self.commit('after landing')
+        start = self.git('rev-parse', 'HEAD')
+        _, heads = self.two_unit_stack()
+        landing = self.store / 'verdicts/landing-v1.md'
+        landing.parent.mkdir(exist_ok=True)
+        landing.write_text(
+            f'# Verdict\n\nstatus: clean\nunits: landing\nrange: {start}..{heads[1]}\n\n## Evidence\n\n```\n$ true\n```\n'
+        )
+        tip = heads[1]
+        if how != 'as it was':
+            self.git('checkout', '-q', '-b', 'trunk', start)
+            self.write('docs/trunk.md', '# trunk moved\n')
+            self.commit('trunk moved')
+            self.git('cherry-pick', *(['-n'] if how == 'squashed' else []), *heads)
+            tip = (
+                self.commit('squash')
+                if how == 'squashed'
+                else self.git('rev-parse', 'HEAD')
+            )
+            self.write('docs/trunk.md', '# trunk moved again\n')
+            self.git('update-ref', 'refs/remotes/origin/main', self.commit('later'))
+            self.git('checkout', '-q', '-')
+        else:
+            self.git('update-ref', 'refs/remotes/origin/main', tip)
+        return tip, landing
+
+    def test_verify_landed_checks_the_trunk_commit_that_carries_the_stack(self):
+        for how in ('as it was', 'rebased', 'squashed'):
+            with self.subTest(how):
+                self.setUp()
+                tip, _ = self.landed_world(how)
+                before = self.run_sh('land-check', str(self.store), code=None)
+                (self.fake / 'verdict-mode').write_text('slow')
+                out = self.run_sh(
+                    'verify', str(self.store), '--landed', '--every', '0', code=4
+                )
+                self.assertIn(f'landed: {tip[:9]} ({how}) on remotes/origin/main', out)
+                self.assertIn('deadline 30m ([after_landing].timeout)', out)
+                packet = (self.store / 'verdicts/landed-v1-packet.md').read_text()
+                self.assertIn('units: landed\n', packet)
+                self.assertIn('staging, https://staging.example.com', packet)
+                self.assertIn('Create, edit and delete no data', packet)
+                self.assertIn('### Unit 001 util\n', packet)
+                self.assertIn('### Unit 002 next\n', packet)
+                scratch = packet.split('\nscratch: ')[1].split('\n')[0]
+                self.assertEqual(
+                    subprocess.run(
+                        ['git', 'rev-parse', 'HEAD'],
+                        cwd=scratch,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                        timeout=60,
+                    ).stdout.strip(),
+                    tip,
+                )
+                wait, smoke = re.findall(r'```bash\n(.*?)```', packet, re.S)
+                ran = subprocess.run(
+                    ['bash', '-c', f'{wait}\n{smoke}'],
+                    capture_output=True,
+                    text=True,
+                    env=self.env,
+                    check=False,
+                    timeout=60,
+                )
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertIn(
+                    f'ready: {self.git("rev-parse", "refs/remotes/origin/main")}',
+                    ran.stdout,
+                )
+                self.run_sh('verify', str(self.store), '--cancel')
+                self.assertEqual(
+                    self.run_sh('land-check', str(self.store), code=None), before
+                )
+
+    def test_verify_landed_refuses_without_the_table_and_when_trunk_lacks_the_stack(
+        self,
+    ):
+        self.landed_world('as it was', table='\n# no after_landing\n')
+        out = self.run_sh('verify', str(self.store), '--landed', code=5)
+        self.assertIn('the kitchen has no [after_landing] table', out)
+        self.assertNotIn('after landing:', self.run_sh('retro', str(self.store)))
+        self.setUp()
+        _, landing = self.landed_world('as it was')
+        start = self.git('rev-parse', 'HEAD~2')
+        self.git('update-ref', 'refs/remotes/origin/main', start)
+        out = self.run_sh('verify', str(self.store), '--landed', code=5)
+        self.assertIn('does not carry the stack', out)
+        out = self.run_sh(
+            'verify', str(self.store), '--landed', '--head', 'HEAD', code=5
+        )
+        self.assertIn('is not on refs/remotes/origin/main', out)
+        landing.unlink()
+        out = self.run_sh('verify', str(self.store), '--landed', code=5)
+        self.assertIn('no clean landing verdict names the stack', out)
+        out = self.run_sh(
+            'verify', str(self.store), '--landed', '--base', start, code=5
+        )
+        self.assertIn('--base goes with --head', out)
+        self.assertEqual(list((self.store / 'verdicts').glob('landed-*')), [])
+
+    def test_a_rejected_landed_stack_gets_a_fix_brief_and_a_revert_to_draft_and_counts_for_no_unit(
+        self,
+    ):
+        tip, _ = self.landed_world('squashed')
+        reminder = 'after landing: not checked in staging, https://staging.example.com'
+        self.assertIn(reminder, self.run_sh('retro', str(self.store)))
+        counted = self.run_sh('land-check', str(self.store), code=None)
+        verified = kitchen.run_counters(self.store)['verified_units']
+        (self.fake / 'verdict-mode').write_text('inconclusive')
+        self.run_sh('verify', str(self.store), '--landed', code=2)
+        self.assertIn(reminder, self.run_sh('retro', str(self.store)))
+        (self.fake / 'verdict-mode').write_text('reject')
+        refs = self.git('for-each-ref', 'refs/remotes')
+        out = self.run_sh('verify', str(self.store), '--landed', code=2)
+        self.assertIn('push, deploy and merge nothing', out)
+        fix, revert = (
+            next(l for l in out.splitlines() if l.startswith(f'  {k}: ')).split(
+                ': ', 1
+            )[1]
+            for k in ('fix', 'revert')
+        )
+        brief = Path(self.run_sh(*fix.split()[1:]).strip())
+        self.assertTrue(brief.name.endswith('landed-fix.md'), brief)
+        text = brief.read_text()
+        self.assertIn('--landed` passes once the fix has landed', text)
+        self.assertIn('- unit brief: ' + str(self.store / 'briefs/002-next.md'), text)
+        make, undo = revert.split(', then in it: ')
+        path = self.run_sh(*make.split()[1:]).splitlines()[0]
+        self.assertTrue((Path(path) / 'src/mod1.py').exists())
+        subprocess.run(
+            undo.split(),
+            cwd=path,
+            env=self.env,
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertFalse((Path(path) / 'src/mod1.py').exists())
+        self.assertFalse((Path(path) / 'src/mod2.py').exists())
+        self.assertTrue((Path(path) / 'docs/trunk.md').exists())
+        self.assertEqual(self.git('for-each-ref', 'refs/remotes'), refs)
+        self.assertNotIn(reminder, self.run_sh('retro', str(self.store)))
+        self.assertEqual(self.run_sh('land-check', str(self.store), code=None), counted)
+        self.assertEqual(kitchen.run_counters(self.store)['verified_units'], verified)
 
     def test_land_check_covers_a_unit_rebased_into_the_stack_by_patch_id(self):
         init, heads = self.two_unit_stack()

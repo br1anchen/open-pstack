@@ -112,6 +112,8 @@ One profile per area with its own proof. For each:
   some changes rightly select no test.
 - `budget_s`: optional; the seconds a stage should stay within, so `retro`
   names a gate that grows past it. Start from the times `doctor --run` measures.
+- `generated_inputs`: optional; globs of parsers, codecs, routes, ledgers and
+  selectors, where `classify` then suggests proving a line with generated inputs.
 - `behavioral`: e2e, journey, or app-driving commands the verifier runs at
   the unit's commit.
 - The release gate's cheap static checks (test inventories, name-based
@@ -180,6 +182,10 @@ not in that set: give CI config an escalate path, and let manifests escalate.
   `[landing].plan` to the command that lists them, with `{base}` and `{head}`
   for the range, so the landing verifier runs the steps no profile's
   `landing` commands cover.
+- **After landing.** Leave `[after_landing]` out unless the owner wants landed
+  work checked where it runs. It needs an environment, a `ready` command that
+  prints the commit running there, and a smoke command or feature-map files.
+  Set `allow_writes` only for an environment with test accounts.
 
 ## 4. Verification skill
 

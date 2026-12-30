@@ -435,9 +435,9 @@ def record_start(v, pane, started):
     """The verifier and the open verification, in pair.json, once the agent has started; a Prime verifier must also have reported its session."""
     store = v.store
     start_epoch = int(time.time())
-    sample = 0 if v.landing else v.data.get('sample')
-    unit_label = 'landing' if v.landing else f'{v.last}-{v.slug}'
-    v.units_label = ' '.join(v.units) if v.units else 'landing'
+    sample = 0 if v.stack else v.data.get('sample')
+    unit_label = v.stack or f'{v.last}-{v.slug}'
+    v.units_label = ' '.join(v.units) if v.units else v.stack
 
     def mutate(doc):
         # .verifier.pane_id and .verifier.kind; for a prime-agent also .verifier.start_args, .verifier.session, .verifier.session_stopped, .verifier.closed and .verifier.launch_cwd

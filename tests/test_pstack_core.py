@@ -6043,7 +6043,7 @@ class CoreTests(unittest.TestCase):
         c = SimpleNamespace(
             mode='gates', base='a' * 40, head='b' * 40, data={}, cls='routine'
         )
-        o = SimpleNamespace(landing=False, every_m=1, covered=())
+        o = SimpleNamespace(landing=False, stack='', every_m=1, covered=())
         with (
             mock.patch.object(verify, 'warn_unreviewed'),
             mock.patch.object(verify, 'commits_in_range', return_value={'abc'}),
@@ -12382,8 +12382,14 @@ class CoreTests(unittest.TestCase):
                 'pair.json is damaged: verifier is boolean, not an object',
             ),
             'a master that is a string': (0, 'cancelled: 001'),
-            '--cancel with --wait': (1, '--cancel takes no units, --landing or --wait'),
-            '--cancel with a unit': (1, '--cancel takes no units, --landing or --wait'),
+            '--cancel with --wait': (
+                1,
+                '--cancel takes no units, --landing, --landed or --wait',
+            ),
+            '--cancel with a unit': (
+                1,
+                '--cancel takes no units, --landing, --landed or --wait',
+            ),
             'outside herdr': (1, 'not running inside Herdr'),
         }
         out = self.kitchen_cases('vcancel', cases, expect)
@@ -17589,7 +17595,10 @@ class CoreTests(unittest.TestCase):
             ),
             '--head without --landing': (1, '--head goes with --landing'),
             '--parent without --landing': (1, '--parent goes with --landing'),
-            '--cancel with --wait': (1, '--cancel takes no units, --landing or --wait'),
+            '--cancel with --wait': (
+                1,
+                '--cancel takes no units, --landing, --landed or --wait',
+            ),
             '--wait with nothing open': (
                 5,
                 'no verification is open; start one with kitchen.sh verify',

@@ -24,6 +24,7 @@ from pstack_core.store import (
 )
 
 from . import kpy, verdict_ledger
+from .landed import reminder
 from .verify_packet import duration
 
 LAYERS = ('gate', 'policy', 'self', 'verify', 'review', 'triage', 'escalation')
@@ -347,6 +348,7 @@ def retro(ctx, args):
     out = sys.stdout
     out.write(retro_line(store, c) + '\n')
     out.write(catch_lines(store))
+    out.write(reminder(store))
     if c['verified_units'] != 0:
         out.write(
             f'master wakes per verified unit: {c["wakes"] / c["verified_units"]:.1f}\n'

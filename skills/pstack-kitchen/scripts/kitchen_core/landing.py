@@ -567,15 +567,15 @@ def landing_range_covering(store, seq, brief, ranges, landing_verdict, say):
 
 
 def landed_as(root, base, head):
-    """(how, trunk) when trunk carries the landing verdict's range base..head under other shas: how is 'rebased' when every commit's patch-id is
+    """(how, trunk, its commits there, oldest first) when trunk carries the landing verdict's range base..head under other shas: how is 'rebased' when every commit's patch-id is
     among the commits trunk added since the two forked, 'squashed' when one of those carries the range's whole change. A stack rebased onto a newer
-    trunk but not merged is not landed: HEAD alone proves nothing. ('', '') otherwise."""
+    trunk but not merged is not landed: HEAD alone proves nothing. ('', '', ()) otherwise."""
     trunk = trunk_ref(root) or ''
     if not base or not trunk:
-        return '', ''
+        return '', '', ()
     forked = git.run(root, 'merge-base', head, trunk, quiet=True).stdout.rstrip('\n')
     if not forked:
-        return '', ''
+        return '', '', ()
     index = StackIndex.build(root, forked, trunk).load()
     ours = [
         c
@@ -584,14 +584,15 @@ def landed_as(root, base, head):
         ).stdout.split('\n')
         if c
     ]
-    if ours and all(index.by_id.get(patch_id(root, c)) for c in ours):
-        return 'rebased', trunk
+    theirs = [index.by_id.get(patch_id(root, c)) for c in ours]
+    if ours and all(theirs):
+        return 'rebased', trunk, tuple(sorted(theirs, key=index.position.get))
     net = first_field(
         git.run(root, 'diff-tree', '-p', '--binary', '--full-index', base, head).stdout
     )
     if net and index.by_id.get(net):
-        return 'squashed', trunk
-    return '', ''
+        return 'squashed', trunk, (index.by_id[net],)
+    return '', '', ()
 
 
 def say_landing_verification(
@@ -1075,7 +1076,8 @@ def revise(ctx, args):
     if problem:
         raise Die(f'verdict is invalid ({problem}); read it before a fix brief')
     units = header_field(verdict, 'units')
-    landing = units.startswith('landing')
+    landed = units == 'landed'
+    landing = landed or units.startswith('landing')
     if landing:
         briefs = [unit_brief(store, u) for u in re.findall(r'[0-9]{3}', units)]
         if not briefs:
@@ -1091,7 +1093,7 @@ def revise(ctx, args):
                 briefs = landing_covered_briefs(
                     store, repo_root(store), base or '', head
                 )
-        slug = 'landing-fix'
+        slug = 'landed-fix' if landed else 'landing-fix'
     else:
         numbers = re.findall(r'[0-9]{3}', units)
         if not numbers:
@@ -1119,6 +1121,10 @@ def revise(ctx, args):
         flags=re.M,
     )
     fills = fix_brief_fills(verdict, store, briefs, olds, landing)
+    if landed:
+        fills['Goal'] = (
+            f'\nFix every finding in the landed verdict {verdict}, so `kitchen.sh verify {store} --landed` passes once the fix has landed.\n\n'
+        )
     for name, body in fills.items():
         new = playbooks().replace_brief_section(new, name, body)
     with open(path, 'w') as f:

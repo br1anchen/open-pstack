@@ -50,6 +50,7 @@ from pstack_core.wait import pending_line, pull_sent
 
 from . import breaks, verdict_ledger
 from . import verify_state as vs
+from .landed import reject_next
 from .landing import accepted_units, engine_met, review_engine, unit_engine
 from .ledger import catch_lines
 from .units import Verdict
@@ -600,6 +601,8 @@ class Waiter:
             wake(self.ctx, store, v.brief, f'verify:{status.split(" ")[0]}')
         self.status = f'{status} ({problem})' if problem else status
         say(f'verdict: {verdict}\nstatus: {self.status}\n')
+        if status == 'clean' and unit == 'landed':
+            return WaiterOutcome(0, self.status)
         if status == 'clean':
             if v.risk == 'routine' and vs.audit_due(unit, v.sample):
                 say(
@@ -614,16 +617,18 @@ class Waiter:
         if header_field(verdict, 'status').startswith('reject'):
             say(''.join(f'{line}\n' for line in findings(verdict)))
         if status == 'reject':
-            say(self.after_reject(verdict, unit))
+            say(self.after_reject(v.packet, verdict, unit))
             return WaiterOutcome(2, self.status)
         say(
             "next: read the verdict; an inconclusive or invalid one is the master's to settle\n"
         )
         return WaiterOutcome(2, self.status)
 
-    def after_reject(self, verdict, unit):
-        """The next step after a reject of the unit, or of the landing."""
+    def after_reject(self, packet, verdict, unit):
+        """The next step after a reject of the unit, of the landing or of the landed stack."""
         store = self.store
+        if unit == 'landed':
+            return reject_next(store, packet, verdict)
         if unit == 'landing':
             return f'{catch_lines(store)}next: kitchen.sh revise {store} {verdict}, then kitchen.sh verify {store} --landing again\n'
         if rejected_count(store, unit) >= 2:

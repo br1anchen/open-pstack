@@ -48,6 +48,7 @@ from pstack_core.variant import commit_of
 from . import breaks, kpy, verdict_ledger
 from . import verify_state as vs
 from .classify import brief_kitchen, kitchen_snapshot
+from .landed import landed_stack
 from .landing import latest_landing_verdict, manifest_warning
 from .ledger import sync_state
 from .units import (
@@ -84,7 +85,7 @@ from .verify_wait import (
 
 USAGE = (
     'usage: kitchen.sh verify <store> <NNN>... [--covers NNN]... [--base REV] [--every MIN | --until-verdict] [--timeout MIN] [--kind KIND] | '
-    'kitchen.sh verify <store> --landing [--base REV] [--parent REF|none] [--head REV] [...] | kitchen.sh verify <store> --wait '
+    'kitchen.sh verify <store> --landing [--base REV] [--parent REF|none] [--head REV] [...] | kitchen.sh verify <store> --landed [--head REV [--base REV]] [...] | kitchen.sh verify <store> --wait '
     '[--every MIN | --until-verdict] | kitchen.sh verify <store> --cancel'
 )
 
@@ -156,6 +157,39 @@ def classify_landing(store, root, o):
         cfg=cfg,
         data=data,
         risk='landing',
+        mode='unit',
+        cls='escalated',
+    )
+
+
+def classify_landed(store, root, o):
+    """The landed stack's range and class, under the kitchen at the commit of trunk that carries it. Refuses a kitchen with no [after_landing]."""
+    follow_jj(root)
+    snap = kitchen_snapshot(store, root)
+    if not kpy.call(
+        kpy.kitchen_py.after_landing, kpy.invocation(store, root, snap or None)
+    ):
+        raise ToolFailed(
+            5,
+            'the kitchen has no [after_landing] table, so nothing says where a landed stack runs; references/kitchen-toml.md describes it',
+        )
+    landed = landed_stack(store, root, o.land_head, o.range_base)
+    out(
+        f'landed: {landed.commit[:9]} ({landed.how}) on {landed.trunk.removeprefix("refs/")}\n'
+    )
+    data = kpy.call(
+        kpy.kitchen_py.classify_change,
+        kpy.invocation(store, root, snap or None),
+        base=landed.base,
+        head=landed.head,
+    )
+    return SimpleNamespace(
+        base=landed.base,
+        head=landed.head,
+        landed=landed,
+        cfg=['--config', snap] if snap else [],
+        data=data,
+        risk='landed',
         mode='unit',
         cls='escalated',
     )
@@ -283,16 +317,16 @@ def classify_units(ctx, store, root, o, allunits):
     )
 
 
-def verdict_paths(store, landing, allunits):
+def verdict_paths(store, stack, allunits):
     """(last unit, its brief, its slug, verdict path, packet path) for the verification this call starts."""
-    if landing:
-        k = next_index(f'{store}/verdicts', 'landing', 'v')
+    if stack:
+        k = next_index(f'{store}/verdicts', stack, 'v')
         return (
-            'landing',
+            stack,
             '-',
             '',
-            f'{store}/verdicts/landing-v{k}.md',
-            f'{store}/verdicts/landing-v{k}-packet.md',
+            f'{store}/verdicts/{stack}-v{k}.md',
+            f'{store}/verdicts/{stack}-v{k}-packet.md',
         )
     last = allunits[-1]
     brief = unit_brief(store, last)
@@ -318,6 +352,10 @@ def deadline_minutes(store, root, data, o):
     if o.timeout_m is not None:
         out(f'deadline {o.timeout_m}m (--timeout)\n')
         return o.timeout_m
+    if o.landed:
+        minutes = data['after_landing']['timeout']
+        out(f'deadline {minutes}m ([after_landing].timeout)\n')
+        return minutes
     inv = kpy.invocation(store, root)
     deadline = kpy.call(
         kpy.kitchen_py.deadline, inv, data['behavioral'], bool(data['scratch_setup'])
@@ -429,7 +467,7 @@ def pulled_deadline_minutes(store, root, data, o):
 
 def verify_by_gates(ctx, store, o, allunits, c):
     """The verdict a gates-mode verification writes at once, with no verifier; returns its status."""
-    last, brief, slug, verdict, _ = verdict_paths(store, o.landing, allunits)
+    last, brief, slug, verdict, _ = verdict_paths(store, o.stack, allunits)
     refuse_after_reject(store, [u for u in allunits if u not in o.covered])
     pin_evidence(SimpleNamespace(store=store, base=c.base, head=c.head, units=allunits))
     gates_verdict(ctx, store, verdict, last, slug, allunits, c.base, c.head)
@@ -446,7 +484,7 @@ def verify_by_gates(ctx, store, o, allunits, c):
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
-    last, brief, slug, verdict, packet = verdict_paths(store, o.landing, allunits)
+    last, brief, slug, verdict, packet = verdict_paths(store, o.stack, allunits)
     if c.mode == 'gates':
         return verify_by_gates(ctx, store, o, allunits, c)
     # The verifier is chosen first, so a bad entry (a model id its agent refuses) exits with the earlier verifier untouched; that one, if still running, is then stopped or this call refuses.
@@ -454,12 +492,13 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     entry, kind, args_list = chosen_verifier(store, root, c, brief, o)
     vs.stop_old_verifiers(ctx, store)
     timeout_m = pulled_deadline_minutes(store, root, c.data, o)
-    scratch_id = '000-landing-verify' if o.landing else f'{last}-{slug}-verify'
+    scratch_id = f'000-{o.stack}-verify' if o.stack else f'{last}-{slug}-verify'
+    landed = c.landed if o.landed else None
     v = SimpleNamespace(
         ctx=ctx,
         store=store,
         argv=argv,
-        landing=o.landing,
+        stack=o.stack,
         units=allunits,
         last=last,
         slug=slug,
@@ -478,7 +517,9 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         identity=verifier_identity(kind, args_list),
         scratch_id=scratch_id,
         retried=bool(o.retry_entry),
-        scratch=scratch_path(ctx, store, scratch_id, c.head),
+        scratch=scratch_path(
+            ctx, store, scratch_id, landed.commit if landed else c.head
+        ),
     )
     if o.landing:
         record_landing_parent(store, o, c)
@@ -494,13 +535,14 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
             base=c.base,
             head=c.head,
             identity=v.identity,
-            vclass='landing' if o.landing else c.cls,
+            vclass=o.stack or c.cls,
             timeout_m=timeout_m,
             risk=c.risk,
             units=tuple(allunits),
             own=tuple(o.units),
             covered=tuple(o.covered),
             landing=o.landing,
+            landed=landed,
             last=last,
             slug=slug,
             data=c.data,
@@ -528,8 +570,8 @@ def verify(ctx, args):
 
     pair_file(store)
     if o.cancel:
-        if o.wait or o.units or o.landing:
-            raise Die('--cancel takes no units, --landing or --wait')
+        if o.wait or o.units or o.stack:
+            raise Die('--cancel takes no units, --landing, --landed or --wait')
         return vs.verify_cancel(ctx, store)
     if o.wait:
         if not read(store, 'verifying.verdict'):
@@ -541,11 +583,15 @@ def verify(ctx, args):
         if vs.start_failed(packet):
             raise Die(f'{vs.START_FAILED}; kitchen.sh verify {store} --cancel', 5)
         return Waiter(ctx, store, o.every_m, retry=retry).run().rc
-    if not o.landing and not o.units:
+    if not o.stack and not o.units:
         raise Die('name at least one unit NNN, or --landing')
-    if o.landing and o.units:
-        raise Die('--landing verifies the whole stack; name no units')
-    close_unread(ctx, store, o.covered, ['landing'] if o.landing else o.units)
+    if (o.covered or o.parent_ref) and o.landed:
+        raise Die('--landed takes --head and --base, not --covers or --parent')
+    if o.landing and o.landed:
+        raise Die('--landing and --landed are alternatives')
+    if o.stack and o.units:
+        raise Die(f'--{o.stack} verifies the whole stack; name no units')
+    close_unread(ctx, store, o.covered, [o.stack] if o.stack else o.units)
     if read(store, 'verifying.verdict'):
         packet = read(store, 'verifying.packet')
         if vs.start_failed(packet):
@@ -560,13 +606,15 @@ def verify(ctx, args):
     allunits = [*o.covered, *o.units]
     require_pair(ctx, store)
     root = repo_root(store)
-    if o.land_head and not o.landing:
-        raise Die('--head goes with --landing')
+    if o.land_head and not o.stack:
+        raise Die('--head goes with --landing or --landed')
     if o.parent_ref and not o.landing:
         raise Die('--parent goes with --landing')
     c = (
         classify_landing(store, root, o)
         if o.landing
+        else classify_landed(store, root, o)
+        if o.landed
         else classify_units(ctx, store, root, o, allunits)
     )
     data = c.data
@@ -582,7 +630,8 @@ def verify(ctx, args):
             f'batch of {json.dumps(data["diff_lines"])} diff lines is over review.max_batch_diff; verify each unit',
             2,
         )
-    for line in untested_gates(store, root, allunits, c.base, c.head):
+    untested = () if o.landed else untested_gates(store, root, allunits, c.base, c.head)
+    for line in untested:
         out(f'warn: no tests ran (allowed): {line}\n')
     return start_verification(ctx, store, argv, o, root, allunits, c)
 
@@ -660,7 +709,7 @@ def close_unread(ctx, store, covers=(), named=()):
     the call there, unless the call names every one of its units with --covers: that is the fix verified with the units it fixes; or the verdict
     is inconclusive or invalid and the call names every one of its units (as units or --covers), or is a landing after a landing: that is the
     master verifying again.
-    named is the call's units, or ['landing'] for --landing."""
+    named is the call's units, or ['landing'] for --landing and ['landed'] for --landed."""
     open_verdict = read(store, 'verifying.verdict')
     if not (
         open_verdict

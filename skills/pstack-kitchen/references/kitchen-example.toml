@@ -62,6 +62,12 @@ max_batch_diff = 800
 [landing]
 mode = "stack"
 
+# Optional: after the human lands the stack, `kitchen.sh verify <store> --landed` checks it here.
+[after_landing]
+environment = "staging, https://staging.example.com"
+ready = "scripts/deployed-commit staging"
+commands = ["pnpm smoke --env staging"]
+
 [coverage]
 ignore = [".github/**", ".agents/**", "LICENSE", ".gitignore", "pnpm-lock.yaml"]
 

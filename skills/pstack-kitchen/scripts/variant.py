@@ -212,6 +212,11 @@ consult, advice. These differ or are new:
                                             records for later landings (--parent none clears it; --base wins
                                             for one call and may be combined with --parent);
                                             --head REV proves that commit or branch instead of HEAD
+  verify <store> --landed [--head REV [--base REV]]
+                                            after the stack landed, a fresh verifier checks its goals where it runs
+                                            ([after_landing] in kitchen.toml; exit 5 without it). It finds the
+                                            commit on trunk by the newest clean landing verdict; --head names it
+                                            when a conflict changed it, --base too when there is no such verdict
   verify <store> --wait [--every MIN | --until-verdict]
                                             wait again for the open verification: exit 4 while it runs, 5 when none
                                             is open

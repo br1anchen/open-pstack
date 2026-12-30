@@ -164,6 +164,13 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    Every claim needs an Evidence block with the command or drive and its
    output. A verdict without command output is invalid and counts for
    nothing.
+   A packet headed `Verify landed` is for a stack that is already on trunk.
+   You check it in the environment the packet names and change nothing there
+   beyond what its `Environment` section allows. Wait with the loop under
+   Prove until the environment runs the landed commit; when it does not in
+   time, the verdict is `inconclusive`, never `reject`. Then run the commands
+   and check each unit's Goal there. A reject names the goal, what happened
+   instead and the commit you tested. You draft no fix and no revert.
 7. End the turn. The master's `kitchen.sh verify` reads the verdict, closes
    your pane, and removes the scratch worktree; leave both to it, and stop
    anything you launched before you end.

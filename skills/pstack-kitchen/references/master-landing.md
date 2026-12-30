@@ -155,3 +155,16 @@ The detail behind step 8 of [master.md](master.md).
    stack lands) whatever the playbook says, because `[landing].mode` caps it
    and the kitchen never merges. The human reviews and
    lands.
+
+When the kitchen has an `[after_landing]` table, one check follows. Once the
+human says the stack is landed, run `git fetch`, then `kitchen.sh verify
+<store> --landed`. It finds the stack on trunk from the newest clean landing
+verdict, also after a rebase or a squash. When a conflict changed the patches,
+name the commit with `--head REV`; a run with no landing verdict names its
+commits with `--base REV --head REV`. A landed verdict changes nothing in
+land-check. On a reject, draft two things and push neither: the fix brief
+(`kitchen.sh revise`) and a revert commit in a scratch worktree, both of which
+`verify` prints as commands. Recommend one and ask the human. Never deploy,
+push, merge or revert on trunk yourself. `retro` and `close` print an `after
+landing: not checked` line until a clean or reject landed verdict exists; it
+refuses nothing.

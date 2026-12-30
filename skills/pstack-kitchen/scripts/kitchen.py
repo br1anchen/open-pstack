@@ -137,6 +137,7 @@ class Kitchen:
     playbook_target_tokens: int = 1500
     landing_plan: str = ''
     min_free_gib: float = 0.0
+    after_landing: dict | None = None
 
 
 def _check_keys(table: dict, where: str, allowed: set[str]) -> None:
@@ -210,6 +211,34 @@ def _budgets(value, where: str, commands: dict[str, list[str]]) -> dict[str, flo
     return {stage: float(seconds) for stage, seconds in value.items()}
 
 
+def _after_landing(table) -> dict:
+    """[after_landing]: where a landed stack runs, how to tell that it runs there, and what checks it."""
+    where = 'after_landing'
+    if not isinstance(table, dict):
+        raise KitchenError(f'{where}: expected a table')
+    _check_keys(
+        table,
+        where,
+        {'environment', 'ready', 'commands', 'features', 'timeout', 'allow_writes'},
+    )
+    for key in ('environment', 'ready'):
+        if not isinstance(table.get(key), str) or not table[key].strip():
+            raise KitchenError(f'{where}.{key}: expected a non-empty string')
+    found = {
+        'environment': table['environment'],
+        'ready': table['ready'],
+        'commands': _strings(table.get('commands', []), f'{where}.commands'),
+        'features': _strings(table.get('features', []), f'{where}.features'),
+        'timeout': _int(table.get('timeout', 30), f'{where}.timeout', 1),
+        'allow_writes': _bool(
+            table.get('allow_writes', False), f'{where}.allow_writes'
+        ),
+    }
+    if not found['commands'] and not found['features']:
+        raise KitchenError(f'{where}: list at least one of commands or features')
+    return found
+
+
 def parse(data: dict) -> Kitchen:
     _check_keys(
         data,
@@ -222,6 +251,7 @@ def parse(data: dict) -> Kitchen:
             'review',
             'verify',
             'landing',
+            'after_landing',
             'coverage',
             'resources',
             'run',
@@ -482,6 +512,9 @@ def parse(data: dict) -> Kitchen:
         ),
         landing_plan=landing.get('plan', ''),
         min_free_gib=_gib(resources.get('min_free_gib', 0), 'resources.min_free_gib'),
+        after_landing=_after_landing(data['after_landing'])
+        if 'after_landing' in data
+        else None,
     )
 
 
@@ -926,6 +959,7 @@ def classify(
         'scratch_setup': kitchen.scratch_setup,
         'min_free_gib': kitchen.min_free_gib,
         'landing_plan': kitchen.landing_plan,
+        'after_landing': kitchen.after_landing,
         'security': security,
         'generated_inputs': [
             path
@@ -2319,7 +2353,9 @@ def doctor(
         for f in p.features
         if not (root / f).exists()
     ]
-    listed = sum(len(p.features) for p in kitchen.profiles.values())
+    after = (kitchen.after_landing or {}).get('features', [])
+    lost += [f'after_landing: {f}' for f in after if not (root / f).exists()]
+    listed = sum(len(p.features) for p in kitchen.profiles.values()) + len(after)
     add(
         'features',
         'fail' if lost else 'ok',
@@ -2947,6 +2983,8 @@ def run_counters(store: Path) -> dict:
             landing = status.split(' ')[0] or None
             if ok:
                 landed |= packet_units(v)
+            continue
+        if v.name.startswith('landed-'):
             continue
         units = {u[:3] for u in _header(v, 'units').split()}
         if ok:
@@ -5394,6 +5432,11 @@ def in_run_wrap(inv: Invocation, command: str) -> str:
     """The command as run_brief_verify runs it, for a shell outside [run].wrap: in a bash of its own inside the wrap, or as it is with no wrap."""
     wrap = open_kitchen(inv)[1].wrap
     return f'{wrap} bash -c {shlex.quote(command)}' if wrap else command
+
+
+def after_landing(inv: Invocation) -> dict | None:
+    """The kitchen's [after_landing] table, None when it has none."""
+    return open_kitchen(inv)[1].after_landing
 
 
 def playbook_target_tokens(inv: Invocation) -> int:

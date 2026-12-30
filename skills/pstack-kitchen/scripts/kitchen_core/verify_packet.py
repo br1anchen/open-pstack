@@ -21,6 +21,7 @@ from pstack_core.store import (
 from . import kpy, verdict_ledger
 from .breaks import breaks_section
 from .evidence import evidence_dir
+from .landed import Landed, environment_section, landed_header, prove_landed
 from .landing import clean_verdict_for, is_landing, playbooks
 from .playbook_delivery import provenance, read_composition
 from .units import RecordedUnit, StackIndex, inclusion, unit_brief
@@ -356,6 +357,7 @@ class Packet:
     own: tuple
     covered: tuple
     landing: bool
+    landed: Landed | None
     last: str
     slug: str
     data: dict
@@ -415,13 +417,7 @@ def landing_sections(p, parts):
         'briefs describe, and try the seams between units. Read a brief only for\nthe flow you are driving.\n\n'
     )
     parts += [f'- {b}\n' for b in stacked]
-    parts.append('\n## Goals\n\n')
-    for b in stacked:
-        parts.append(f'### Unit {names[b][:3]} {names[b][4:]}\n\n')
-        goal = section_lines(b, r'^## Goal', False)
-        while goal and goal[0] == '':
-            goal.pop(0)
-        parts.append('\n'.join(goal).rstrip('\n') + '\n\n')
+    parts += ['\n', *goal_parts(stacked)]
     for b in folded:
         parts.append(
             f'## Acceptance: unit {names[b]} (plan {header_field(b, "plan") or "none"})\n\n'
@@ -433,6 +429,28 @@ def landing_sections(p, parts):
     parts.append(landing_playbook_section(p, stacked))
     parts.append(plan_sections(p))
     parts.append(inputs_section(p.store, stacked))
+
+
+def goal_parts(briefs):
+    """The `## Goals` section: each unit's Goal under a heading of its own."""
+    parts = ['## Goals\n\n']
+    for brief in briefs:
+        name = os.path.basename(brief)[:-3]
+        goal = '\n'.join(section_lines(brief, r'^## Goal', False)).strip('\n')
+        parts.append(f'### Unit {name[:3]} {name[4:]}\n\n{goal}\n\n')
+    return parts
+
+
+def landed_sections(p, parts):
+    """Adds the packet of a landed stack to parts: its header, the environment and what may be done there, the units' goals and the Prove block."""
+    parts += [
+        f'# Verify landed: the stack on trunk at {p.landed.commit[:9]}\n\nverdict: {p.verdict}\ntemplate: {p.template}\nscratch: {p.scratch}\n'
+        f'evidence: {evidence_dir(p.store, p.verdict)}/\nrange: {p.base}..{p.head}\n{landed_header(p.landed)}risk: landed\nunits: landed\n'
+        f'verifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\ndeadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
+        f'{PACKET_RULE}\n\n',
+        environment_section(p.data['after_landing']),
+        *goal_parts(landing_covered_briefs(p.store, p.root, p.base, p.head)),
+    ]
 
 
 REMEDY = 'name it with --covers, or verify --landing covers it'
@@ -670,7 +688,14 @@ def write_packet(path, packet):
     """The verifier's packet, written even when a step fails midway, so what was gathered stays."""
     p, parts = packet, []
     try:
-        (landing_sections if p.landing else unit_sections)(p, parts)
+        opening = (
+            landed_sections
+            if p.landed
+            else landing_sections
+            if p.landing
+            else unit_sections
+        )
+        opening(p, parts)
         if os.path.isfile(f'{p.store}/standing-orders.md'):
             orders = read_text(f'{p.store}/standing-orders.md').rstrip('\n')
             if orders.startswith('# '):
@@ -679,6 +704,13 @@ def write_packet(path, packet):
                 f"## Standing orders\n\nFrom {p.store}/standing-orders.md. An order about the verifier, or about running the repo's commands and tests, "
                 f"binds you; one about the sidekick's scope, steps, commits or reports does not.\n\n{orders}\n\n"
             )
+        if p.landed:
+            config = f' --config {p.config}' if p.config else ''
+            setup = (
+                f'python3 {p.tool_dir}/kitchen.py{config} --repo {p.scratch} setup\n'
+            )
+            parts.append(prove_landed(p, setup if p.data['scratch_setup'] else ''))
+            return
         diff = git.run(p.root, 'diff', '--stat', f'{p.base}...{p.head}').stdout
         parts.append(f'## Changed\n\n```\n{tail_lines(diff, 40)}\n```\n\n')
         untested = untested_gates(p.store, p.root, p.units, p.base, p.head)
