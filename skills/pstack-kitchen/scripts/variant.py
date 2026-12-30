@@ -6,7 +6,7 @@ import zlib
 from pathlib import Path
 from typing import NamedTuple
 
-from pstack_core import consult
+from pstack_core import consult, gitstore
 from pstack_core.errors import reason
 from pstack_core.gates import no_gate, require_agreed_plan
 from pstack_core.store import (
@@ -302,6 +302,10 @@ class KitchenVariant(TrioVariant):
             from kitchen_core.setup import record_skill_build
 
             record_skill_build(ctx, words[1])
+            if gitstore.is_git(words[1]):
+                # git keeps no empty directory, so a store checked out from its branch lacks those nobody has written to yet.
+                for name in ctx.store_dirs:
+                    os.makedirs(f'{words[1]}/{name}', exist_ok=True)
 
     def before_notify(self, ctx, store, file):
         """A verdict sent to the master takes its evidence with it: the verifier's `.verifier/` files and the screenshots it saved are copied beside

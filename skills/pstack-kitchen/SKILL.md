@@ -250,7 +250,11 @@ unset.
   `PSTACK_MUX=amp ~/.agents/skills/pstack-pair/scripts/pair.sh sync <URL>`,
   which the prompt names. Under the git store the prompt attaches no store
   bundle, and the first move is `pair.sh sync --branch <store> kitchen/<slug>`,
-  which refreshes the store branch and fetches the code the message announces. It merges the store three-way against the bundle
+  which refreshes the store branch and fetches the code the message announces.
+  Before it starts a verifier there, `verify` publishes the commit to check out
+  as `kitchen-code/<slug>/master-g<n>`, and the packet's first command makes the
+  scratch worktree on the verifier's orb. The local store's `sync` merges the
+  store three-way against the bundle
   it last sent that thread (a file only one side changed keeps that side's
   copy; one both changed takes the sender's and is named; `pair.json` merges
   key by key; `.tsv` files take the union of their lines), fetches the
@@ -800,7 +804,7 @@ The git store (Amp threads, `PSTACK_STORE=git`; opt-in) adds, on the branch `kit
 | `pair.json` `.store_backend` | `init` or `kitchen.sh store-to-git`, `close` | `{backend: git, branch, migrated_at}`, and under `.close` the archive phases done so far |
 | `events/<role>-g<n>.tsv`, `acks/<role>-g<n>.tsv` | the role generation `n` | its own events and its acknowledged notes; `events.tsv` is read as the union of every writer's file |
 | `drains/<role>-g<n>/<request>.json` | a sidekick or consultant at `finish` or `notify` | the receipt for one request: thread, request, outputs with sha256, code heads |
-| `code/<role>-g<n>.bundle` | a role, when origin refuses its code ref | the commits of a report, in place of the push to `kitchen-code/<slug>/<role>-g<n>` |
+| `code/<role>-g<n>.bundle` | a role, or the master at `verify`, when origin refuses its code ref | the commits of a report or of the head to verify, in place of the push to `kitchen-code/<slug>/<role>-g<n>` |
 | `threads/<thread-id>.json` | master | which thread plays which role, and the requests and steer relays sent to it, so a master in a fresh clone rebuilds its routing |
 
 `store-to-git` also keeps `.store-to-git.json` in the store directory, on this machine only: the snapshot commit it last

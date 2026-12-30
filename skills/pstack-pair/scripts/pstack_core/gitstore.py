@@ -48,7 +48,7 @@ class StoreSetupError(PairError):
 
 
 class CodePending(PairError):
-    """The commit a report names is on no ref of origin and in no bundle: the publication stays pending and nothing is sent."""
+    """The commit a report or a packet names is on no ref of origin and in no bundle: the publication stays pending and nothing is sent."""
 
 
 class StoreDiverged(PairError):
@@ -1021,7 +1021,7 @@ def publish_code(store, writer, head):
     full = git.out(store, 'rev-parse', '--verify', '--quiet', f'{head}^{{commit}}')
     if not full:
         raise CodePending(
-            f'{head} is not a commit in this checkout, so it cannot be published; the report stays pending and nothing is sent'
+            f'{head} is not a commit in this checkout, so it cannot be published; what names it stays pending and nothing is sent'
         )
     ref = code_ref(store, writer)
     pushed = _run(store, 'push', '--force', 'origin', f'{full}:refs/heads/{ref}')
@@ -1046,7 +1046,7 @@ def publish_code(store, writer, head):
         return [rel]
     raise CodePending(
         f'{head[:9]} was not pushed to {ref} ({pushed.stderr.strip() or pushed.stdout.strip()}) and no bundle was made; '
-        'the report stays pending and nothing is sent'
+        'what names it stays pending and nothing is sent'
     )
 
 

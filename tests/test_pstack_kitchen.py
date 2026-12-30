@@ -27885,6 +27885,123 @@ class AmpGitKitchenTests(AmpKitchenTests):
         self.master_fetches_the_announced_code()
         self.assertTrue(self.master_has(head))
 
+    def verifier_scratch_head(self, packet, name='verifier'):
+        """What the packet's Scratch command makes on a verifier's fresh orb that synced the branch: the commit of the worktree it prints."""
+        clone, orb_store = self.fresh_orb(name, push=False)
+        thread = amp_thread(9)
+        self.as_orb(
+            clone, 'sync', '--branch', str(orb_store), 'kitchen/demo', thread=thread
+        )
+        section = packet.split('\n## Scratch\n')[1]
+        command = section.split('```bash\n')[1].split('\n```')[0]
+        made = subprocess.run(
+            ['bash', '-c', command.replace(str(self.store), str(orb_store))],
+            cwd=clone,
+            env={**self.env, **self.orb_env, 'AMP_THREAD_ID': thread},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(made.returncode, 0, made.stderr)
+        return subprocess.run(
+            ['git', 'rev-parse', 'HEAD'],
+            cwd=made.stdout.strip(),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        ).stdout.strip()
+
+    def rebased_unit(self):
+        """A done unit whose commit the master rewrote before the landing, so no role published it: the head to land."""
+        self.git('push', '-q', 'origin', 'HEAD:refs/heads/main')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        b = self.brief('001', 'util', ['src/**', 'tests/**'])
+        self.dispatch(b)
+        self.write('src/util.py', 'X = 3\n')
+        self.write('tests/test_app.py', 'x = 3\n')
+        self.done(b, self.commit('util'))
+        self.git('commit', '-q', '--amend', '-m', 'util, rebased by the master')
+        return self.git('rev-parse', 'HEAD')
+
+    def test_a_verifier_on_a_fresh_orb_makes_its_scratch_at_a_landing_head_only_the_master_had(
+        self,
+    ):
+        head = self.rebased_unit()
+        self.run_sh('verify', str(self.store), '--landing', code=4)
+        packet = (self.store / 'verdicts/landing-v1-packet.md').read_text()
+        self.assertEqual(self.verifier_scratch_head(packet), head)
+        self.assertEqual(
+            self.remote_git('rev-parse', 'kitchen-code/demo/master-g0').strip(), head
+        )
+
+    def test_a_landing_head_origin_refuses_reaches_the_verifier_as_a_bundle(self):
+        self.reject_code_pushes()
+        head = self.rebased_unit()
+        self.run_sh('verify', str(self.store), '--landing', code=4)
+        self.assertIn('code/master-g0.bundle', self.branch_tree())
+        packet = (self.store / 'verdicts/landing-v1-packet.md').read_text()
+        self.assertEqual(self.verifier_scratch_head(packet), head)
+
+    def test_verify_starts_no_verifier_when_its_head_cannot_be_published(self):
+        self.reject_code_pushes()
+        self.env['PSTACK_CODE_BUNDLE'] = '0'
+        head = self.rebased_unit()
+        threads = sorted(p.name for p in (self.fake / 'amp-threads').iterdir())
+        out = self.run_sh('verify', str(self.store), '--landing', code=1)
+        self.assertIn(f'{head[:9]} was not pushed to kitchen-code/demo/master-g0', out)
+        self.assertIn('what names it stays pending and nothing is sent', out)
+        self.assertEqual(
+            sorted(p.name for p in (self.fake / 'amp-threads').iterdir()), threads
+        )
+        self.assertNotIn('verifying', self.state())
+        self.assertFalse((self.store / 'scratch/000-landing-verify').exists())
+
+    def test_a_landed_packet_makes_its_scratch_at_the_trunk_commit(self):
+        tip, _ = self.landed_world('rebased')
+        trunk = self.git('rev-parse', 'refs/remotes/origin/main')
+        self.git('push', '-q', 'origin', f'{trunk}:refs/heads/main')
+        self.run_sh('verify', str(self.store), '--landed', code=4)
+        packet = (self.store / 'verdicts/landed-v1-packet.md').read_text()
+        self.assertEqual(self.verifier_scratch_head(packet), tip)
+
+    def test_a_master_in_a_fresh_clone_verifies_and_writes_the_first_plan(self):
+        head = self.rebased_unit()
+        self.run_sh('sync', '--branch', str(self.store))
+        self.git('push', '-q', 'origin', f'{head}:refs/heads/work')
+        clone, orb_store = self.fresh_master('m2')
+        self.assertFalse((orb_store / 'verdicts').exists())
+        subprocess.run(
+            ['git', 'checkout', '-q', '-B', 'work', 'origin/work'],
+            cwd=clone,
+            check=True,
+            timeout=60,
+        )
+        self.as_orb(
+            clone,
+            'verify',
+            str(orb_store),
+            '--landing',
+            '--base',
+            f'{head}~1',
+            thread=AMP_MASTER,
+            code=4,
+        )
+        self.assertTrue((orb_store / 'verdicts/landing-v1-packet.md').is_file())
+        out = self.as_orb(clone, 'new-plan', str(orb_store), 'next', thread=AMP_MASTER)
+        self.assertIn('/plans/', out)
+
+    def test_a_packet_that_cannot_be_written_takes_its_scratch_back(self):
+        self.rebased_unit()
+        (self.store / 'verdicts').mkdir(exist_ok=True)
+        (self.store / 'verdicts/landing-v1-packet.md').symlink_to('/nonexistent/x')
+        out = self.run_sh('verify', str(self.store), '--landing', code=1)
+        self.assertIn('landing-v1-packet.md', out)
+        self.assertFalse((self.store / 'scratch/000-landing-verify').is_symlink())
+        self.assertNotIn('scratch-', self.git('worktree', 'list'))
+        self.assertNotIn('000-landing-verify', self.git('worktree', 'list'))
+
     def test_with_the_code_push_refused_and_no_bundle_the_report_stays_pending_and_nothing_is_sent(
         self,
     ):
@@ -27895,15 +28012,16 @@ class AmpGitKitchenTests(AmpKitchenTests):
         report = self.write_report(orb_store, '001-util.md', 'partial', head)
         tip, sent = self.remote_git('rev-parse', 'kitchen/demo'), self.announced()
         out = self.as_orb(clone, 'finish', str(orb_store), str(report), code=1)
-        self.assertIn('the report stays pending and nothing is sent', out)
+        self.assertIn('what names it stays pending and nothing is sent', out)
         self.assertEqual(self.remote_git('rev-parse', 'kitchen/demo'), tip)
         self.assertEqual(self.announced(), sent)
         self.assertNotIn('reports/001-util.md', self.branch_tree())
 
-    def fresh_orb(self, name):
+    def fresh_orb(self, name, push=True):
         """A role's orb that holds nothing yet: a clone of the work repository and a state home of its own, with no store and no registry, as a
-        thread's first orb is. Returns (clone, the path its store goes to)."""
-        self.git('push', '-q', 'origin', 'HEAD:refs/heads/main')
+        thread's first orb is. Origin's main gets the master's HEAD first, unless push is false. Returns (clone, the path its store goes to)."""
+        if push:
+            self.git('push', '-q', 'origin', 'HEAD:refs/heads/main')
         orb = Path(self.tmp.name) / name
         subprocess.run(
             ['git', 'clone', '-q', str(self.remote), str(orb / 'work')],

@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from pstack_core import git, mux
+from pstack_core import git, gitstore, mux
 from pstack_core.commands.metrics import parse_event
 from pstack_core.store import (
     events,
@@ -374,6 +374,21 @@ PACKET_RULE = (
 )
 
 
+def scratch_section(p):
+    """Under the git store the verifier's orb gets the store and the commits but no worktree, so the packet's first command makes the scratch; '' under
+    any other store, whose scratch the verifier already has."""
+    if not gitstore.is_git(p.store):
+        return ''
+    ident = os.path.basename(p.scratch)
+    commit = p.landed.commit if p.landed else p.head
+    return (
+        '## Scratch\n\nYour orb has no scratch worktree yet. Make it before anything else:\n\n'
+        f'```bash\n{p.tool_dir}/kitchen.sh scratch {p.store} {ident} --at {commit}\n```\n\n'
+        'It prints the path. When that is not the `scratch:` path above, use the printed one in every command below. When it fails, write an\n'
+        'inconclusive verdict that quotes the error: nothing was tested.\n\n'
+    )
+
+
 def disk_line(p):
     """The packet's `disk:` header: the free disk at the scratch when the packet was written, against the kitchen's floor. Under Amp threads the verifier
     runs in an orb of its own, so the reading is the master's machine's and says so."""
@@ -391,6 +406,7 @@ def landing_sections(p, parts):
         f'range: {p.base}..{p.head}\nrisk: landing\nunits: landing\nverifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\n'
         f'deadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',
+        scratch_section(p),
         '## Stack\n\n',
     ]
     stacked = landing_covered_briefs(p.store, p.root, p.base, p.head)
@@ -448,6 +464,7 @@ def landed_sections(p, parts):
         f'evidence: {evidence_dir(p.store, p.verdict)}/\nrange: {p.base}..{p.head}\n{landed_header(p.landed)}risk: landed\nunits: landed\n'
         f'verifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\ndeadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',
+        scratch_section(p),
         environment_section(p.data['after_landing']),
         *goal_parts(landing_covered_briefs(p.store, p.root, p.base, p.head)),
     ]
@@ -539,6 +556,7 @@ def unit_sections(p, parts):
         f'risk: {p.risk}\nunits: {" ".join(p.units)}\nverifier-agent: {p.identity}\nverifier-class: {p.vclass}\nverifier-outcome: prepared\n'
         f'deadline: {p.timeout_m}m from now\n{disk_line(p)}\n\n',
         f'{PACKET_RULE}\n\n',
+        scratch_section(p),
     ]
     if p.covered:
         parts.append(

@@ -8,7 +8,7 @@ import re
 import sys
 import time
 
-from pstack_core import git, mux
+from pstack_core import git, gitstore, mux
 from pstack_core.agents import (
     current_no_mcp,
     has_mcp_arg,
@@ -375,6 +375,13 @@ def pin_evidence(v):
         found |= {recorded.head, recorded.base()}
     for oid in sorted(found - {''}):
         git.pin(root, run, oid)
+
+
+def publish_head(store, commit):
+    """Under the git store the verifier's orb fetches the commit it checks out from origin, and a stack the master rebased is on no role's code ref: it
+    goes to the master's before the verifier starts. A commit that cannot be published ends verify with nothing started."""
+    if gitstore.is_git(store):
+        gitstore.publish_code(store, gitstore.writer_of(store, 'master'), commit)
 
 
 def launch_verifier(v):

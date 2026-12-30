@@ -57,7 +57,10 @@ Never paste credentials, tokens, private keys, `.env` content, env dumps, Author
    A standing order about the verifier, or about running the repo's commands and
    tests, binds you; one about the sidekick's scope, steps, commits or reports
    does not.
-2. Check the disk, then prepare the scratch the repo's way. The Prove block
+2. When the packet has a `## Scratch` section (the run store is on git), run
+   its command first, from your checkout: your orb has the commits but not
+   the worktree. If it fails, write an `inconclusive` verdict that quotes the
+   error. Check the disk, then prepare the scratch the repo's way. The Prove block
    opens with a `kitchen.py ... disk` line: run it first. When it exits 1 the
    disk is under the repo's floor (`[resources].min_free_gib`): stop, write an
    `inconclusive` verdict whose Findings name the disk and whose Evidence

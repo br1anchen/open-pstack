@@ -71,6 +71,7 @@ from .verify_launch import (
     orb_floor,
     orb_size_of,
     pin_evidence,
+    publish_head,
     record_start,
     verifier_identity,
 )
@@ -481,6 +482,15 @@ def verify_by_gates(ctx, store, o, allunits, c):
     return 0
 
 
+def packet_or_no_scratch(v, packet):
+    """Writes the verifier's packet; a failure takes the scratch back, since the next verify would reuse it at the commit it holds now."""
+    try:
+        write_packet(v.packet, packet)
+    except Exception:
+        vs.remove_scratch(v.ctx, v.store, v.scratch_id)
+        raise
+
+
 def start_verification(ctx, store, argv, o, root, allunits, c):
     """Everything after the units are classified: a gates-mode verdict written at once, or the verifier started with its packet, then the wait for its
     verdict. The status of the wait is the exit code."""
@@ -490,10 +500,12 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
     # The verifier is chosen first, so a bad entry (a model id its agent refuses) exits with the earlier verifier untouched; that one, if still running, is then stopped or this call refuses.
     refuse_under_disk_floor(c)
     entry, kind, args_list = chosen_verifier(store, root, c, brief, o)
+    landed = c.landed if o.landed else None
+    commit = landed.commit if landed else c.head
+    publish_head(store, commit)
     vs.stop_old_verifiers(ctx, store)
     timeout_m = pulled_deadline_minutes(store, root, c.data, o)
     scratch_id = f'000-{o.stack}-verify' if o.stack else f'{last}-{slug}-verify'
-    landed = c.landed if o.landed else None
     v = SimpleNamespace(
         ctx=ctx,
         store=store,
@@ -517,14 +529,12 @@ def start_verification(ctx, store, argv, o, root, allunits, c):
         identity=verifier_identity(kind, args_list),
         scratch_id=scratch_id,
         retried=bool(o.retry_entry),
-        scratch=scratch_path(
-            ctx, store, scratch_id, landed.commit if landed else c.head
-        ),
+        scratch=scratch_path(ctx, store, scratch_id, commit),
     )
     if o.landing:
         record_landing_parent(store, o, c)
-    write_packet(
-        packet,
+    packet_or_no_scratch(
+        v,
         Packet(
             template=f'{ctx.skill_root}/references/verdict-template.md',
             tool_dir=f'{ctx.skill_root}/scripts',
